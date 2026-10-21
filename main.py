@@ -14,7 +14,8 @@ from urllib.parse import quote
 
 from aiohttp import web
 from telethon import TelegramClient, events
-from telethon.sessions import MemorySession
+from telethon.sessions import MemorySession, StringSession
+from telethon.errors import FloodWaitError, ApiIdInvalidError, TokenInvalidError
 from telethon.tl.types import DocumentAttributeFilename, DocumentAttributeVideo
 
 # ------------------------------------------------------------------------------
@@ -34,6 +35,7 @@ API_ID_RAW = os.environ.get("API_ID")
 API_HASH = os.environ.get("API_HASH")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 BIN_CHANNEL_RAW = os.environ.get("BIN_CHANNEL")
+SESSION_STRING = os.environ.get("SESSION_STRING", "").strip()
 FQDN = os.environ.get("FQDN", "").rstrip("/")
 PORT = int(os.environ.get("PORT", 8080))
 
@@ -71,9 +73,14 @@ logger.info(f"  BIN_CHANNEL: {BIN_CHANNEL}")
 logger.info(f"  PORT: {PORT}")
 
 # ------------------------------------------------------------------------------
-# Telethon Client Setup (MemorySession for Ephemeral Containers)
+# Telethon Client Setup (Persistent Session to Avoid Authorization Loops)
 # ------------------------------------------------------------------------------
-bot = TelegramClient(MemorySession(), API_ID, API_HASH)
+if SESSION_STRING:
+    session = StringSession(SESSION_STRING)
+else:
+    session = "bot_session"  # Saves session to SQLite bot_session.session file
+
+bot = TelegramClient(session, API_ID, API_HASH)
 
 # ------------------------------------------------------------------------------
 # Utility Helpers
@@ -349,7 +356,21 @@ def create_app():
 async def main():
     """Start Bot and Web Server in the same asyncio loop."""
     logger.info("Starting Telegram Bot...")
-    await bot.start(bot_token=BOT_TOKEN)
+    try:
+        await bot.start(bot_token=BOT_TOKEN)
+    except FloodWaitError as e:
+        logger.error("=" * 60)
+        logger.error(f"❌ TELEGRAM API FLOOD WAIT: Telegram требует подождать {e.seconds} секунд ({e.seconds // 60} минут).")
+        logger.error("💡 КАК ИСПРАВИТЬ ПРЯМО СЕЙЧАС (БЕЗ ОЖИДАНИЯ):")
+        logger.error("   1. Откройте @BotFather в Telegram")
+        logger.error("   2. Выберите вашего бота -> API Token -> Revoke (Сбросить токен)")
+        logger.error("   3. Скопируйте НОВЫЙ BOT_TOKEN и обновите переменную в Railway!")
+        logger.error("=" * 60)
+        sys.exit(1)
+    except (ApiIdInvalidError, TokenInvalidError) as e:
+        logger.error(f"❌ Неверный API_ID, API_HASH или BOT_TOKEN: {e}")
+        sys.exit(1)
+
     bot_info = await bot.get_me()
     logger.info(f"Bot connected as @{bot_info.username} ({bot_info.first_name})")
 
