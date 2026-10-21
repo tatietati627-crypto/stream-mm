@@ -1,11 +1,60 @@
-<div align="center">
+# 🚀 Telegram Video Streamer Bot (Railway Service)
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+Легковесный и мощный монолитный сервис для **Railway**, объединяющий **Telegram-бота** на Telethon и **веб-сервер** на `aiohttp`. Позволяет использовать ваш Telegram-канал как бесконечный хранилище видеофайлов и стримить их по прямой ссылке с поддержкой HTTP Range Requests.
 
-  <h1>Built with AI Studio</h2>
+---
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## 🎯 Архитектура и принцип работы
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
+1. **Без внешней базы данных:** Telegram-канал (`BIN_CHANNEL`) выступает единым источником данных. Видео идентифицируется по `message_id` в этом канале.
+2. **Логика бота:**
+   - Пользователь отправляет видео или документ (до 2–4 ГБ).
+   - Бот пересылает файл в канал `BIN_CHANNEL`.
+   - Получив `message_id` нового сообщения из канала, бот сразу формирует прямую ссылку:
+     `{FQDN}/stream/{message_id}/video.mp4`
+   - Пользователь получает красивый ответ с готовой ссылкой и информацией о файле.
+3. **Логика веб-сервера (`aiohttp`):**
+   - Эндпоинт `/stream/{message_id}/{filename}` читает медиа из сообщения Telegram.
+   - Поддерживает **HTTP Range Requests** (`Range: bytes=start-end`, `206 Partial Content`, `Content-Range`, `Accept-Ranges: bytes`).
+   - Позволяет плееру HTML5, VLC или Smart TV выполнять мгновенную перемотку и буферизацию без скачивания всего файла на диск.
 
-</div>
+---
+
+## 🛠 Переменные окружения (Environment Variables)
+
+Настройте следующие переменные в панели **Railway** (Variables):
+
+| Переменная | Тип | Описание | Пример |
+| :--- | :--- | :--- | :--- |
+| `API_ID` | `int` | ID приложения Telegram из [my.telegram.org](https://my.telegram.org) | `12345678` |
+| `API_HASH` | `str` | Хэш приложения Telegram из [my.telegram.org](https://my.telegram.org) | `0123456789abcdef0123456...` |
+| `BOT_TOKEN` | `str` | Токен бота от [@BotFather](https://t.me/BotFather) | `1234567890:ABCdef...` |
+| `BIN_CHANNEL` | `int` | ID канала-хранилища (обязательно со знаком минус, обычно начинается с `-100`) | `-1001234567890` |
+| `FQDN` | `str` | Публичный URL вашего сервиса на Railway (без слэша на конце) | `https://xxx.up.railway.app` |
+| `PORT` | `int` | Порт сервера (Railway задает автоматически) | `8080` |
+
+> ⚠️ **ВАЖНО:** Добавьте вашего бота в канал `BIN_CHANNEL` в качестве **Администратора** с правом публикации сообщений!
+
+---
+
+## 🚀 Быстрый деплой на Railway
+
+1. Склонируйте репозиторий или загрузите файлы на GitHub.
+2. Перейдите на [Railway.app](https://railway.app) -> **New Project** -> **Deploy from GitHub repo**.
+3. Добавьте переменные окружения в разделе **Variables**.
+4. Railway автоматически обнаружит `Procfile` (`web: python3 main.py`) или `Dockerfile` и запустит сервис.
+
+---
+
+## 🧪 Тестирование HTTP Range Requests через curl
+
+Проверка полного ответа:
+```bash
+curl -I https://xxx.up.railway.app/stream/1042/video.mp4
+```
+
+Проверка частного диапазона (первый мегабайт):
+```bash
+curl -i -H "Range: bytes=0-1048575" https://xxx.up.railway.app/stream/1042/video.mp4
+```
+Вы увидите заголовок `HTTP/1.1 206 Partial Content` и `Content-Range: bytes 0-1048575/TotalBytes`.
