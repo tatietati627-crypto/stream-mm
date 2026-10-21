@@ -176,9 +176,13 @@ async def handle_stream(request):
 # Main Unified Entry Point
 def create_app():
     app = web.Application()
-    app.router.add_get("/health", lambda r: web.Response(text="OK"))
+    app.router.add_get("/", handle_index)
+    app.router.add_get("/health", handle_health)
+    # add_get automatically handles HEAD requests in aiohttp
+    app.router.add_get("/stream/{message_id}", handle_stream)
+    app.router.add_options("/stream/{message_id}", handle_options)
     app.router.add_get("/stream/{message_id}/{filename}", handle_stream)
-    app.router.add_head("/stream/{message_id}/{filename}", handle_stream)
+    app.router.add_options("/stream/{message_id}/{filename}", handle_options)
     return app
 
 async def main():
