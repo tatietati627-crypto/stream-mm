@@ -8,7 +8,7 @@ tokkki.xyz {
 	@stream path /stream/*
 
 	handle @stream {
-		header Cross-Origin-Resource-Policy "cross-origin"
+		header >Cross-Origin-Resource-Policy "cross-origin"
 
 		reverse_proxy 127.0.0.1:8080 {
 			flush_interval -1

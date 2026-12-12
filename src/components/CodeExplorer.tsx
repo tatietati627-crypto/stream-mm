@@ -291,7 +291,7 @@ tokkki.xyz {
 \t@stream path /stream/*
 
 \thandle @stream {
-\t\theader Cross-Origin-Resource-Policy "cross-origin"
+\t\theader >Cross-Origin-Resource-Policy "cross-origin"
 
 \t\treverse_proxy 127.0.0.1:8080 {
 \t\t\tflush_interval -1
