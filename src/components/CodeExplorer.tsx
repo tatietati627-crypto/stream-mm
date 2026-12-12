@@ -12,9 +12,9 @@ interface FileItem {
 
 const mainPyCode = `#!/usr/bin/env python3
 """
-Telegram Video Streamer Bot - Monolithic Railway Service
+Telegram Video Streamer Bot - Monolithic Service
 Combines Telethon Telegram Bot and aiohttp HTTP Video Streaming Server in a single asyncio loop.
-Supports HTTP Range Requests (206 Partial Content) for smooth video scrubbing & HTML5 playback.
+Supports HTTP Range Requests (206 Partial Content) & AppleCoreMedia (iOS/iPadOS Safari).
 """
 
 import os
@@ -26,10 +26,10 @@ from urllib.parse import quote
 
 from aiohttp import web
 from telethon import TelegramClient, events
-from telethon.sessions import MemorySession
+from telethon.sessions import MemorySession, StringSession
+from telethon.errors import FloodWaitError, ApiIdInvalidError, TokenInvalidError
 from telethon.tl.types import DocumentAttributeFilename, DocumentAttributeVideo
 
-# Logging Configuration
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
@@ -37,17 +37,16 @@ logging.basicConfig(
 )
 logger = logging.getLogger("telegram_streamer")
 
-# Environment Variables & Configuration
 API_ID_RAW = os.environ.get("API_ID")
 API_HASH = os.environ.get("API_HASH")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 BIN_CHANNEL_RAW = os.environ.get("BIN_CHANNEL")
+SESSION_STRING = os.environ.get("SESSION_STRING", "").strip()
 FQDN = os.environ.get("FQDN", "").rstrip("/")
 PORT = int(os.environ.get("PORT", 8080))
 
-# Validation
-missing_vars = [k for k, v in [("API_ID", API_ID_RAW), ("API_HASH", API_HASH), 
-                              ("BOT_TOKEN", BOT_TOKEN), ("BIN_CHANNEL", BIN_CHANNEL_RAW), 
+missing_vars = [k for k, v in [("API_ID", API_ID_RAW), ("API_HASH", API_HASH),
+                              ("BOT_TOKEN", BOT_TOKEN), ("BIN_CHANNEL", BIN_CHANNEL_RAW),
                               ("FQDN", FQDN)] if not v]
 if missing_vars:
     logger.error(f"Missing required environment variables: {', '.join(missing_vars)}")
@@ -58,8 +57,8 @@ BIN_CHANNEL = int(BIN_CHANNEL_RAW)
 if BIN_CHANNEL > 0:
     BIN_CHANNEL = int(f"-100{BIN_CHANNEL}")
 
-# Telethon Client Setup
-bot = TelegramClient(MemorySession(), API_ID, API_HASH)
+session = StringSession(SESSION_STRING) if SESSION_STRING else "bot_session"
+bot = TelegramClient(session, API_ID, API_HASH)
 
 def human_readable_size(size_in_bytes: int) -> str:
     if not size_in_bytes: return "0 B"
@@ -78,17 +77,42 @@ def get_file_info(message):
         file_size = message.file.size or 0
         mime_type = message.file.mime_type or "video/mp4"
         if message.file.name: file_name = message.file.name
-    file_name = re.sub(r'[^\\w\\.-]', '_', file_name)
+    if hasattr(message.media, "document") and message.media.document:
+        for attr in message.media.document.attributes:
+            if isinstance(attr, DocumentAttributeFilename):
+                file_name = attr.file_name
+            elif isinstance(attr, DocumentAttributeVideo) and not file_name:
+                file_name = "video.mp4"
+    file_name = re.sub(r'[\\\\/:*?"<>|\\r\\n]+', '_', file_name).strip() or "video.mp4"
+    lower_name = file_name.lower()
+    if not mime_type or mime_type == "application/octet-stream":
+        if lower_name.endswith((".mp4", ".m4v")): mime_type = "video/mp4"
+        elif lower_name.endswith(".mov"): mime_type = "video/quicktime"
+        elif lower_name.endswith(".webm"): mime_type = "video/webm"
+        elif lower_name.endswith(".mkv"): mime_type = "video/x-matroska"
+        else: mime_type = "video/mp4"
     return file_name, file_size, mime_type
 
-# Bot Handlers
+def build_content_disposition(file_name: str) -> str:
+    stem, ext = os.path.splitext(file_name)
+    safe_ext = re.sub(r'[^A-Za-z0-9.]', '', ext)
+    if not safe_ext.startswith('.') or len(safe_ext) < 2:
+        safe_ext = ".mp4"
+    if stem.isascii() and re.search(r'[A-Za-z0-9]', stem):
+        ascii_stem = re.sub(r'[^A-Za-z0-9._-]', '_', stem)
+        ascii_filename = f"{ascii_stem}{safe_ext}"
+    else:
+        ascii_filename = f"video{safe_ext}"
+    encoded_utf8 = quote(file_name, safe="")
+    return f"inline; filename=\\"{ascii_filename}\\"; filename*=UTF-8''{encoded_utf8}"
+
 @bot.on(events.NewMessage(pattern=r"^/start"))
 async def handle_start(event):
     await event.respond(
         "🎬 **Telegram Video Streamer Bot**\\n\\n"
         "Отправьте мне любое видео или видеофайл (до 2–4 ГБ).\\n"
         "Я моментально сгенерирую прямую ссылку на поток.\\n\\n"
-        "✨ Поддержка HTTP Range Requests (перемотка в HTML5 / VLC)."
+        "✨ Поддержка HTTP Range Requests (HTML5 / iOS / iPadOS / VLC)."
     )
 
 @bot.on(events.NewMessage)
@@ -97,16 +121,12 @@ async def handle_media(event):
     if not event.message.media:
         await event.respond("⚠️ Пожалуйста, отправьте видео или видеофайл.")
         return
-
     status_msg = await event.respond("⏳ *Загрузка и пересылка видео в хранилище...*", parse_mode="md")
     try:
-        bin_msg = await bot.send_file(
-            BIN_CHANNEL, file=event.message.media, caption=f"User: {event.sender_id}"
-        )
+        bin_msg = await bot.send_file(BIN_CHANNEL, file=event.message.media, caption=f"User: {event.sender_id}")
         file_name, file_size, _ = get_file_info(bin_msg)
         stream_url = f"{FQDN}/stream/{bin_msg.id}/{quote(file_name)}"
         formatted_size = human_readable_size(file_size)
-
         await status_msg.edit(
             f"✅ **Прямая ссылка на видеопоток готова!**\\n\\n"
             f"📁 **Файл:** \`{file_name}\`\\n"
@@ -117,28 +137,76 @@ async def handle_media(event):
     except Exception as e:
         await status_msg.edit(f"❌ **Ошибка:** \`{str(e)}\`")
 
-# aiohttp HTTP Streaming Server
+async def handle_index(request):
+    return web.json_response({"service": "Telegram Video Streamer Bot", "status": "online"})
+
+async def handle_health(request):
+    return web.Response(status=200, text="OK")
+
+async def handle_options(request):
+    return web.Response(status=204, headers={
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+        "Access-Control-Allow-Headers": "Range, Content-Type, Authorization, If-Range",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, Content-Type, Content-Disposition, ETag",
+        "Access-Control-Max-Age": "86400",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "Vary": "Range, Origin",
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+    })
+
 async def handle_stream(request):
+    common_cors = {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+        "Access-Control-Allow-Headers": "Range, Content-Type, Authorization, If-Range",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, Content-Type, Content-Disposition, ETag",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "Vary": "Range, Origin",
+    }
     try:
         msg_id = int(request.match_info["message_id"])
         msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
     except Exception:
-        return web.Response(status=404, text="Video message not found")
+        return web.Response(status=404, headers=common_cors, text="Video message not found")
+
+    if not msg or not msg.media:
+        return web.Response(status=404, headers=common_cors, text="Video message not found")
 
     file_name, file_size, mime_type = get_file_info(msg)
-    if not file_size: return web.Response(status=400, text="File size unknown")
+    if not file_size:
+        return web.Response(status=400, headers=common_cors, text="File size unknown")
 
+    etag = f'"{msg_id}-{file_size}"'
     range_header = request.headers.get("Range")
-    if range_header:
-        try:
-            match = re.match(r"bytes=(\\d+)-(\\d+)?", range_header.strip())
-            start = int(match.group(1))
-            end = int(match.group(2)) if match.group(2) else file_size - 1
-        except Exception:
-            return web.Response(status=400, text="Invalid Range Header")
+    if_range_header = request.headers.get("If-Range")
+    use_range = bool(range_header)
+    if use_range and if_range_header:
+        cleaned = if_range_header.strip().removeprefix("W/").strip()
+        if cleaned != etag:
+            use_range = False
 
-        if start >= file_size or start < 0 or end >= file_size or start > end:
-            return web.Response(status=416, headers={"Content-Range": f"bytes */{file_size}"})
+    if use_range and range_header:
+        try:
+            match = re.match(r"^bytes=(\\d*)-(\\d*)$", range_header.strip())
+            if not match or (not match.group(1) and not match.group(2)):
+                raise ValueError("Invalid Range")
+            start_str, end_str = match.group(1), match.group(2)
+            if start_str == "":
+                start = max(0, file_size - int(end_str))
+                end = file_size - 1
+            else:
+                start = int(start_str)
+                end = min(int(end_str), file_size - 1) if end_str else file_size - 1
+        except Exception:
+            return web.Response(status=400, headers=common_cors, text="Invalid Range Header")
+
+        if start < 0 or start >= file_size or start > end:
+            return web.Response(status=416, headers={
+                **common_cors,
+                "Content-Range": f"bytes */{file_size}",
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+            })
 
         status_code = 206
         content_length = end - start + 1
@@ -148,37 +216,53 @@ async def handle_stream(request):
         status_code, content_length, content_range = 200, file_size, None
 
     headers = {
+        **common_cors,
         "Content-Type": mime_type,
         "Content-Length": str(content_length),
         "Accept-Ranges": "bytes",
-        "Content-Disposition": f'inline; filename="{file_name}"',
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+        "Content-Disposition": build_content_disposition(file_name),
+        "ETag": etag,
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Pragma": "no-cache",
+        "Expires": "0",
     }
-    if content_range: headers["Content-Range"] = content_range
-    if request.method == "HEAD": return web.Response(status=status_code, headers=headers)
+    if content_range:
+        headers["Content-Range"] = content_range
+    if request.method == "HEAD":
+        return web.Response(status=status_code, headers=headers)
 
     response = web.StreamResponse(status=status_code, headers=headers)
-    await response.prepare(request)
+    try:
+        await response.prepare(request)
+    except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
+        return response
 
-    # Chunk-by-chunk streaming from Telegram MTProto
-    CHUNK_SIZE = 512 * 1024
+    chunk_size = 4096 if content_length <= 65536 else 512 * 1024
+    aligned_offset = (start // chunk_size) * chunk_size
+    skip_bytes = start - aligned_offset
     bytes_remaining = content_length
-    async for chunk in bot.iter_download(msg.media, offset=start, request_size=CHUNK_SIZE):
-        if bytes_remaining <= 0: break
-        if len(chunk) > bytes_remaining: chunk = chunk[:bytes_remaining]
-        await response.write(chunk)
-        bytes_remaining -= len(chunk)
 
+    try:
+        async for chunk in bot.iter_download(msg.media, offset=aligned_offset, request_size=chunk_size):
+            if bytes_remaining <= 0: break
+            if skip_bytes > 0:
+                if len(chunk) <= skip_bytes:
+                    skip_bytes -= len(chunk)
+                    continue
+                chunk = chunk[skip_bytes:]
+                skip_bytes = 0
+            if len(chunk) > bytes_remaining:
+                chunk = chunk[:bytes_remaining]
+            await response.write(chunk)
+            bytes_remaining -= len(chunk)
+    except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
+        pass
     return response
 
-# Main Unified Entry Point
 def create_app():
     app = web.Application()
     app.router.add_get("/", handle_index)
     app.router.add_get("/health", handle_health)
-    # add_get automatically handles HEAD requests in aiohttp
     app.router.add_get("/stream/{message_id}", handle_stream)
     app.router.add_options("/stream/{message_id}", handle_options)
     app.router.add_get("/stream/{message_id}/{filename}", handle_stream)
@@ -191,11 +275,38 @@ async def main():
     runner = web.AppRunner(app)
     await runner.setup()
     await web.TCPSite(runner, "0.0.0.0", PORT).start()
-    logger.info("Service started successfully.")
     await asyncio.Event().wait()
 
 if __name__ == "__main__":
     asyncio.run(main())
+`;
+
+const caddyfileCode = `{
+\tservers {
+\t\tprotocols h1 h2
+\t}
+}
+
+tokkki.xyz {
+\t@stream path /stream/*
+
+\thandle @stream {
+\t\theader Cross-Origin-Resource-Policy "cross-origin"
+
+\t\treverse_proxy 127.0.0.1:8080 {
+\t\t\tflush_interval -1
+\t\t\theader_down -Server
+\t\t\theader_down -Alt-Svc
+\t\t}
+\t}
+
+\thandle {
+\t\treverse_proxy 127.0.0.1:8080 {
+\t\t\theader_down -Server
+\t\t\theader_down -Alt-Svc
+\t\t}
+\t}
+}
 `;
 
 const requirementsTxt = `telethon==1.36.0
@@ -233,17 +344,18 @@ BOT_TOKEN="1234567890:ABCdefGHIjklMNOpqrsTUVwxyz"
 BIN_CHANNEL=-1001234567890
 
 # Public Railway Domain (without trailing slash)
-FQDN="https://your-app.up.railway.app"
+FQDN="https://tokkki.xyz"
 
-# Server Port (Railway sets this automatically)
+# Server Port
 PORT=8080
 `;
 
 const files: FileItem[] = [
-  { id: 'main', filename: 'main.py', language: 'python', description: 'Полный монолитный код бота и aiohttp видео-стримера', content: mainPyCode, icon: FileCode },
+  { id: 'main', filename: 'main.py', language: 'python', description: 'Обновленный aiohttp видео-стример (iPadOS / AppleCoreMedia fix)', content: mainPyCode, icon: FileCode },
+  { id: 'caddy', filename: 'Caddyfile', language: 'plaintext', description: 'Конфиг Caddy: HTTP/1.1+2 (без h3), flush_interval -1, CORP cross-origin', content: caddyfileCode, icon: Server },
   { id: 'req', filename: 'requirements.txt', language: 'plaintext', description: 'Зависимости Python с C-ускорением cryptg', content: requirementsTxt, icon: Terminal },
-  { id: 'proc', filename: 'Procfile', language: 'dockerfile', description: 'Команда запуска Railway (web: python3 main.py)', content: procfileCode, icon: Server },
-  { id: 'docker', filename: 'Dockerfile', language: 'dockerfile', description: 'Контейнер для деплоя на Railway / Docker', content: dockerfileCode, icon: FileText },
+  { id: 'proc', filename: 'Procfile', language: 'dockerfile', description: 'Команда запуска (web: python3 main.py)', content: procfileCode, icon: Server },
+  { id: 'docker', filename: 'Dockerfile', language: 'dockerfile', description: 'Контейнер для деплоя', content: dockerfileCode, icon: FileText },
   { id: 'env', filename: '.env.example', language: 'ini', description: 'Шаблон переменных окружения', content: envExampleCode, icon: FileText },
 ];
 

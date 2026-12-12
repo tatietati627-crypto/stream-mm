@@ -1,0 +1,26 @@
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
+tokkki.xyz {
+	@stream path /stream/*
+
+	handle @stream {
+		header Cross-Origin-Resource-Policy "cross-origin"
+
+		reverse_proxy 127.0.0.1:8080 {
+			flush_interval -1
+			header_down -Server
+			header_down -Alt-Svc
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:8080 {
+			header_down -Server
+			header_down -Alt-Svc
+		}
+	}
+}

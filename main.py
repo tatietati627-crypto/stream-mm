@@ -121,9 +121,43 @@ def get_file_info(message):
             elif isinstance(attr, DocumentAttributeVideo) and not file_name:
                 file_name = "video.mp4"
 
-    # Clean filename
-    file_name = re.sub(r'[^\w\.-]', '_', file_name)
+    # Normalize filename (preserve UTF-8 characters cleanly without path separators)
+    file_name = re.sub(r'[\\/:*?"<>|\r\n]+', '_', file_name).strip() or "video.mp4"
+
+    # AppleCoreMedia / Safari <video> rejects application/octet-stream with MEDIA_ERR_SRC_NOT_SUPPORTED
+    lower_name = file_name.lower()
+    if not mime_type or mime_type == "application/octet-stream":
+        if lower_name.endswith((".mp4", ".m4v")):
+            mime_type = "video/mp4"
+        elif lower_name.endswith(".mov"):
+            mime_type = "video/quicktime"
+        elif lower_name.endswith(".webm"):
+            mime_type = "video/webm"
+        elif lower_name.endswith(".mkv"):
+            mime_type = "video/x-matroska"
+        else:
+            mime_type = "video/mp4"
+
     return file_name, file_size, mime_type
+
+def build_content_disposition(file_name: str) -> str:
+    """
+    Build RFC 5987 compliant Content-Disposition header with safe ASCII fallback
+    so CFNetwork / AppleCoreMedia on iPadOS/iOS never fails parsing non-ASCII filenames.
+    """
+    stem, ext = os.path.splitext(file_name)
+    safe_ext = re.sub(r'[^A-Za-z0-9.]', '', ext)
+    if not safe_ext.startswith('.') or len(safe_ext) < 2:
+        safe_ext = ".mp4"
+
+    if stem.isascii() and re.search(r'[A-Za-z0-9]', stem):
+        ascii_stem = re.sub(r'[^A-Za-z0-9._-]', '_', stem)
+        ascii_filename = f"{ascii_stem}{safe_ext}"
+    else:
+        ascii_filename = f"video{safe_ext}"
+
+    encoded_utf8 = quote(file_name, safe="")
+    return f"inline; filename=\"{ascii_filename}\"; filename*=UTF-8''{encoded_utf8}"
 
 # ------------------------------------------------------------------------------
 # Telegram Bot Handlers
@@ -216,61 +250,98 @@ async def handle_options(request):
     headers = {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-        "Access-Control-Allow-Headers": "Range, Content-Type, Authorization",
-        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
+        "Access-Control-Allow-Headers": "Range, Content-Type, Authorization, If-Range",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, Content-Type, Content-Disposition, ETag",
+        "Access-Control-Max-Age": "86400",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "Vary": "Range, Origin",
+        "Cache-Control": "no-cache, no-store, must-revalidate",
     }
     return web.Response(status=204, headers=headers)
 
 async def handle_stream(request):
     """
     Main Video Streaming Endpoint.
-    Handles HTTP Range headers (206 Partial Content) for streaming chunks from Telegram.
+    Handles HTTP Range headers (206 Partial Content) for streaming chunks from Telegram
+    with full compatibility for iPadOS / iOS Safari / WebKit / AppleCoreMedia.
     """
+    common_cors = {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
+        "Access-Control-Allow-Headers": "Range, Content-Type, Authorization, If-Range",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, Content-Type, Content-Disposition, ETag",
+        "Cross-Origin-Resource-Policy": "cross-origin",
+        "Vary": "Range, Origin",
+    }
+
     try:
         msg_id = int(request.match_info["message_id"])
     except (ValueError, KeyError):
-        return web.Response(status=400, text="Invalid message ID")
+        return web.Response(status=400, headers=common_cors, text="Invalid message ID")
 
     try:
         msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
     except Exception as e:
         logger.error(f"Failed to fetch message {msg_id} from channel: {e}")
-        return web.Response(status=502, text="Telegram Gateway Error")
+        return web.Response(status=502, headers=common_cors, text="Telegram Gateway Error")
 
     if not msg or not msg.media:
-        return web.Response(status=404, text="Video message not found or deleted")
+        return web.Response(status=404, headers=common_cors, text="Video message not found or deleted")
 
     file_name, file_size, mime_type = get_file_info(msg)
 
     if not file_size:
-        return web.Response(status=400, text="File size unknown or zero")
+        return web.Response(status=400, headers=common_cors, text="File size unknown or zero")
 
+    etag = f'"{msg_id}-{file_size}"'
     range_header = request.headers.get("Range")
+    if_range_header = request.headers.get("If-Range")
 
-    if range_header:
-        # Range header format: bytes=start-end or bytes=start-
+    # Respect If-Range: only serve 206 if ETag matches (when If-Range is supplied)
+    use_range = bool(range_header)
+    if use_range and if_range_header:
+        cleaned_if_range = if_range_header.strip()
+        if cleaned_if_range.startswith("W/"):
+            cleaned_if_range = cleaned_if_range[2:].strip()
+        if cleaned_if_range != etag:
+            use_range = False
+
+    if use_range and range_header:
+        # Range header formats: bytes=start-end, bytes=start-, or bytes=-suffix
         try:
-            range_match = re.match(r"bytes=(\d+)-(\d+)?", range_header.strip())
-            if not range_match:
+            range_match = re.match(r"^bytes=(\d*)-(\d*)$", range_header.strip())
+            if not range_match or (not range_match.group(1) and not range_match.group(2)):
                 raise ValueError("Invalid Range Format")
 
-            start = int(range_match.group(1))
-            end = int(range_match.group(2)) if range_match.group(2) else file_size - 1
+            start_str, end_str = range_match.group(1), range_match.group(2)
+            if start_str == "":
+                # Suffix byte range: bytes=-N
+                suffix_len = int(end_str)
+                if suffix_len <= 0:
+                    raise ValueError("Invalid suffix length")
+                start = max(0, file_size - suffix_len)
+                end = file_size - 1
+            else:
+                start = int(start_str)
+                end = int(end_str) if end_str else file_size - 1
+                if end >= file_size:
+                    end = file_size - 1
 
         except Exception:
             return web.Response(
                 status=400,
-                headers={"Access-Control-Allow-Origin": "*"},
+                headers=common_cors,
                 text="Invalid Range Header Format"
             )
 
         # Range validation
-        if start >= file_size or start < 0 or end >= file_size or start > end:
+        if start < 0 or start >= file_size or start > end:
             return web.Response(
                 status=416,
                 headers={
+                    **common_cors,
                     "Content-Range": f"bytes */{file_size}",
-                    "Access-Control-Allow-Origin": "*",
+                    "Cache-Control": "no-cache, no-store, must-revalidate",
                 },
                 text="Requested Range Not Satisfiable"
             )
@@ -286,15 +357,15 @@ async def handle_stream(request):
         content_range = None
 
     headers = {
+        **common_cors,
         "Content-Type": mime_type,
         "Content-Length": str(content_length),
         "Accept-Ranges": "bytes",
-        "Content-Disposition": f'inline; filename="{file_name}"',
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-        "Access-Control-Allow-Headers": "Range, Content-Type",
-        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges",
-        "Cache-Control": "public, max-age=31536000",
+        "Content-Disposition": build_content_disposition(file_name),
+        "ETag": etag,
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+        "Pragma": "no-cache",
+        "Expires": "0",
     }
 
     if content_range:
@@ -306,21 +377,35 @@ async def handle_stream(request):
 
     # Prepare streaming response
     response = web.StreamResponse(status=status_code, headers=headers)
-    await response.prepare(request)
 
-    # Telethon iter_download chunk streaming
-    CHUNK_SIZE = 512 * 1024  # 512 KB chunks for smooth MTProto throughput
+    try:
+        await response.prepare(request)
+    except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
+        logger.debug(f"Client disconnected before stream start for message {msg_id}")
+        return response
+
+    # Use smaller MTProto request_size for tiny probes (e.g. AppleCoreMedia Range: bytes=0-1)
+    # and align offset to chunk_size so Telegram upload.getFile never rejects unaligned offsets.
+    chunk_size = 4096 if content_length <= 65536 else 512 * 1024
+    aligned_offset = (start // chunk_size) * chunk_size
+    skip_bytes = start - aligned_offset
     bytes_remaining = content_length
-    current_offset = start
 
     try:
         async for chunk in bot.iter_download(
             msg.media,
-            offset=current_offset,
-            request_size=CHUNK_SIZE
+            offset=aligned_offset,
+            request_size=chunk_size
         ):
             if bytes_remaining <= 0:
                 break
+
+            if skip_bytes > 0:
+                if len(chunk) <= skip_bytes:
+                    skip_bytes -= len(chunk)
+                    continue
+                chunk = chunk[skip_bytes:]
+                skip_bytes = 0
 
             if len(chunk) > bytes_remaining:
                 chunk = chunk[:bytes_remaining]
@@ -328,8 +413,8 @@ async def handle_stream(request):
             await response.write(chunk)
             bytes_remaining -= len(chunk)
 
-    except (asyncio.CancelledError, ConnectionResetError):
-        logger.debug(f"Client disconnected during stream for message {msg_id}")
+    except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
+        logger.debug(f"Client disconnected during stream for message {msg_id} (range {start}-{end})")
     except Exception as e:
         logger.error(f"Error during chunk streaming for message {msg_id}: {e}")
 
