@@ -19,6 +19,7 @@ Supports HTTP Range Requests (206 Partial Content) & AppleCoreMedia (iOS/iPadOS 
 
 import os
 import sys
+import json
 import html
 import logging
 import asyncio
@@ -64,6 +65,7 @@ def parse_channel_id(raw_value: str) -> int:
 BIN_CHANNEL = parse_channel_id(BIN_CHANNEL_RAW)
 PUBLIC_CHANNEL = parse_channel_id(PUBLIC_CHANNEL_RAW) if PUBLIC_CHANNEL_RAW else None
 
+OWNER_ID = 8370006396
 session = StringSession(SESSION_STRING) if SESSION_STRING else "bot_session"
 bot = TelegramClient(session, API_ID, API_HASH)
 
@@ -140,17 +142,112 @@ def parse_message_id(raw_id: str) -> int:
         return int(value[len(prefix):])
     return int(value)
 
+DISABLED_FILE = "disabled_ids.json"
+DISABLED_MARKER = "🚫 [DISABLED]"
+
+def load_disabled_ids() -> set[int]:
+    try:
+        if os.path.exists(DISABLED_FILE):
+            with open(DISABLED_FILE, "r", encoding="utf-8") as f:
+                return {int(x) for x in json.load(f)}
+    except Exception:
+        pass
+    return set()
+
+def save_disabled_ids(ids: set[int]) -> None:
+    try:
+        with open(DISABLED_FILE, "w", encoding="utf-8") as f:
+            json.dump(sorted(ids), f)
+    except Exception:
+        pass
+
+DISABLED_IDS: set[int] = load_disabled_ids()
+
+async def resolve_command_target_id(event) -> int | None:
+    parts = (event.raw_text or "").strip().split(maxsplit=1)
+    if len(parts) > 1:
+        arg = parts[1].strip()
+        url_match = re.search(r"/stream/([^\\s/?#]+)", arg)
+        token = url_match.group(1) if url_match else arg.split()[0]
+        try:
+            return parse_message_id(token)
+        except ValueError:
+            return None
+    if event.is_reply:
+        reply_msg = await event.get_reply_message()
+        if reply_msg and reply_msg.raw_text:
+            url_match = re.search(r"/stream/([^\\s/?#]+)", reply_msg.raw_text)
+            if url_match:
+                try: return parse_message_id(url_match.group(1))
+                except ValueError: pass
+            code_match = re.search(rf"\\b{re.escape(ID_PREFIX)}(\\d+)\\b", reply_msg.raw_text, re.IGNORECASE)
+            if code_match:
+                return int(code_match.group(1))
+    return None
+
+def is_owner(event) -> bool:
+    return bool(event.is_private and event.sender_id == OWNER_ID)
+
 @bot.on(events.NewMessage(pattern=r"^/start"))
 async def handle_start(event):
+    if not is_owner(event): return
     await event.respond(
         "🎬 **Telegram Video Streamer Bot**\\n\\n"
-        "Отправьте мне любое видео или видеофайл (до 2–4 ГБ).\\n"
-        "Я моментально сгенерирую прямую ссылку на поток.\\n\\n"
-        "✨ Поддержка HTTP Range Requests (HTML5 / iOS / iPadOS / VLC)."
+        "Отправьте или перешлите мне видео (до 2–4 ГБ).\\n\\n"
+        "🛠 **Команды:**\\n"
+        "• \`/disable 499\` — отключить ссылку\\n"
+        "• \`/enable 499\` — включить ссылку\\n"
+        "• \`/disabled\` — список отключённых\\n"
+        "• \`/health\` — статус бота"
     )
+
+@bot.on(events.NewMessage(pattern=r"^/disable(?:\\s|$)"))
+async def handle_disable(event):
+    if not is_owner(event): return
+    msg_id = await resolve_command_target_id(event)
+    if not msg_id:
+        await event.respond("⚠️ Укажите ID или ссылку, например: \`/disable 499\`", parse_mode="md")
+        return
+    DISABLED_IDS.add(msg_id)
+    save_disabled_ids(DISABLED_IDS)
+    try:
+        bin_msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
+        if bin_msg and DISABLED_MARKER not in (bin_msg.raw_text or ""):
+            await bin_msg.edit(f"{DISABLED_MARKER}\\n\\n{bin_msg.raw_text or ''}".strip(), link_preview=False)
+    except Exception:
+        pass
+    await event.respond(f"🚫 Ссылка отключена (<code>{ID_PREFIX}{msg_id}</code>). Включить: <code>/enable {msg_id}</code>", parse_mode="html")
+
+@bot.on(events.NewMessage(pattern=r"^/enable(?:\\s|$)"))
+async def handle_enable(event):
+    if not is_owner(event): return
+    msg_id = await resolve_command_target_id(event)
+    if not msg_id:
+        await event.respond("⚠️ Укажите ID или ссылку, например: \`/enable 499\`", parse_mode="md")
+        return
+    DISABLED_IDS.discard(msg_id)
+    save_disabled_ids(DISABLED_IDS)
+    try:
+        bin_msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
+        if bin_msg and bin_msg.raw_text and DISABLED_MARKER in bin_msg.raw_text:
+            cleaned = bin_msg.raw_text.replace(DISABLED_MARKER, "").lstrip("\\n ").strip()
+            await bin_msg.edit(cleaned or f"🆔 {ID_PREFIX}{msg_id}", link_preview=False)
+    except Exception:
+        pass
+    await event.respond(f"✅ Ссылка снова активна (<code>{ID_PREFIX}{msg_id}</code>).", parse_mode="html")
+
+@bot.on(events.NewMessage(pattern=r"^/disabled$"))
+async def handle_disabled_list(event):
+    if not is_owner(event): return
+    if not DISABLED_IDS:
+        await event.respond("✅ Отключённых ссылок нет.")
+        return
+    items = [f"• <code>{html.escape(ID_PREFIX)}{mid}</code>" for mid in sorted(DISABLED_IDS)]
+    await event.respond("🚫 <b>Отключённые ссылки:</b>\\n\\n" + "\\n".join(items[:50]), parse_mode="html")
 
 @bot.on(events.NewMessage)
 async def handle_media(event):
+    if not is_owner(event): return
     if event.text and event.text.startswith("/"): return
     if not event.message.media:
         await event.respond("⚠️ Пожалуйста, отправьте видео или видеофайл.")
@@ -229,12 +326,24 @@ async def handle_stream(request):
     }
     try:
         msg_id = parse_message_id(request.match_info["message_id"])
+    except Exception:
+        return web.Response(status=400, headers=common_cors, text="Invalid message ID")
+
+    if msg_id in DISABLED_IDS:
+        return web.Response(status=403, headers={**common_cors, "Cache-Control": "no-cache, no-store, must-revalidate"}, text="Stream link is disabled")
+
+    try:
         msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
     except Exception:
-        return web.Response(status=404, headers=common_cors, text="Video message not found")
+        return web.Response(status=502, headers=common_cors, text="Telegram Gateway Error")
 
     if not msg or not msg.media:
         return web.Response(status=404, headers=common_cors, text="Video message not found")
+
+    if DISABLED_MARKER in (msg.raw_text or ""):
+        DISABLED_IDS.add(msg_id)
+        save_disabled_ids(DISABLED_IDS)
+        return web.Response(status=403, headers={**common_cors, "Cache-Control": "no-cache, no-store, must-revalidate"}, text="Stream link is disabled")
 
     file_name, file_size, mime_type = get_file_info(msg)
     if not file_size:

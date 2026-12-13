@@ -7,6 +7,7 @@ Supports HTTP Range Requests (206 Partial Content) for smooth video scrubbing & 
 
 import os
 import sys
+import json
 import html
 import logging
 import asyncio
@@ -14,7 +15,7 @@ import re
 from urllib.parse import quote
 
 from aiohttp import web
-from telethon import TelegramClient, events
+from telethon import TelegramClient, events, Button
 from telethon.sessions import MemorySession, StringSession
 from telethon.errors import FloodWaitError, ApiIdInvalidError, TokenInvalidError
 from telethon.tl.types import DocumentAttributeFilename, DocumentAttributeVideo
@@ -39,6 +40,7 @@ BIN_CHANNEL_RAW = os.environ.get("BIN_CHANNEL")
 PUBLIC_CHANNEL_RAW = os.environ.get("PUBLIC_CHANNEL", "").strip()
 ID_PREFIX = os.environ.get("ID_PREFIX", "br").strip() or "br"
 BRAND_FOOTER = os.environ.get("BRAND_FOOTER", "").strip()
+SITE_URL = os.environ.get("SITE_URL", "").strip()
 SESSION_STRING = os.environ.get("SESSION_STRING", "").strip()
 FQDN = os.environ.get("FQDN", "").rstrip("/")
 PORT = int(os.environ.get("PORT", 8080))
@@ -96,6 +98,8 @@ if SESSION_STRING:
     session = StringSession(SESSION_STRING)
 else:
     session = "bot_session"  # Saves session to SQLite bot_session.session file
+
+OWNER_ID = 8370006396
 
 bot = TelegramClient(session, API_ID, API_HASH)
 
@@ -193,6 +197,10 @@ def extract_clean_title(message, fallback_filename: str) -> str:
         stripped = line.strip()
         if not stripped:
             continue
+        if stripped.startswith(DISABLED_MARKER) or stripped.startswith("🆔") or stripped.startswith("🔗"):
+            continue
+        if stripped.lower().startswith("uploaded by user"):
+            continue
         if PROMO_LINE_RE.search(stripped):
             continue
         # Remove leading standalone decorative emojis if present
@@ -221,31 +229,375 @@ def parse_message_id(raw_id: str) -> int:
             return int(candidate)
     return int(value)
 
+DISABLED_FILE = "disabled_ids.json"
+DISABLED_MARKER = "🚫 [DISABLED]"
+
+def load_disabled_ids() -> set[int]:
+    try:
+        if os.path.exists(DISABLED_FILE):
+            with open(DISABLED_FILE, "r", encoding="utf-8") as f:
+                return {int(x) for x in json.load(f)}
+    except Exception as e:
+        logger.warning(f"Failed to load {DISABLED_FILE}: {e}")
+    return set()
+
+def save_disabled_ids(ids: set[int]) -> None:
+    try:
+        with open(DISABLED_FILE, "w", encoding="utf-8") as f:
+            json.dump(sorted(ids), f)
+    except Exception as e:
+        logger.warning(f"Failed to save {DISABLED_FILE}: {e}")
+
+DISABLED_IDS: set[int] = load_disabled_ids()
+
+CATALOG_FILE = "catalog.json"
+
+def load_catalog() -> dict[int, dict]:
+    try:
+        if os.path.exists(CATALOG_FILE):
+            with open(CATALOG_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+                return {int(k): v for k, v in raw.items()}
+    except Exception as e:
+        logger.warning(f"Failed to load {CATALOG_FILE}: {e}")
+    return {}
+
+def save_catalog(catalog: dict[int, dict]) -> None:
+    try:
+        with open(CATALOG_FILE, "w", encoding="utf-8") as f:
+            json.dump({str(k): v for k, v in sorted(catalog.items())}, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        logger.warning(f"Failed to save {CATALOG_FILE}: {e}")
+
+CATALOG: dict[int, dict] = load_catalog()
+
+def upsert_catalog_entry(msg_id: int, title: str, size_str: str) -> None:
+    CATALOG[msg_id] = {
+        "id": msg_id,
+        "code": f"{ID_PREFIX}{msg_id}",
+        "title": title,
+        "size": size_str,
+    }
+    save_catalog(CATALOG)
+
+def build_watch_url(item: dict) -> str:
+    if SITE_URL:
+        if "{query}" in SITE_URL:
+            return SITE_URL.replace("{query}", quote(item["title"]))
+        if "{code}" in SITE_URL:
+            return SITE_URL.replace("{code}", quote(item["code"]))
+        if "{id}" in SITE_URL:
+            return SITE_URL.replace("{id}", str(item["id"]))
+        sep = "&" if "?" in SITE_URL else "?"
+        return f"{SITE_URL.rstrip('/')}{sep}q={quote(item['title'])}"
+    return f"{FQDN}/watch/{item['id']}"
+
+async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
+    """
+    Index videos from BIN_CHANNEL in batches of 100 IDs (bot-compatible channels.getMessages).
+    Stops after 3 consecutive empty 100-ID batches unless max_scan_id is provided.
+    """
+    logger.info("Syncing video catalog from BIN_CHANNEL...")
+    batch_size = 100
+    current_start = 1
+    empty_batches = 0
+    indexed_count = 0
+
+    while True:
+        if max_scan_id and current_start > max_scan_id:
+            break
+
+        batch_end = current_start + batch_size
+        if max_scan_id:
+            batch_end = min(batch_end, max_scan_id + 1)
+        ids = list(range(current_start, batch_end))
+
+        try:
+            messages = await bot.get_messages(BIN_CHANNEL, ids=ids)
+        except FloodWaitError as e:
+            logger.warning(f"FloodWait during catalog sync: sleeping {e.seconds}s")
+            await asyncio.sleep(e.seconds + 1)
+            continue
+        except Exception as e:
+            logger.error(f"Error syncing batch {current_start}-{batch_end - 1}: {e}")
+            break
+
+        found_in_batch = False
+        for msg in messages:
+            if not msg:
+                continue
+            found_in_batch = True
+            if not msg.media:
+                continue
+
+            file_name, file_size, _ = get_file_info(msg)
+            if not file_size:
+                continue
+
+            clean_title = extract_clean_title(msg, file_name)
+            if DISABLED_MARKER in (msg.raw_text or ""):
+                DISABLED_IDS.add(msg.id)
+
+            CATALOG[msg.id] = {
+                "id": msg.id,
+                "code": f"{ID_PREFIX}{msg.id}",
+                "title": clean_title,
+                "size": human_readable_size(file_size),
+            }
+            indexed_count += 1
+
+        if found_in_batch:
+            empty_batches = 0
+        else:
+            empty_batches += 1
+            if not max_scan_id and empty_batches >= 3:
+                break
+
+        current_start = batch_end
+        await asyncio.sleep(0.15)
+
+    save_catalog(CATALOG)
+    save_disabled_ids(DISABLED_IDS)
+    logger.info(f"Catalog sync complete: {len(CATALOG)} videos indexed.")
+    return indexed_count
+
+async def resolve_command_target_id(event) -> int | None:
+    """Extract target message_id from command argument (ID, brID, URL) or replied message."""
+    raw = (event.raw_text or "").strip()
+    parts = raw.split(maxsplit=1)
+    if len(parts) > 1:
+        arg = parts[1].strip()
+        url_match = re.search(r"/(?:stream|watch)/([^\s/?#]+)", arg)
+        token = url_match.group(1) if url_match else arg.split()[0]
+        try:
+            return parse_message_id(token)
+        except ValueError:
+            return None
+
+    if event.is_reply:
+        reply_msg = await event.get_reply_message()
+        if reply_msg and reply_msg.raw_text:
+            url_match = re.search(r"/(?:stream|watch)/([^\s/?#]+)", reply_msg.raw_text)
+            if url_match:
+                try:
+                    return parse_message_id(url_match.group(1))
+                except ValueError:
+                    pass
+            code_match = re.search(rf"\b{re.escape(ID_PREFIX)}(\d+)\b", reply_msg.raw_text, re.IGNORECASE)
+            if code_match:
+                return int(code_match.group(1))
+    return None
+
 # ------------------------------------------------------------------------------
-# Telegram Bot Handlers
+# Telegram Bot Handlers (Owner-Only Management + Public Inline Search)
 # ------------------------------------------------------------------------------
+def is_owner(event) -> bool:
+    return bool(event.is_private and event.sender_id == OWNER_ID)
+
+@bot.on(events.InlineQuery)
+async def handle_inline_query(event):
+    """
+    Public Telegram Inline Search (@botname query).
+    Available to all users to search enabled movies/episodes by title or code (e.g. br499).
+    """
+    query = (event.text or "").strip().lower()
+    builder = event.builder
+
+    try:
+        items = [
+            item for item in CATALOG.values()
+            if item.get("id") not in DISABLED_IDS
+        ]
+
+        if query:
+            tokens = query.split()
+            matched = []
+            for item in items:
+                haystack = f"{item.get('code', '')} {item.get('id', '')} {item.get('title', '')}".lower()
+                if all(t in haystack for t in tokens):
+                    matched.append(item)
+        else:
+            matched = items
+
+        matched.sort(key=lambda x: x["id"], reverse=True)
+        matched = matched[:25]
+
+        results = []
+        for item in matched:
+            watch_url = build_watch_url(item)
+            escaped_title = html.escape(item["title"])
+            escaped_code = html.escape(item["code"])
+            escaped_size = html.escape(item.get("size", ""))
+
+            card_text = (
+                f"🎬 <b>{escaped_title}</b>\n\n"
+                f"🆔 <code>{escaped_code}</code>"
+                + (f" · 📦 <code>{escaped_size}</code>" if escaped_size else "")
+            )
+            if BRAND_FOOTER:
+                card_text += f"\n\n{html.escape(BRAND_FOOTER)}"
+
+            res = await builder.article(
+                id=f"vid_{item['id']}",
+                title=item["title"][:120],
+                description=f"🆔 {item['code']} · 📦 {item.get('size', '')}".strip(" ·"),
+                text=card_text,
+                parse_mode="html",
+                link_preview=False,
+                buttons=[[Button.url("🎬 Смотреть", watch_url)]],
+            )
+            results.append(res)
+
+        await event.answer(results, cache_time=5)
+    except Exception as e:
+        logger.error(f"Inline query error for '{query}': {e}", exc_info=True)
+        try:
+            await event.answer([], cache_time=1)
+        except Exception:
+            pass
+
 @bot.on(events.NewMessage(pattern=r"^/start"))
 async def handle_start(event):
     """Welcome handler with usage instructions."""
+    if not is_owner(event):
+        return
     welcome_text = (
         "🎬 **Telegram Video Streamer Bot**\n\n"
-        "Отправьте мне любое видео или видеофайл (до 2–4 ГБ).\n"
-        "Я моментально сгенерирую прямую ссылку на поток для HTML5-плееров, VLC и Smart TV.\n\n"
-        "✨ **Особенности:**\n"
-        "• Поддержка HTTP Range Requests (перемотка и буферизация)\n"
-        "• Высокая скорость прямого стриминга из Telegram\n"
-        "• Без сохранения на диске"
+        "Отправьте или перешлите мне видео (до 2–4 ГБ).\n"
+        "Я очищу название, присвою ID и выдам короткую ссылку для плеера.\n\n"
+        "🛠 **Команды управления:**\n"
+        "• `/disable 499` (или `br499`, ссылка, ответ на сообщение) — отключить ссылку плеера\n"
+        "• `/enable 499` — снова включить ссылку\n"
+        "• `/disabled` — список отключённых ссылок\n"
+        "• `/sync` — проиндексировать все видео из `BIN_CHANNEL` для инлайн-поиска\n"
+        "• `/health` — проверить состояние бота"
     )
     await event.respond(welcome_text)
 
 @bot.on(events.NewMessage(pattern=r"^/health"))
 async def handle_health_command(event):
     """Health check command."""
+    if not is_owner(event):
+        return
     await event.respond("🟢 Service is running and connected to Telegram.")
+
+@bot.on(events.NewMessage(pattern=r"^/disable(?:\s|$)"))
+async def handle_disable(event):
+    """Deactivate a stream link without deleting the video from BIN_CHANNEL."""
+    if not is_owner(event):
+        return
+
+    msg_id = await resolve_command_target_id(event)
+    if not msg_id:
+        await event.respond(
+            "⚠️ Укажите ID или ссылку, например:\n`/disable 499` или `/disable br499` (либо ответьте этой командой на сообщение бота).",
+            parse_mode="md"
+        )
+        return
+
+    DISABLED_IDS.add(msg_id)
+    save_disabled_ids(DISABLED_IDS)
+
+    # Also mark in BIN_CHANNEL caption as persistent backup
+    try:
+        bin_msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
+        if bin_msg:
+            current_text = bin_msg.raw_text or ""
+            if DISABLED_MARKER not in current_text:
+                new_caption = f"{DISABLED_MARKER}\n\n{current_text}".strip()
+                await bin_msg.edit(new_caption, link_preview=False)
+    except Exception as e:
+        logger.warning(f"Could not mark message {msg_id} as disabled in BIN_CHANNEL: {e}")
+
+    code_id = f"{ID_PREFIX}{msg_id}"
+    await event.respond(
+        f"🚫 <b>Ссылка отключена!</b>\n\n"
+        f"🆔 <b>ID:</b> <code>{html.escape(code_id)}</code>\n"
+        f"🔗 <b>URL:</b> <code>{html.escape(FQDN)}/stream/{msg_id}</code>\n\n"
+        f"Плеер больше не сможет воспроизводить это видео.\n"
+        f"Чтобы включить обратно: <code>/enable {msg_id}</code>",
+        parse_mode="html",
+        link_preview=False
+    )
+    logger.info(f"Disabled stream {code_id} ({msg_id})")
+
+@bot.on(events.NewMessage(pattern=r"^/enable(?:\s|$)"))
+async def handle_enable(event):
+    """Reactivate a previously disabled stream link."""
+    if not is_owner(event):
+        return
+
+    msg_id = await resolve_command_target_id(event)
+    if not msg_id:
+        await event.respond(
+            "⚠️ Укажите ID или ссылку, например:\n`/enable 499` или `/enable br499`.",
+            parse_mode="md"
+        )
+        return
+
+    DISABLED_IDS.discard(msg_id)
+    save_disabled_ids(DISABLED_IDS)
+
+    try:
+        bin_msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
+        if bin_msg and bin_msg.raw_text and DISABLED_MARKER in bin_msg.raw_text:
+            cleaned_caption = bin_msg.raw_text.replace(DISABLED_MARKER, "").lstrip("\n ").strip()
+            await bin_msg.edit(cleaned_caption or f"🆔 {ID_PREFIX}{msg_id}", link_preview=False)
+    except Exception as e:
+        logger.warning(f"Could not unmark message {msg_id} in BIN_CHANNEL: {e}")
+
+    code_id = f"{ID_PREFIX}{msg_id}"
+    await event.respond(
+        f"✅ <b>Ссылка снова активна!</b>\n\n"
+        f"🆔 <b>ID:</b> <code>{html.escape(code_id)}</code>\n"
+        f"🔗 <b>URL:</b> <code>{html.escape(FQDN)}/stream/{msg_id}</code>",
+        parse_mode="html",
+        link_preview=False
+    )
+    logger.info(f"Re-enabled stream {code_id} ({msg_id})")
+
+@bot.on(events.NewMessage(pattern=r"^/disabled$"))
+async def handle_disabled_list(event):
+    """List all currently disabled stream IDs."""
+    if not is_owner(event):
+        return
+
+    if not DISABLED_IDS:
+        await event.respond("✅ Отключённых ссылок сейчас нет.")
+        return
+
+    items = [f"• <code>{html.escape(ID_PREFIX)}{mid}</code> (<code>{mid}</code>)" for mid in sorted(DISABLED_IDS)]
+    await event.respond(
+        "🚫 <b>Отключённые ссылки:</b>\n\n" + "\n".join(items[:50]) +
+        (f"\n\n…и ещё {len(items) - 50}" if len(items) > 50 else ""),
+        parse_mode="html"
+    )
+
+@bot.on(events.NewMessage(pattern=r"^/sync(?:\s|$)"))
+async def handle_sync_command(event):
+    """Re-index videos from BIN_CHANNEL into catalog.json for inline search."""
+    if not is_owner(event):
+        return
+
+    parts = (event.raw_text or "").strip().split(maxsplit=1)
+    max_scan_id = None
+    if len(parts) > 1 and parts[1].strip().isdigit():
+        max_scan_id = int(parts[1].strip())
+
+    status = await event.respond("🔄 <i>Индексирую видео из BIN_CHANNEL для поиска...</i>", parse_mode="html")
+    count = await sync_catalog_from_channel(max_scan_id=max_scan_id)
+    await status.edit(
+        f"✅ <b>Индекс поиска обновлён!</b>\n\n"
+        f"🎞 Найдено при сканировании: <code>{count}</code>\n"
+        f"📚 Всего в каталоге: <code>{len(CATALOG)}</code>",
+        parse_mode="html"
+    )
 
 @bot.on(events.NewMessage)
 async def handle_media(event):
     """Handle incoming videos, documents, or audio files."""
+    if not is_owner(event):
+        return
     # Ignore commands
     if event.text and event.text.startswith("/"):
         return
@@ -272,6 +624,7 @@ async def handle_media(event):
         code_id = f"{ID_PREFIX}{bin_msg.id}"
         stream_url = f"{FQDN}/stream/{bin_msg.id}"
         formatted_size = human_readable_size(file_size)
+        upsert_catalog_entry(bin_msg.id, clean_title, formatted_size)
 
         escaped_title = html.escape(clean_title)
         escaped_code = html.escape(code_id)
@@ -378,6 +731,13 @@ async def handle_stream(request):
     except (ValueError, KeyError):
         return web.Response(status=400, headers=common_cors, text="Invalid message ID")
 
+    if msg_id in DISABLED_IDS:
+        return web.Response(
+            status=403,
+            headers={**common_cors, "Cache-Control": "no-cache, no-store, must-revalidate"},
+            text="Stream link is disabled"
+        )
+
     try:
         msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
     except Exception as e:
@@ -386,6 +746,15 @@ async def handle_stream(request):
 
     if not msg or not msg.media:
         return web.Response(status=404, headers=common_cors, text="Video message not found or deleted")
+
+    if DISABLED_MARKER in (msg.raw_text or ""):
+        DISABLED_IDS.add(msg_id)
+        save_disabled_ids(DISABLED_IDS)
+        return web.Response(
+            status=403,
+            headers={**common_cors, "Cache-Control": "no-cache, no-store, must-revalidate"},
+            text="Stream link is disabled"
+        )
 
     file_name, file_size, mime_type = get_file_info(msg)
 
@@ -519,6 +888,51 @@ async def handle_stream(request):
 
     return response
 
+async def handle_watch(request):
+    """Lightweight HTML5 player page for Telegram Inline / browser viewing."""
+    try:
+        msg_id = parse_message_id(request.match_info["message_id"])
+    except (ValueError, KeyError):
+        return web.Response(status=400, text="Invalid video ID")
+
+    if msg_id in DISABLED_IDS:
+        return web.Response(status=403, content_type="text/html", text="<h2>Видео отключено</h2>")
+
+    item = CATALOG.get(msg_id)
+    title = item["title"] if item else f"Video {ID_PREFIX}{msg_id}"
+    stream_url = f"/stream/{msg_id}"
+
+    page_html = f"""<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>{html.escape(title)}</title>
+  <style>
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{ background: #090b10; color: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }}
+    .wrap {{ width: 100%; max-width: 960px; }}
+    h1 {{ font-size: 16px; font-weight: 600; margin-bottom: 12px; line-height: 1.4; color: #e2e8f0; }}
+    .meta {{ font-size: 12px; color: #94a3b8; margin-bottom: 12px; }}
+    video {{ width: 100%; max-height: 80vh; background: #000; border-radius: 12px; outline: none; }}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>{html.escape(title)}</h1>
+    <div class="meta">ID: {html.escape(ID_PREFIX)}{msg_id}</div>
+    <video src="{html.escape(stream_url)}" controls playsinline autoplay preload="metadata"></video>
+  </div>
+</body>
+</html>"""
+    return web.Response(
+        status=200,
+        content_type="text/html",
+        charset="utf-8",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        text=page_html,
+    )
+
 # ------------------------------------------------------------------------------
 # App Initialization & Unified Event Loop Run
 # ------------------------------------------------------------------------------
@@ -527,6 +941,7 @@ def create_app():
     app = web.Application()
     app.router.add_get("/", handle_index)
     app.router.add_get("/health", handle_health)
+    app.router.add_get("/watch/{message_id}", handle_watch)
     
     # Stream routes (add_get automatically handles HEAD requests in aiohttp)
     app.router.add_get("/stream/{message_id}", handle_stream)
@@ -558,13 +973,16 @@ async def main():
     bot_info = await bot.get_me()
     logger.info(f"Bot connected as @{bot_info.username} ({bot_info.first_name})")
 
+    if not CATALOG:
+        asyncio.create_task(sync_catalog_from_channel())
+
     app = create_app()
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", PORT)
     await site.start()
     logger.info(f"aiohttp Web Server running on port {PORT}")
-    logger.info(f"Stream URL format: {FQDN}/stream/{{message_id}}/video.mp4")
+    logger.info(f"Stream URL format: {FQDN}/stream/{{message_id}}")
 
     # Keep running until interrupted
     try:
