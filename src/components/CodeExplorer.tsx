@@ -19,6 +19,7 @@ Supports HTTP Range Requests (206 Partial Content) & AppleCoreMedia (iOS/iPadOS 
 
 import os
 import sys
+import html
 import logging
 import asyncio
 import re
@@ -41,6 +42,9 @@ API_ID_RAW = os.environ.get("API_ID")
 API_HASH = os.environ.get("API_HASH")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 BIN_CHANNEL_RAW = os.environ.get("BIN_CHANNEL")
+PUBLIC_CHANNEL_RAW = os.environ.get("PUBLIC_CHANNEL", "").strip()
+ID_PREFIX = os.environ.get("ID_PREFIX", "br").strip() or "br"
+BRAND_FOOTER = os.environ.get("BRAND_FOOTER", "").strip()
 SESSION_STRING = os.environ.get("SESSION_STRING", "").strip()
 FQDN = os.environ.get("FQDN", "").rstrip("/")
 PORT = int(os.environ.get("PORT", 8080))
@@ -53,9 +57,12 @@ if missing_vars:
     sys.exit(1)
 
 API_ID = int(API_ID_RAW)
-BIN_CHANNEL = int(BIN_CHANNEL_RAW)
-if BIN_CHANNEL > 0:
-    BIN_CHANNEL = int(f"-100{BIN_CHANNEL}")
+def parse_channel_id(raw_value: str) -> int:
+    val = int(raw_value)
+    return int(f"-100{val}") if val > 0 else val
+
+BIN_CHANNEL = parse_channel_id(BIN_CHANNEL_RAW)
+PUBLIC_CHANNEL = parse_channel_id(PUBLIC_CHANNEL_RAW) if PUBLIC_CHANNEL_RAW else None
 
 session = StringSession(SESSION_STRING) if SESSION_STRING else "bot_session"
 bot = TelegramClient(session, API_ID, API_HASH)
@@ -106,6 +113,33 @@ def build_content_disposition(file_name: str) -> str:
     encoded_utf8 = quote(file_name, safe="")
     return f"inline; filename=\\"{ascii_filename}\\"; filename*=UTF-8''{encoded_utf8}"
 
+PROMO_LINE_RE = re.compile(
+    r"(?:@[A-Za-z0-9_]{3,}|https?://|t\\.me/|\\b[A-Za-z0-9-]+\\.(?:tv|xyz|ru|com|net|org|me|club|site|online|top|pro|cc|io|su|ua|kz|by)\\b)",
+    re.IGNORECASE,
+)
+
+def extract_clean_title(message, fallback_filename: str) -> str:
+    raw_caption = getattr(message, "raw_text", None) or getattr(message, "text", None) or ""
+    clean_lines = []
+    for line in raw_caption.splitlines():
+        stripped = line.strip()
+        if not stripped or PROMO_LINE_RE.search(stripped):
+            continue
+        stripped = re.sub(r"^[🎬🍿📺🎥🔗👉📌🆔]+\\s*", "", stripped).strip()
+        if stripped:
+            clean_lines.append(stripped)
+    if clean_lines:
+        return "\\n".join(clean_lines)
+    stem = os.path.splitext(fallback_filename)[0]
+    return re.sub(r"[_]+", " ", stem).strip() or "Видео"
+
+def parse_message_id(raw_id: str) -> int:
+    value = re.sub(r"\\.(?:mp4|m4v|mov|webm|mkv)$", "", raw_id.strip(), flags=re.IGNORECASE)
+    prefix = ID_PREFIX.lower()
+    if prefix and value.lower().startswith(prefix) and value[len(prefix):].isdigit():
+        return int(value[len(prefix):])
+    return int(value)
+
 @bot.on(events.NewMessage(pattern=r"^/start"))
 async def handle_start(event):
     await event.respond(
@@ -121,21 +155,50 @@ async def handle_media(event):
     if not event.message.media:
         await event.respond("⚠️ Пожалуйста, отправьте видео или видеофайл.")
         return
-    status_msg = await event.respond("⏳ *Загрузка и пересылка видео в хранилище...*", parse_mode="md")
+    status_msg = await event.respond("⏳ <i>Загрузка и сохранение видео...</i>", parse_mode="html")
     try:
-        bin_msg = await bot.send_file(BIN_CHANNEL, file=event.message.media, caption=f"User: {event.sender_id}")
+        orig_name, _, _ = get_file_info(event.message)
+        clean_title = extract_clean_title(event.message, orig_name)
+        bin_msg = await bot.send_file(BIN_CHANNEL, file=event.message.media, caption=f"🎬 {clean_title}")
         file_name, file_size, _ = get_file_info(bin_msg)
-        stream_url = f"{FQDN}/stream/{bin_msg.id}/{quote(file_name)}"
+        code_id = f"{ID_PREFIX}{bin_msg.id}"
+        stream_url = f"{FQDN}/stream/{bin_msg.id}"
         formatted_size = human_readable_size(file_size)
+
+        escaped_title = html.escape(clean_title)
+        escaped_code = html.escape(code_id)
+        escaped_url = html.escape(stream_url)
+        escaped_size = html.escape(formatted_size)
+
+        try:
+            await bin_msg.edit(
+                f"🎬 <b>{escaped_title}</b>\\n\\n🆔 <code>{escaped_code}</code>\\n🔗 <code>{escaped_url}</code>",
+                parse_mode="html", link_preview=False
+            )
+        except Exception:
+            pass
+
+        public_status = ""
+        if PUBLIC_CHANNEL and PUBLIC_CHANNEL != BIN_CHANNEL:
+            try:
+                pub_cap = f"🎬 <b>{escaped_title}</b>\\n\\n🆔 <code>{escaped_code}</code>"
+                if BRAND_FOOTER:
+                    pub_cap += f"\\n\\n{html.escape(BRAND_FOOTER)}"
+                await bot.send_file(PUBLIC_CHANNEL, file=bin_msg.media, caption=pub_cap, parse_mode="html")
+                public_status = "\\n📢 Опубликовано в каталог-канал."
+            except Exception as pub_err:
+                public_status = f"\\n⚠️ Ошибка публикации в PUBLIC_CHANNEL: <code>{html.escape(str(pub_err))}</code>"
+
         await status_msg.edit(
-            f"✅ **Прямая ссылка на видеопоток готова!**\\n\\n"
-            f"📁 **Файл:** \`{file_name}\`\\n"
-            f"📦 **Размер:** \`{formatted_size}\`\\n"
-            f"🔗 **Ссылка:** \`{stream_url}\`",
-            parse_mode="md", link_preview=False
+            f"✅ <b>Видео готово!</b>\\n\\n"
+            f"🎬 <b>Название:</b> {escaped_title}\\n"
+            f"🆔 <b>ID:</b> <code>{escaped_code}</code>\\n"
+            f"📦 <b>Размер:</b> <code>{escaped_size}</code>\\n"
+            f"🔗 <b>Ссылка:</b> <code>{escaped_url}</code>{public_status}",
+            parse_mode="html", link_preview=False
         )
     except Exception as e:
-        await status_msg.edit(f"❌ **Ошибка:** \`{str(e)}\`")
+        await status_msg.edit(f"❌ <b>Ошибка:</b> <code>{html.escape(str(e))}</code>", parse_mode="html")
 
 async def handle_index(request):
     return web.json_response({"service": "Telegram Video Streamer Bot", "status": "online"})
@@ -165,7 +228,7 @@ async def handle_stream(request):
         "Vary": "Range, Origin",
     }
     try:
-        msg_id = int(request.match_info["message_id"])
+        msg_id = parse_message_id(request.match_info["message_id"])
         msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
     except Exception:
         return web.Response(status=404, headers=common_cors, text="Video message not found")
@@ -343,7 +406,12 @@ BOT_TOKEN="1234567890:ABCdefGHIjklMNOpqrsTUVwxyz"
 # Storage Channel ID (must start with -100 for supergroups/channels)
 BIN_CHANNEL=-1001234567890
 
-# Public Railway Domain (without trailing slash)
+# Optional: Public Catalog Channel ID & Custom Ecosystem Branding
+# PUBLIC_CHANNEL=-1009876543210
+ID_PREFIX="br"
+# BRAND_FOOTER="🎬 @YourBot • tokkki.xyz"
+
+# Public Domain (without trailing slash)
 FQDN="https://tokkki.xyz"
 
 # Server Port

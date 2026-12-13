@@ -7,6 +7,7 @@ Supports HTTP Range Requests (206 Partial Content) for smooth video scrubbing & 
 
 import os
 import sys
+import html
 import logging
 import asyncio
 import re
@@ -35,6 +36,9 @@ API_ID_RAW = os.environ.get("API_ID")
 API_HASH = os.environ.get("API_HASH")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 BIN_CHANNEL_RAW = os.environ.get("BIN_CHANNEL")
+PUBLIC_CHANNEL_RAW = os.environ.get("PUBLIC_CHANNEL", "").strip()
+ID_PREFIX = os.environ.get("ID_PREFIX", "br").strip() or "br"
+BRAND_FOOTER = os.environ.get("BRAND_FOOTER", "").strip()
 SESSION_STRING = os.environ.get("SESSION_STRING", "").strip()
 FQDN = os.environ.get("FQDN", "").rstrip("/")
 PORT = int(os.environ.get("PORT", 8080))
@@ -58,18 +62,31 @@ except ValueError:
     logger.error(f"API_ID must be an integer, got '{API_ID_RAW}'")
     sys.exit(1)
 
+def parse_channel_id(raw_value: str, name: str) -> int:
+    val = int(raw_value)
+    if val > 0:
+        val = int(f"-100{val}")
+    return val
+
 try:
-    BIN_CHANNEL = int(BIN_CHANNEL_RAW)
-    # Ensure supergroup/channel ID has proper -100 prefix if passed as positive or short ID
-    if BIN_CHANNEL > 0:
-        BIN_CHANNEL = int(f"-100{BIN_CHANNEL}")
+    BIN_CHANNEL = parse_channel_id(BIN_CHANNEL_RAW, "BIN_CHANNEL")
 except ValueError:
     logger.error(f"BIN_CHANNEL must be an integer (e.g. -1001234567890), got '{BIN_CHANNEL_RAW}'")
     sys.exit(1)
 
-logger.info(f"Configuration Loaded:")
+PUBLIC_CHANNEL = None
+if PUBLIC_CHANNEL_RAW:
+    try:
+        PUBLIC_CHANNEL = parse_channel_id(PUBLIC_CHANNEL_RAW, "PUBLIC_CHANNEL")
+    except ValueError:
+        logger.warning(f"Invalid PUBLIC_CHANNEL '{PUBLIC_CHANNEL_RAW}', skipping public channel publishing.")
+
+logger.info("Configuration Loaded:")
 logger.info(f"  FQDN: {FQDN}")
 logger.info(f"  BIN_CHANNEL: {BIN_CHANNEL}")
+if PUBLIC_CHANNEL:
+    logger.info(f"  PUBLIC_CHANNEL: {PUBLIC_CHANNEL}")
+logger.info(f"  ID_PREFIX: {ID_PREFIX}")
 logger.info(f"  PORT: {PORT}")
 
 # ------------------------------------------------------------------------------
@@ -159,6 +176,51 @@ def build_content_disposition(file_name: str) -> str:
     encoded_utf8 = quote(file_name, safe="")
     return f"inline; filename=\"{ascii_filename}\"; filename*=UTF-8''{encoded_utf8}"
 
+PROMO_LINE_RE = re.compile(
+    r"(?:@[A-Za-z0-9_]{3,}|https?://|t\.me/|\b[A-Za-z0-9-]+\.(?:tv|xyz|ru|com|net|org|me|club|site|online|top|pro|cc|io|su|ua|kz|by)\b)",
+    re.IGNORECASE,
+)
+
+def extract_clean_title(message, fallback_filename: str) -> str:
+    """
+    Extract clean movie/cartoon title from incoming forwarded caption,
+    stripping third-party bot mentions, links, and promo footers.
+    """
+    raw_caption = getattr(message, "raw_text", None) or getattr(message, "text", None) or ""
+    clean_lines = []
+
+    for line in raw_caption.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if PROMO_LINE_RE.search(stripped):
+            continue
+        # Remove leading standalone decorative emojis if present
+        stripped = re.sub(r"^[🎬🍿📺🎥🔗👉📌🆔]+\s*", "", stripped).strip()
+        if stripped:
+            clean_lines.append(stripped)
+
+    if clean_lines:
+        return "\n".join(clean_lines)
+
+    # Fallback: readable filename without extension
+    stem = os.path.splitext(fallback_filename)[0]
+    readable = re.sub(r"[_]+", " ", stem).strip()
+    return readable or "Видео"
+
+def parse_message_id(raw_id: str) -> int:
+    """
+    Parse numeric message_id from URLs like /stream/200, /stream/200.mp4, or /stream/br200.
+    """
+    value = raw_id.strip()
+    value = re.sub(r"\.(?:mp4|m4v|mov|webm|mkv)$", "", value, flags=re.IGNORECASE)
+    prefix = ID_PREFIX.lower()
+    if prefix and value.lower().startswith(prefix):
+        candidate = value[len(prefix):]
+        if candidate.isdigit():
+            return int(candidate)
+    return int(value)
+
 # ------------------------------------------------------------------------------
 # Telegram Bot Handlers
 # ------------------------------------------------------------------------------
@@ -193,40 +255,77 @@ async def handle_media(event):
         await event.respond("⚠️ Пожалуйста, отправьте видео или видеофайл.")
         return
 
-    status_msg = await event.respond("⏳ *Загрузка и пересылка видео в хранилище...*", parse_mode="md")
+    status_msg = await event.respond("⏳ <i>Загрузка и сохранение видео...</i>", parse_mode="html")
 
     try:
-        # Forward or send media to BIN_CHANNEL
+        orig_name, _, _ = get_file_info(message)
+        clean_title = extract_clean_title(message, orig_name)
+
+        # Send media to BIN_CHANNEL (reuses Telegram media without re-downloading)
         bin_msg = await bot.send_file(
             BIN_CHANNEL,
             file=message.media,
-            caption=f"Uploaded by user `{event.sender_id}`"
+            caption=f"🎬 {clean_title}"
         )
 
         file_name, file_size, mime_type = get_file_info(bin_msg)
-        encoded_name = quote(file_name)
-        stream_url = f"{FQDN}/stream/{bin_msg.id}/{encoded_name}"
-
+        code_id = f"{ID_PREFIX}{bin_msg.id}"
+        stream_url = f"{FQDN}/stream/{bin_msg.id}"
         formatted_size = human_readable_size(file_size)
 
+        escaped_title = html.escape(clean_title)
+        escaped_code = html.escape(code_id)
+        escaped_url = html.escape(stream_url)
+        escaped_size = html.escape(formatted_size)
+
+        # Update caption in BIN_CHANNEL with assigned ID and short stream URL
+        bin_caption = (
+            f"🎬 <b>{escaped_title}</b>\n\n"
+            f"🆔 <code>{escaped_code}</code>\n"
+            f"🔗 <code>{escaped_url}</code>"
+        )
+        try:
+            await bin_msg.edit(bin_caption, parse_mode="html", link_preview=False)
+        except Exception as edit_err:
+            logger.warning(f"Could not update caption in BIN_CHANNEL for {bin_msg.id}: {edit_err}")
+
+        # Optionally publish clean viewer post to PUBLIC_CHANNEL
+        public_status = ""
+        if PUBLIC_CHANNEL and PUBLIC_CHANNEL != BIN_CHANNEL:
+            try:
+                public_caption = f"🎬 <b>{escaped_title}</b>\n\n🆔 <code>{escaped_code}</code>"
+                if BRAND_FOOTER:
+                    public_caption += f"\n\n{html.escape(BRAND_FOOTER)}"
+                await bot.send_file(
+                    PUBLIC_CHANNEL,
+                    file=bin_msg.media,
+                    caption=public_caption,
+                    parse_mode="html"
+                )
+                public_status = "\n📢 Опубликовано в каталог-канал."
+            except Exception as pub_err:
+                logger.warning(f"Failed to publish to PUBLIC_CHANNEL {PUBLIC_CHANNEL}: {pub_err}")
+                public_status = f"\n⚠️ Не удалось опубликовать в PUBLIC_CHANNEL: <code>{html.escape(str(pub_err))}</code>"
+
         response_text = (
-            f"✅ **Прямая ссылка на видеопоток готова!**\n\n"
-            f"📁 **Файл:** `{file_name}`\n"
-            f"📦 **Размер:** `{formatted_size}`\n"
-            f"🔗 **Ссылка:** `{stream_url}`\n\n"
-            f"💡 *Вы можете вставить эту ссылку в HTML5 `<video>`, VLC, MPV или Smart TV Плеер. Перемотка поддерживается.*"
+            f"✅ <b>Видео готово!</b>\n\n"
+            f"🎬 <b>Название:</b> {escaped_title}\n"
+            f"🆔 <b>ID:</b> <code>{escaped_code}</code>\n"
+            f"📦 <b>Размер:</b> <code>{escaped_size}</code>\n"
+            f"🔗 <b>Ссылка:</b> <code>{escaped_url}</code>"
+            f"{public_status}"
         )
 
         await status_msg.edit(
             response_text,
-            parse_mode="md",
+            parse_mode="html",
             link_preview=False
         )
-        logger.info(f"Generated stream URL for message_id {bin_msg.id} ({formatted_size})")
+        logger.info(f"Generated {code_id} -> {stream_url} ({formatted_size}) | {clean_title}")
 
     except Exception as e:
         logger.error(f"Error processing video: {e}", exc_info=True)
-        await status_msg.edit(f"❌ **Ошибка при обработке файла:** `{str(e)}`")
+        await status_msg.edit(f"❌ <b>Ошибка при обработке файла:</b> <code>{html.escape(str(e))}</code>", parse_mode="html")
 
 # ------------------------------------------------------------------------------
 # aiohttp Web Server (Stream Endpoint with Range Requests)
@@ -275,7 +374,7 @@ async def handle_stream(request):
     }
 
     try:
-        msg_id = int(request.match_info["message_id"])
+        msg_id = parse_message_id(request.match_info["message_id"])
     except (ValueError, KeyError):
         return web.Response(status=400, headers=common_cors, text="Invalid message ID")
 
