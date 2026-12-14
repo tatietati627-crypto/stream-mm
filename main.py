@@ -12,14 +12,20 @@ import html
 import logging
 import asyncio
 import re
+import time
 from urllib.parse import quote
 
 from aiohttp import web
 from dotenv import load_dotenv
 from telethon import TelegramClient, events, Button
 from telethon.sessions import MemorySession, StringSession
-from telethon.errors import FloodWaitError, ApiIdInvalidError, TokenInvalidError
-from telethon.tl.types import DocumentAttributeFilename, DocumentAttributeVideo
+from telethon.errors import FloodWaitError, ApiIdInvalidError, TokenInvalidError, MessageNotModifiedError
+from telethon.tl.types import (
+    DocumentAttributeFilename,
+    DocumentAttributeVideo,
+    InputWebDocument,
+    UpdateBotInlineSend,
+)
 
 from grabber import GrabberManager
 from kinopoisk import KinopoiskClient
@@ -250,6 +256,9 @@ def extract_clean_title(message, fallback_filename: str) -> str:
     readable = re.sub(r"[_]+", " ", stem).strip()
     return readable or "Видео"
 
+KP_ID_TOKEN_RE = re.compile(r"^kp(\d+)$", re.IGNORECASE)
+KP_TEXT_RE = re.compile(r"\bkp(\d+)\b", re.IGNORECASE)
+
 def parse_message_id(raw_id: str) -> int:
     """
     Parse numeric message_id from URLs like /stream/200, /stream/200.mp4, or /stream/br200.
@@ -262,6 +271,14 @@ def parse_message_id(raw_id: str) -> int:
         if candidate.isdigit():
             return int(candidate)
     return int(value)
+
+def parse_kp_token(raw_id: str) -> int | None:
+    """Extract numeric kp_id from tokens like kp5512084 or kp5512084.mp4."""
+    if ID_PREFIX.lower() == "kp":
+        return None
+    value = re.sub(r"\.(?:mp4|m4v|mov|webm|mkv)$", "", raw_id.strip(), flags=re.IGNORECASE)
+    m = KP_ID_TOKEN_RE.match(value)
+    return int(m.group(1)) if m else None
 
 DISABLED_FILE = "disabled_ids.json"
 DISABLED_MARKER = "🚫 [DISABLED]"
@@ -304,14 +321,36 @@ def save_catalog(catalog: dict[int, dict]) -> None:
         logger.warning(f"Failed to save {CATALOG_FILE}: {e}")
 
 CATALOG: dict[int, dict] = load_catalog()
+KP_STREAM_INDEX: dict[int, int] = {}
+_sync_task: asyncio.Task | None = None
+BOT_USERNAME: str = ""
+BOT_SELF_ID: int | None = None
+INLINE_SELECTION_CACHE: dict[tuple[int, str], dict] = {}
+DELIVERED_INLINE_CACHE: dict[tuple[int, str], float] = {}
+POSTER_TEXT_RE = re.compile(r"🖼\s*Постер:\s*(https?://\S+)", re.IGNORECASE)
 
-def upsert_catalog_entry(msg_id: int, title: str, size_str: str) -> None:
-    CATALOG[msg_id] = {
+def upsert_catalog_entry(
+    msg_id: int,
+    title: str,
+    size_str: str,
+    kp_id: int | None = None,
+    poster_url: str = "",
+) -> None:
+    prev = CATALOG.get(msg_id) or {}
+    entry: dict = {
         "id": msg_id,
         "code": f"{ID_PREFIX}{msg_id}",
         "title": title,
         "size": size_str,
     }
+    resolved_kp = int(kp_id) if kp_id else prev.get("kp_id")
+    if resolved_kp:
+        entry["kp_id"] = int(resolved_kp)
+        KP_STREAM_INDEX.setdefault(int(resolved_kp), msg_id)
+    resolved_poster = (poster_url or prev.get("poster") or "").strip()
+    if resolved_poster:
+        entry["poster"] = resolved_poster
+    CATALOG[msg_id] = entry
     save_catalog(CATALOG)
 
 kinopoisk_client = KinopoiskClient(KINOPOISK_API_KEY, provider=KINOPOISK_API_PROVIDER)
@@ -333,6 +372,25 @@ grabber = GrabberManager(
     human_readable_size_fn=human_readable_size,
     upsert_catalog_fn=upsert_catalog_entry,
 )
+
+def rebuild_kp_stream_index() -> None:
+    KP_STREAM_INDEX.clear()
+    for mid, item in sorted(CATALOG.items()):
+        kid = item.get("kp_id")
+        if kid and str(kid).isdigit():
+            KP_STREAM_INDEX.setdefault(int(kid), int(mid))
+    for rec in grabber.export_records:
+        kid = rec.get("kp_id")
+        if not kid or not str(kid).isdigit():
+            continue
+        kid_int = int(kid)
+        if kid_int in KP_STREAM_INDEX:
+            continue
+        mid = grabber.resolve_kp_msg_id(kid_int)
+        if mid:
+            KP_STREAM_INDEX[kid_int] = mid
+
+rebuild_kp_stream_index()
 
 def build_watch_url(item: dict) -> str:
     if SITE_URL:
@@ -394,12 +452,22 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
             if DISABLED_MARKER in (msg.raw_text or ""):
                 DISABLED_IDS.add(msg.id)
 
-            CATALOG[msg.id] = {
+            kp_match = KP_TEXT_RE.search(msg.raw_text or "")
+            kp_id = int(kp_match.group(1)) if kp_match else None
+            poster_match = POSTER_TEXT_RE.search(msg.raw_text or "")
+            poster_url = poster_match.group(1).strip() if poster_match else ""
+
+            entry = {
                 "id": msg.id,
                 "code": f"{ID_PREFIX}{msg.id}",
                 "title": clean_title,
                 "size": human_readable_size(file_size),
             }
+            if kp_id:
+                entry["kp_id"] = kp_id
+            if poster_url:
+                entry["poster"] = poster_url
+            CATALOG[msg.id] = entry
             indexed_count += 1
 
         if found_in_batch:
@@ -414,17 +482,95 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
 
     save_catalog(CATALOG)
     save_disabled_ids(DISABLED_IDS)
+    rebuild_kp_stream_index()
     logger.info(f"Catalog sync complete: {len(CATALOG)} videos indexed.")
     return indexed_count
 
+def _parse_query_int(request, *keys: str) -> int | None:
+    if request is None:
+        return None
+    for k in keys:
+        val = (request.query.get(k) or "").strip()
+        if val.isdigit() and int(val) > 0:
+            return int(val)
+    return None
+
+def _lookup_cached_kp_msg_id(
+    kp_id: int,
+    *,
+    season: int | None = None,
+    episode: int | None = None,
+) -> int | None:
+    msg_id = grabber.resolve_kp_msg_id(kp_id, season=season, episode=episode)
+    if msg_id:
+        return msg_id
+
+    matched_items = [
+        (int(mid), item)
+        for mid, item in sorted(CATALOG.items())
+        if item.get("kp_id") == kp_id
+    ]
+    if season is not None or episode is not None:
+        target_s = season or 1
+        target_e = episode or 1
+        ep_re = re.compile(rf"\b{target_s}\s*сезон\s*{target_e}\s*серия\b", re.IGNORECASE)
+        for mid, item in matched_items:
+            if ep_re.search(str(item.get("title") or "")):
+                return mid
+        if target_s == 1 and target_e == 1 and len(matched_items) == 1:
+            return matched_items[0][0]
+        return None
+
+    if kp_id in KP_STREAM_INDEX:
+        return KP_STREAM_INDEX[kp_id]
+    if matched_items:
+        return matched_items[0][0]
+    return None
+
+async def resolve_stream_target(raw_id: str, request=None) -> tuple[int, int | None]:
+    """
+    Resolve /stream/{raw_id} or /watch/{raw_id} into (bin_msg_id, kp_id).
+    Supports numeric IDs (501), prefixed IDs (br501), filenames (501.mp4),
+    and Kinopoisk IDs (kp5512084, kp5512084.mp4, with optional ?s=1&e=2).
+    """
+    kp_id = parse_kp_token(raw_id)
+    if kp_id is not None:
+        season = _parse_query_int(request, "s", "season")
+        episode = _parse_query_int(request, "e", "episode")
+
+        msg_id = _lookup_cached_kp_msg_id(kp_id, season=season, episode=episode)
+        if msg_id:
+            return msg_id, kp_id
+
+        if _sync_task is not None and not _sync_task.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(_sync_task), timeout=10.0)
+            except Exception:
+                pass
+            msg_id = _lookup_cached_kp_msg_id(kp_id, season=season, episode=episode)
+            if msg_id:
+                return msg_id, kp_id
+
+        msg_id = await grabber.grab_single_kp_on_demand(kp_id, season=season, episode=episode)
+        if msg_id:
+            KP_STREAM_INDEX.setdefault(kp_id, msg_id)
+            return msg_id, kp_id
+
+        raise LookupError(f"Kinopoisk video kp{kp_id} not found")
+
+    return parse_message_id(raw_id), None
+
 async def resolve_command_target_id(event) -> int | None:
-    """Extract target message_id from command argument (ID, brID, URL) or replied message."""
+    """Extract target message_id from command argument (ID, brID, kpID, URL) or replied message."""
     raw = (event.raw_text or "").strip()
     parts = raw.split(maxsplit=1)
     if len(parts) > 1:
         arg = parts[1].strip()
         url_match = re.search(r"/(?:stream|watch)/([^\s/?#]+)", arg)
         token = url_match.group(1) if url_match else arg.split()[0]
+        kp_id = parse_kp_token(token)
+        if kp_id is not None:
+            return _lookup_cached_kp_msg_id(kp_id)
         try:
             return parse_message_id(token)
         except ValueError:
@@ -435,6 +581,9 @@ async def resolve_command_target_id(event) -> int | None:
         if reply_msg and reply_msg.raw_text:
             url_match = re.search(r"/(?:stream|watch)/([^\s/?#]+)", reply_msg.raw_text)
             if url_match:
+                kp_id = parse_kp_token(url_match.group(1))
+                if kp_id is not None:
+                    return _lookup_cached_kp_msg_id(kp_id)
                 try:
                     return parse_message_id(url_match.group(1))
                 except ValueError:
@@ -445,62 +594,461 @@ async def resolve_command_target_id(event) -> int | None:
     return None
 
 # ------------------------------------------------------------------------------
-# Telegram Bot Handlers (Owner-Only Management + Public Inline Search)
+# Telegram Bot Handlers (Inline Search with Posters + Direct Video Delivery)
 # ------------------------------------------------------------------------------
 def is_owner(event) -> bool:
     return bool(event.is_private and event.sender_id == ADMIN_ID)
+
+def _build_inline_thumb(poster_url: str) -> InputWebDocument | None:
+    url = (poster_url or "").strip()
+    if not url.startswith(("http://", "https://")):
+        return None
+    low = url.lower().split("?", 1)[0]
+    if low.endswith(".png"):
+        mime = "image/png"
+    elif low.endswith(".webp"):
+        mime = "image/webp"
+    else:
+        mime = "image/jpeg"
+    return InputWebDocument(url=url, size=0, mime_type=mime, attributes=[])
+
+def _find_export_record(kp_id: int | None, msg_id: int | None = None) -> dict | None:
+    if kp_id:
+        for rec in reversed(grabber.export_records):
+            if rec.get("kp_id") == kp_id:
+                return rec
+    if msg_id:
+        needle = f"/stream/{msg_id}"
+        for rec in reversed(grabber.export_records):
+            for s in rec.get("seasons") or []:
+                for ep in s.get("episodes") or []:
+                    url = str(ep.get("url") or "")
+                    if url.endswith(needle) or f"{needle}/" in url:
+                        return rec
+    return None
+
+def _enrich_item_meta(item: dict) -> dict:
+    msg_id = int(item["id"])
+    kp_id = item.get("kp_id")
+    kp_id_int = int(kp_id) if kp_id and str(kp_id).isdigit() else None
+
+    export_rec = _find_export_record(kp_id_int, msg_id=msg_id)
+    if export_rec and not kp_id_int and export_rec.get("kp_id"):
+        kp_id_int = int(export_rec["kp_id"])
+
+    kp_cached = kinopoisk_client._cache_get(kp_id_int) if kp_id_int else None
+    poster_url = (
+        (item.get("poster") or "").strip()
+        or ((export_rec or {}).get("poster") or "").strip()
+        or (kp_cached.poster_url if kp_cached else "")
+    )
+    category = (
+        (export_rec or {}).get("type")
+        or (kp_cached.category if kp_cached else "")
+        or "Фильм"
+    )
+    rating_kp = kp_cached.rating_kp if kp_cached else None
+    year = (export_rec or {}).get("year") or (kp_cached.year if kp_cached else None)
+    seasons = (export_rec or {}).get("seasons") or []
+    return {
+        **item,
+        "kp_id": kp_id_int,
+        "poster": poster_url,
+        "category": category,
+        "rating_kp": rating_kp,
+        "year": year,
+        "seasons": seasons,
+        "series_title": (export_rec or {}).get("title") or item.get("title", ""),
+    }
+
+def _get_series_episodes(kp_id: int) -> list[tuple[int, int, int]]:
+    """Return sorted list of (season, episode, msg_id) for a kp_id."""
+    rec = _find_export_record(kp_id)
+    episodes_list: list[tuple[int, int, int]] = []
+    if rec:
+        for s in rec.get("seasons") or []:
+            s_num = int(s.get("season") or 1)
+            for ep in s.get("episodes") or []:
+                e_num = int(ep.get("number") or 1)
+                m = re.search(r"/stream/(\d+)", str(ep.get("url") or ""))
+                if m:
+                    mid = int(m.group(1))
+                    if mid not in DISABLED_IDS:
+                        episodes_list.append((s_num, e_num, mid))
+    if not episodes_list:
+        ep_re = re.compile(r"(\d+)\s*сезон\s*(\d+)\s*серия", re.IGNORECASE)
+        for mid, item in sorted(CATALOG.items()):
+            if mid in DISABLED_IDS or item.get("kp_id") != kp_id:
+                continue
+            m = ep_re.search(str(item.get("title") or ""))
+            if m:
+                episodes_list.append((int(m.group(1)), int(m.group(2)), int(mid)))
+            else:
+                episodes_list.append((1, 1, int(mid)))
+    episodes_list.sort(key=lambda t: (t[0], t[1], t[2]))
+    return episodes_list
+
+def _build_video_buttons(msg_id: int, kp_id: int | None, item_meta: dict) -> list[list]:
+    buttons: list[list] = []
+    if kp_id:
+        ep_list = _get_series_episodes(kp_id)
+        if len(ep_list) > 1:
+            cur_idx = 0
+            for i, (_, _, mid) in enumerate(ep_list):
+                if mid == msg_id:
+                    cur_idx = i
+                    break
+            cur_s, cur_e, _ = ep_list[cur_idx]
+            nav_row = []
+            if cur_idx > 0:
+                ps, pe, _ = ep_list[cur_idx - 1]
+                nav_row.append(Button.inline("⬅️ Назад", f"ep:{kp_id}:{ps}:{pe}".encode("utf-8")))
+            nav_row.append(Button.inline(f"{cur_s}с · {cur_e}с", b"noop"))
+            if cur_idx + 1 < len(ep_list):
+                ns, ne, _ = ep_list[cur_idx + 1]
+                nav_row.append(Button.inline("Вперёд ➡️", f"ep:{kp_id}:{ns}:{ne}".encode("utf-8")))
+            buttons.append(nav_row)
+
+            seasons_first: dict[int, int] = {}
+            for s_num, e_num, _ in ep_list:
+                seasons_first.setdefault(s_num, e_num)
+            if len(seasons_first) > 1:
+                season_btns = []
+                for s_num, first_e in sorted(seasons_first.items())[:12]:
+                    label = f"• {s_num} сезон •" if s_num == cur_s else f"{s_num} сезон"
+                    season_btns.append(Button.inline(label, f"ep:{kp_id}:{s_num}:{first_e}".encode("utf-8")))
+                for i in range(0, len(season_btns), 4):
+                    buttons.append(season_btns[i:i + 4])
+
+    watch_url = build_watch_url({"id": msg_id, "code": f"{ID_PREFIX}{msg_id}", "title": item_meta.get("title", "")})
+    buttons.append([Button.url("🎬 Смотреть онлайн", watch_url)])
+    return buttons
+
+async def send_video_to_chat(
+    chat_id: int,
+    msg_id: int,
+    *,
+    kp_id: int | None = None,
+    edit_event=None,
+) -> bool:
+    if msg_id in DISABLED_IDS:
+        if edit_event:
+            await edit_event.answer("🚫 Это видео отключено.", alert=True)
+        else:
+            await bot.send_message(chat_id, "🚫 Это видео отключено.")
+        return False
+
+    try:
+        bin_msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
+    except Exception as e:
+        logger.warning(f"Failed to fetch BIN_CHANNEL message {msg_id}: {e}")
+        return False
+
+    if not bin_msg or not bin_msg.media or DISABLED_MARKER in (bin_msg.raw_text or ""):
+        if edit_event:
+            await edit_event.answer("⚠️ Видео не найдено в хранилище.", alert=True)
+        else:
+            await bot.send_message(chat_id, "⚠️ Видео не найдено в хранилище.")
+        return False
+
+    raw_item = CATALOG.get(msg_id)
+    if not raw_item:
+        file_name, file_size, _ = get_file_info(bin_msg)
+        raw_item = {
+            "id": msg_id,
+            "code": f"{ID_PREFIX}{msg_id}",
+            "title": extract_clean_title(bin_msg, file_name),
+            "size": human_readable_size(file_size),
+            "kp_id": kp_id,
+        }
+    meta = _enrich_item_meta(raw_item)
+    resolved_kp = kp_id or meta.get("kp_id")
+
+    lines = [f"🎬 <b>{html.escape(meta['title'])}</b>", ""]
+    info_parts = [f"🆔 <code>{html.escape(meta['code'])}</code>"]
+    if meta.get("size"):
+        info_parts.append(f"📦 <code>{html.escape(meta['size'])}</code>")
+    lines.append(" · ".join(info_parts))
+
+    kp_parts = []
+    if resolved_kp:
+        kp_parts.append(f"🎞 <b>KP:</b> <code>kp{resolved_kp}</code>")
+    if meta.get("rating_kp"):
+        kp_parts.append(f"⭐️ <code>{meta['rating_kp']:.1f}</code>")
+    if kp_parts:
+        lines.append(" · ".join(kp_parts))
+
+    if BRAND_FOOTER:
+        lines.append("")
+        lines.append(html.escape(BRAND_FOOTER))
+
+    caption = "\n".join(lines)
+    buttons = _build_video_buttons(msg_id, resolved_kp, meta)
+
+    if edit_event is not None:
+        try:
+            await edit_event.edit(
+                file=bin_msg.media,
+                text=caption,
+                parse_mode="html",
+                link_preview=False,
+                buttons=buttons,
+            )
+            return True
+        except MessageNotModifiedError:
+            return True
+        except Exception as e:
+            logger.debug(f"Callback edit(file=...) fallback to send_file for {msg_id}: {e}")
+
+    await bot.send_file(
+        chat_id,
+        file=bin_msg.media,
+        caption=caption,
+        parse_mode="html",
+        buttons=buttons,
+    )
+    return True
+
+def _cleanup_inline_caches() -> None:
+    now = time.monotonic()
+    if len(INLINE_SELECTION_CACHE) > 500:
+        stale = [k for k, v in INLINE_SELECTION_CACHE.items() if now - v.get("ts", 0) > 600]
+        for k in stale:
+            INLINE_SELECTION_CACHE.pop(k, None)
+    if len(DELIVERED_INLINE_CACHE) > 500:
+        stale = [k for k, ts in DELIVERED_INLINE_CACHE.items() if now - ts > 60]
+        for k in stale:
+            DELIVERED_INLINE_CACHE.pop(k, None)
+
+def _mark_inline_delivered(user_id: int, target_key: str) -> bool:
+    """Return True if we should deliver now, False if already delivered within last 8s."""
+    _cleanup_inline_caches()
+    now = time.monotonic()
+    key = (user_id, target_key)
+    prev = DELIVERED_INLINE_CACHE.get(key)
+    if prev and (now - prev) < 8.0:
+        return False
+    DELIVERED_INLINE_CACHE[key] = now
+    return True
+
+async def _deliver_kp_on_demand_to_chat(chat_id: int, kp_id: int) -> None:
+    existing = _lookup_cached_kp_msg_id(kp_id)
+    if existing:
+        await send_video_to_chat(chat_id, existing, kp_id=kp_id)
+        return
+    if grabber.is_running():
+        await bot.send_message(
+            chat_id,
+            f"⏳ Сейчас запущен массовый импорт. Попробуйте посмотреть <code>kp{kp_id}</code> онлайн: "
+            f"{html.escape(FQDN)}/stream/kp{kp_id}",
+            parse_mode="html",
+            link_preview=False,
+        )
+        return
+    wait_msg = await bot.send_message(
+        chat_id,
+        f"⏳ <i>Загружаю kp{kp_id}...</i>",
+        parse_mode="html",
+    )
+    msg_id = await grabber.grab_single_kp_on_demand(kp_id)
+    try:
+        await wait_msg.delete()
+    except Exception:
+        pass
+    if msg_id:
+        KP_STREAM_INDEX.setdefault(kp_id, msg_id)
+        await send_video_to_chat(chat_id, msg_id, kp_id=kp_id)
+    else:
+        await bot.send_message(
+            chat_id,
+            f"⚠️ Видео по <code>kp{kp_id}</code> не найдено у источника.",
+            parse_mode="html",
+        )
+
+def _group_catalog_for_search(query: str) -> list[dict]:
+    items = [
+        _enrich_item_meta(item)
+        for item in CATALOG.values()
+        if item.get("id") not in DISABLED_IDS
+    ]
+    wants_episode = bool(
+        re.search(r"\b(?:сезон|серия)\b", query)
+        or re.match(rf"^(?:{re.escape(ID_PREFIX)})?\d+$", query)
+    )
+    if not wants_episode:
+        grouped: dict[int | str, dict] = {}
+        for item in sorted(items, key=lambda x: x["id"]):
+            kid = item.get("kp_id")
+            key: int | str = f"kp:{kid}" if kid else f"id:{item['id']}"
+            if key not in grouped:
+                # Prefer clean series title in grouped view when multiple seasons exist
+                if kid and len(item.get("seasons") or []) >= 1 and item.get("series_title"):
+                    item = {**item, "title": item["series_title"]}
+                grouped[key] = item
+        items = list(grouped.values())
+
+    if not query:
+        items.sort(key=lambda x: x["id"], reverse=True)
+        return items
+
+    tokens = query.split()
+    matched = []
+    for item in items:
+        kid = item.get("kp_id")
+        kp_tokens = f"kp{kid} {kid}" if kid else ""
+        haystack = (
+            f"{item.get('code', '')} {item.get('id', '')} {kp_tokens} "
+            f"{item.get('category', '')} {item.get('year', '')} {item.get('title', '')}"
+        ).lower()
+        if all(t in haystack for t in tokens):
+            matched.append(item)
+
+    matched.sort(key=lambda x: x["id"], reverse=True)
+    return matched
 
 @bot.on(events.InlineQuery)
 async def handle_inline_query(event):
     """
     Public Telegram Inline Search (@botname query).
-    Available to all users to search enabled movies/episodes by title or code (e.g. br499).
+    Displays Kinopoisk posters, KP ID, rating/category, and sends videos directly in bot DM.
     """
     query = (event.text or "").strip().lower()
     builder = event.builder
+    peer_name = type(getattr(event.query, "peer_type", None)).__name__
+    is_same_bot_pm = "SameBotPM" in peer_name
 
     try:
-        items = [
-            item for item in CATALOG.values()
-            if item.get("id") not in DISABLED_IDS
-        ]
-
-        if query:
-            tokens = query.split()
-            matched = []
-            for item in items:
-                haystack = f"{item.get('code', '')} {item.get('id', '')} {item.get('title', '')}".lower()
-                if all(t in haystack for t in tokens):
-                    matched.append(item)
-        else:
-            matched = items
-
-        matched.sort(key=lambda x: x["id"], reverse=True)
-        matched = matched[:25]
-
+        matched = _group_catalog_for_search(query)[:25]
         results = []
+        _cleanup_inline_caches()
+
+        # If user queried a kp_id directly and it's not yet in catalog, offer live Kinopoisk preview card
+        kp_query_id = parse_kp_token(query) or (int(query) if re.fullmatch(r"\d{4,10}", query) else None)
+        if kp_query_id and not any(m.get("kp_id") == kp_query_id for m in matched) and kinopoisk_client.is_configured():
+            kp_meta = await kinopoisk_client.get_by_id(kp_query_id)
+            if kp_meta:
+                res_id = f"kp_{kp_meta.kp_id}"
+                title = kp_meta.display_title()
+                desc_parts = []
+                if kp_meta.rating_kp:
+                    desc_parts.append(f"kp: {kp_meta.rating_kp:.1f}")
+                desc_parts.append(f"kp{kp_meta.kp_id}")
+                desc_parts.append(kp_meta.category)
+                desc = " · ".join(desc_parts)
+                thumb = _build_inline_thumb(kp_meta.poster_url)
+                stream_kp_url = f"{FQDN}/watch/kp{kp_meta.kp_id}"
+
+                if is_same_bot_pm:
+                    card_text = (
+                        f"🎬 <b>{html.escape(title)}</b>\n"
+                        f"🎞 <code>kp{kp_meta.kp_id}</code>"
+                    )
+                    card_buttons = [[Button.url("🎬 Смотреть онлайн", stream_kp_url)]]
+                    use_preview = False
+                else:
+                    bot_start = f"https://t.me/{BOT_USERNAME}?start=kp_{kp_meta.kp_id}" if BOT_USERNAME else stream_kp_url
+                    poster_anchor = f'<a href="{html.escape(kp_meta.poster_url)}">&#8203;</a>' if kp_meta.poster_url else ""
+                    card_text = (
+                        f"{poster_anchor}🎬 <b>{html.escape(title)}</b>\n\n"
+                        f"📂 {html.escape(kp_meta.category)}"
+                        + (f" · ⭐️ KP: <code>{kp_meta.rating_kp:.1f}</code>" if kp_meta.rating_kp else "")
+                        + f"\n🎞 <code>kp{kp_meta.kp_id}</code>"
+                    )
+                    card_buttons = [[
+                        Button.url("▶️ Смотреть в боте", bot_start),
+                        Button.url("🌐 Онлайн", stream_kp_url),
+                    ]]
+                    use_preview = bool(kp_meta.poster_url)
+
+                INLINE_SELECTION_CACHE[(event.sender_id, res_id)] = {
+                    "peer_type": peer_name,
+                    "msg_id": None,
+                    "kp_id": kp_meta.kp_id,
+                    "ts": time.monotonic(),
+                }
+                results.append(
+                    await builder.article(
+                        id=res_id,
+                        title=title[:120],
+                        description=desc[:160],
+                        thumb=thumb,
+                        text=card_text,
+                        parse_mode="html",
+                        link_preview=use_preview,
+                        buttons=card_buttons,
+                    )
+                )
+
         for item in matched:
+            msg_id = int(item["id"])
+            kp_id = item.get("kp_id")
+            poster_url = item.get("poster", "")
             watch_url = build_watch_url(item)
             escaped_title = html.escape(item["title"])
             escaped_code = html.escape(item["code"])
-            escaped_size = html.escape(item.get("size", ""))
 
-            card_text = (
-                f"🎬 <b>{escaped_title}</b>\n\n"
-                f"🆔 <code>{escaped_code}</code>"
-                + (f" · 📦 <code>{escaped_size}</code>" if escaped_size else "")
-            )
-            if BRAND_FOOTER:
-                card_text += f"\n\n{html.escape(BRAND_FOOTER)}"
+            desc_parts = []
+            if item.get("rating_kp"):
+                desc_parts.append(f"kp: {item['rating_kp']:.1f}")
+            if kp_id:
+                desc_parts.append(f"kp{kp_id}")
+            if item.get("category"):
+                desc_parts.append(item["category"])
+            seasons = item.get("seasons") or []
+            if len(seasons) > 1:
+                desc_parts.append(f"{len(seasons)} сез.")
+            elif item.get("size"):
+                desc_parts.append(item["size"])
+            desc_parts.append(item["code"])
+            desc_line = " · ".join(str(p) for p in desc_parts if p)
 
+            res_id = f"vid_{msg_id}"
+            thumb = _build_inline_thumb(poster_url)
+
+            if is_same_bot_pm:
+                card_text = (
+                    f"🎬 <b>{escaped_title}</b>\n"
+                    f"🆔 <code>{escaped_code}</code>"
+                    + (f" · 🎞 <code>kp{kp_id}</code>" if kp_id else "")
+                )
+                card_buttons = [[Button.url("🎬 Смотреть онлайн", watch_url)]]
+                use_preview = False
+            else:
+                poster_anchor = f'<a href="{html.escape(poster_url)}">&#8203;</a>' if poster_url else ""
+                card_text = (
+                    f"{poster_anchor}🎬 <b>{escaped_title}</b>\n\n"
+                    f"📂 {html.escape(item.get('category', 'Фильм'))}"
+                    + (f" · ⭐️ KP: <code>{item['rating_kp']:.1f}</code>" if item.get("rating_kp") else "")
+                    + f"\n🆔 <code>{escaped_code}</code>"
+                    + (f" · 🎞 <code>kp{kp_id}</code>" if kp_id else "")
+                    + (f" · 📦 <code>{html.escape(item['size'])}</code>" if item.get("size") else "")
+                )
+                if BRAND_FOOTER:
+                    card_text += f"\n\n{html.escape(BRAND_FOOTER)}"
+                if BOT_USERNAME:
+                    card_buttons = [[
+                        Button.url("▶️ Смотреть в боте", f"https://t.me/{BOT_USERNAME}?start=v_{msg_id}"),
+                        Button.url("🌐 Онлайн", watch_url),
+                    ]]
+                else:
+                    card_buttons = [[Button.url("🎬 Смотреть", watch_url)]]
+                use_preview = bool(poster_url)
+
+            INLINE_SELECTION_CACHE[(event.sender_id, res_id)] = {
+                "peer_type": peer_name,
+                "msg_id": msg_id,
+                "kp_id": kp_id,
+                "ts": time.monotonic(),
+            }
             res = await builder.article(
-                id=f"vid_{item['id']}",
+                id=res_id,
                 title=item["title"][:120],
-                description=f"🆔 {item['code']} · 📦 {item.get('size', '')}".strip(" ·"),
+                description=desc_line[:160],
+                thumb=thumb,
                 text=card_text,
                 parse_mode="html",
-                link_preview=False,
-                buttons=[[Button.url("🎬 Смотреть", watch_url)]],
+                link_preview=use_preview,
+                buttons=card_buttons,
             )
             results.append(res)
 
@@ -512,11 +1060,97 @@ async def handle_inline_query(event):
         except Exception:
             pass
 
-@bot.on(events.NewMessage(pattern=r"^/start"))
-async def handle_start(event):
-    """Welcome handler with usage instructions."""
-    if not is_owner(event):
+@bot.on(events.Raw(types=UpdateBotInlineSend))
+async def handle_inline_send(event):
+    """If user chose an inline result inside our bot's DM (Inline Feedback enabled), send the video immediately."""
+    try:
+        user_id = getattr(event, "user_id", None)
+        res_id = getattr(event, "id", "") or ""
+        if not user_id or not res_id:
+            return
+        ctx = INLINE_SELECTION_CACHE.get((user_id, res_id))
+        if not ctx or "SameBotPM" not in str(ctx.get("peer_type", "")):
+            return
+
+        if res_id.startswith("vid_"):
+            msg_id = int(res_id[4:])
+            kp_id = ctx.get("kp_id")
+            if _mark_inline_delivered(user_id, f"vid:{msg_id}"):
+                await send_video_to_chat(user_id, msg_id, kp_id=kp_id)
+        elif res_id.startswith("kp_"):
+            kp_id = int(res_id[3:])
+            if _mark_inline_delivered(user_id, f"kp:{kp_id}"):
+                await _deliver_kp_on_demand_to_chat(user_id, kp_id)
+    except Exception as e:
+        logger.warning(f"UpdateBotInlineSend error: {e}")
+
+@bot.on(events.CallbackQuery)
+async def handle_callbacks(event):
+    """Handle episode/season switching and search pick buttons directly in Telegram."""
+    data = (event.data or b"").decode("utf-8", errors="ignore")
+    if data == "noop":
+        await event.answer()
         return
+
+    if data == "grab_resume":
+        if event.sender_id != ADMIN_ID:
+            await event.answer("Доступно только владельцу.", alert=True)
+            return
+        res_text = await grabber.resume_from_captcha()
+        await event.answer(res_text[:180], alert=False)
+        return
+
+    ep_match = re.match(r"^ep:(\d+):(\d+):(\d+)$", data)
+    if ep_match:
+        kp_id = int(ep_match.group(1))
+        season = int(ep_match.group(2))
+        episode = int(ep_match.group(3))
+        msg_id = _lookup_cached_kp_msg_id(kp_id, season=season, episode=episode)
+        if not msg_id:
+            await event.answer("Серия не найдена.", alert=True)
+            return
+        await event.answer(f"Сезон {season}, серия {episode}")
+        await send_video_to_chat(event.chat_id, msg_id, kp_id=kp_id, edit_event=event)
+        return
+
+    pick_match = re.match(r"^pick:(\d+)$", data)
+    if pick_match:
+        msg_id = int(pick_match.group(1))
+        await event.answer()
+        await send_video_to_chat(event.chat_id, msg_id)
+        return
+
+@bot.on(events.NewMessage(pattern=r"^/start(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_start(event):
+    """Welcome handler + deep-link video delivery (/start v_501 or /start kp_5512084)."""
+    raw = (event.raw_text or "").strip()
+    parts = raw.split(maxsplit=1)
+    payload = parts[1].strip() if len(parts) > 1 else ""
+
+    if event.is_private and payload:
+        v_match = re.match(r"^v_(\d+)$", payload)
+        if v_match:
+            msg_id = int(v_match.group(1))
+            await send_video_to_chat(event.chat_id, msg_id)
+            return
+        kp_match = re.match(r"^kp_?(\d+)$", payload, re.IGNORECASE)
+        if kp_match:
+            kp_id = int(kp_match.group(1))
+            await _deliver_kp_on_demand_to_chat(event.chat_id, kp_id)
+            return
+
+    if not is_owner(event):
+        if event.is_private:
+            bot_mention = f"@{BOT_USERNAME}" if BOT_USERNAME else "бота"
+            await event.respond(
+                f"🎬 <b>Поиск и просмотр видео</b>\n\n"
+                f"• Введите в любом чате или здесь <code>{html.escape(bot_mention)} название</code> для поиска с постерами и KP ID.\n"
+                f"• Или просто отправьте мне название фильма / <code>kp2213</code>.",
+                parse_mode="html",
+                buttons=[[Button.switch_inline("🔍 Найти фильм", query="", same_peer=True)]],
+            )
+        return
+
     welcome_text = (
         "🎬 **Telegram Video Streamer Bot**\n\n"
         "Отправьте или перешлите мне видео (до 2–4 ГБ).\n"
@@ -527,6 +1161,7 @@ async def handle_start(event):
         "• `/grab_inline` + список — классический импорт только через inline-режим\n"
         "• `/grab_all <запрос>` — импорт до 10 подходящих фильмов по запросу\n"
         "• `/grab_status` — текущий статус массового импорта\n"
+        "• `/resume` — продолжить импорт после прохождения проверки на бота\n"
         "• `/export` — скачать один общий файл со всеми выгруженными фильмами\n"
         "• `/stop_grab` (или `/stop`) — безопасно остановить текущий импорт\n"
         "• `/disable 499` (или `br499`, ссылка, ответ на сообщение) — отключить ссылку плеера\n"
@@ -775,20 +1410,97 @@ async def handle_stop_grab(event):
     await event.respond(response_text)
 
 
+@bot.on(events.NewMessage(pattern=r"^/(?:resume_grab|resume)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_resume_grab(event):
+    """Resume background grab queue after completing a SOURCE_BOT verification check."""
+    if not is_owner(event):
+        return
+
+    response_text = await grabber.resume_from_captcha()
+    await event.respond(response_text)
+
+
 @bot.on(events.NewMessage)
 async def handle_media(event):
-    """Handle incoming videos, documents, or audio files."""
+    """Handle incoming videos, inline selections in DM, kpID queries, and text searches."""
     if grabber.is_relay_active(event.sender_id) and event.message and event.message.media:
         if grabber.deliver_relay_message(event.message):
             return
 
-    if not is_owner(event):
+    if getattr(event, "out", False):
         return
-    # Ignore commands
+
+    # Ignore slash commands (handled by dedicated command handlers)
     if event.text and event.text.startswith("/"):
         return
 
     message = event.message
+    if not message:
+        return
+
+    # 1. User selected an inline result inside our bot's DM -> deliver the actual video!
+    if event.is_private and BOT_SELF_ID and getattr(message, "via_bot_id", None) == BOT_SELF_ID:
+        raw_txt = message.raw_text or ""
+        code_match = re.search(rf"\b{re.escape(ID_PREFIX)}(\d+)\b", raw_txt, re.IGNORECASE)
+        if code_match:
+            msg_id = int(code_match.group(1))
+            kp_m = KP_TEXT_RE.search(raw_txt)
+            kp_id = int(kp_m.group(1)) if kp_m else None
+            if _mark_inline_delivered(event.sender_id, f"vid:{msg_id}"):
+                await send_video_to_chat(event.chat_id, msg_id, kp_id=kp_id)
+            return
+        kp_m = KP_TEXT_RE.search(raw_txt)
+        if kp_m:
+            kp_id = int(kp_m.group(1))
+            if _mark_inline_delivered(event.sender_id, f"kp:{kp_id}"):
+                await _deliver_kp_on_demand_to_chat(event.chat_id, kp_id)
+            return
+
+    # 2. Direct DM text lookup (kp2213 or movie title search) for any user
+    if event.is_private and not message.media:
+        query_text = (message.raw_text or "").strip()
+        if not query_text:
+            return
+        kp_id = parse_kp_token(query_text)
+        if kp_id is not None:
+            await _deliver_kp_on_demand_to_chat(event.chat_id, kp_id)
+            return
+
+        matched = _group_catalog_for_search(query_text.lower())
+        if len(matched) == 1:
+            await send_video_to_chat(event.chat_id, int(matched[0]["id"]), kp_id=matched[0].get("kp_id"))
+            return
+        if matched:
+            pick_buttons = [
+                [Button.inline(f"🎬 {m['title'][:45]}", f"pick:{m['id']}".encode("utf-8"))]
+                for m in matched[:5]
+            ]
+            pick_buttons.append([Button.switch_inline("🔍 Показать в инлайн-режиме", query=query_text, same_peer=True)])
+            await event.respond(
+                f"🔎 Найдено результатов: <b>{len(matched)}</b>. Выберите тайтл:",
+                parse_mode="html",
+                buttons=pick_buttons,
+            )
+            return
+
+        if is_owner(event):
+            await event.respond(
+                "⚠️ Ничего не найдено в базе. Отправьте мне видеофайл для загрузки, "
+                "<code>kp2213</code> для поиска по Кинопоиску или используйте инлайн-поиск.",
+                parse_mode="html",
+                buttons=[[Button.switch_inline("🔍 Инлайн-поиск", query=query_text, same_peer=True)]],
+            )
+        else:
+            await event.respond(
+                "😔 По вашему запросу ничего не найдено. Попробуйте отправить <code>kp2213</code> или открыть инлайн-поиск:",
+                parse_mode="html",
+                buttons=[[Button.switch_inline("🔍 Инлайн-поиск", query="", same_peer=True)]],
+            )
+        return
+
+    if not is_owner(event):
+        return
+
     if not message.media:
         await event.respond("⚠️ Пожалуйста, отправьте видео или видеофайл.")
         return
@@ -810,7 +1522,9 @@ async def handle_media(event):
         code_id = f"{ID_PREFIX}{bin_msg.id}"
         stream_url = f"{FQDN}/stream/{bin_msg.id}"
         formatted_size = human_readable_size(file_size)
-        upsert_catalog_entry(bin_msg.id, clean_title, formatted_size)
+        kp_match = KP_TEXT_RE.search(message.raw_text or "")
+        manual_kp_id = int(kp_match.group(1)) if kp_match else None
+        upsert_catalog_entry(bin_msg.id, clean_title, formatted_size, kp_id=manual_kp_id)
 
         escaped_title = html.escape(clean_title)
         escaped_code = html.escape(code_id)
@@ -913,7 +1627,9 @@ async def handle_stream(request):
     }
 
     try:
-        msg_id = parse_message_id(request.match_info["message_id"])
+        msg_id, _ = await resolve_stream_target(request.match_info["message_id"], request)
+    except LookupError as nf:
+        return web.Response(status=404, headers=common_cors, text=str(nf))
     except (ValueError, KeyError):
         return web.Response(status=400, headers=common_cors, text="Invalid message ID")
 
@@ -1077,16 +1793,19 @@ async def handle_stream(request):
 async def handle_watch(request):
     """Lightweight HTML5 player page for Telegram Inline / browser viewing."""
     try:
-        msg_id = parse_message_id(request.match_info["message_id"])
+        msg_id, kp_id = await resolve_stream_target(request.match_info["message_id"], request)
+    except LookupError:
+        return web.Response(status=404, content_type="text/html", charset="utf-8", text="<h2>Видео не найдено или недоступно</h2>")
     except (ValueError, KeyError):
         return web.Response(status=400, text="Invalid video ID")
 
     if msg_id in DISABLED_IDS:
-        return web.Response(status=403, content_type="text/html", text="<h2>Видео отключено</h2>")
+        return web.Response(status=403, content_type="text/html", charset="utf-8", text="<h2>Видео отключено</h2>")
 
     item = CATALOG.get(msg_id)
-    title = item["title"] if item else f"Video {ID_PREFIX}{msg_id}"
+    title = item["title"] if item else (f"Video kp{kp_id}" if kp_id else f"Video {ID_PREFIX}{msg_id}")
     stream_url = f"/stream/{msg_id}"
+    meta_text = f"ID: {ID_PREFIX}{msg_id}" + (f" · kp{kp_id}" if kp_id else "")
 
     page_html = f"""<!doctype html>
 <html lang="ru">
@@ -1106,7 +1825,7 @@ async def handle_watch(request):
 <body>
   <div class="wrap">
     <h1>{html.escape(title)}</h1>
-    <div class="meta">ID: {html.escape(ID_PREFIX)}{msg_id}</div>
+    <div class="meta">{html.escape(meta_text)}</div>
     <video src="{html.escape(stream_url)}" controls playsinline autoplay preload="metadata"></video>
   </div>
 </body>
@@ -1157,7 +1876,10 @@ async def main():
         sys.exit(1)
 
     bot_info = await bot.get_me()
-    logger.info(f"Bot connected as @{bot_info.username} ({bot_info.first_name})")
+    global BOT_USERNAME, BOT_SELF_ID
+    BOT_USERNAME = bot_info.username or ""
+    BOT_SELF_ID = bot_info.id
+    logger.info(f"Bot connected as @{BOT_USERNAME} ({bot_info.first_name})")
 
     if user_client:
         try:
@@ -1171,8 +1893,9 @@ async def main():
         except Exception as ue:
             logger.warning(f"Failed to connect user_client: {ue}")
 
+    global _sync_task
     if not CATALOG:
-        asyncio.create_task(sync_catalog_from_channel())
+        _sync_task = asyncio.create_task(sync_catalog_from_channel())
 
     app = create_app()
     runner = web.AppRunner(app)
@@ -1180,7 +1903,7 @@ async def main():
     site = web.TCPSite(runner, "0.0.0.0", PORT)
     await site.start()
     logger.info(f"aiohttp Web Server running on port {PORT}")
-    logger.info(f"Stream URL format: {FQDN}/stream/{{message_id}}")
+    logger.info(f"Stream URL formats: {FQDN}/stream/{{message_id}} | {FQDN}/stream/kp{{kp_id}}")
 
     # Keep running until interrupted
     try:

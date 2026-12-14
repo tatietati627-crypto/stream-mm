@@ -14,7 +14,7 @@
      `{FQDN}/stream/{message_id}/video.mp4`
    - Пользователь получает красивый ответ с готовой ссылкой и информацией о файле.
 3. **Логика веб-сервера (`aiohttp`):**
-   - Эндпоинт `/stream/{message_id}/{filename}` читает медиа из сообщения Telegram.
+   - Эндпоинт `/stream/{message_id}/{filename}` (а также `/stream/kp{kp_id}` и `/watch/kp{kp_id}`, с опциональными `?s=1&e=2` для сериалов) читает медиа из сообщения Telegram (либо при отсутствии в базе автоматически подтягивает тайтл по `kp{kp_id}` у `SOURCE_BOT`).
    - Поддерживает **HTTP Range Requests** (`Range: bytes=start-end`, `206 Partial Content`, `Content-Range`, `Accept-Ranges: bytes`).
    - Позволяет плееру HTML5, VLC или Smart TV выполнять мгновенную перемотку и буферизацию без скачивания всего файла на диск.
 

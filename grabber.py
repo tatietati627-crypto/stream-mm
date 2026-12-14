@@ -23,11 +23,12 @@ import json
 import logging
 import os
 import re
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Coroutine
 
 import aiohttp
-from telethon import TelegramClient
+from telethon import Button, TelegramClient
 from telethon.errors import (
     ChatAdminRequiredError,
     ChatWriteForbiddenError,
@@ -49,6 +50,31 @@ EXCLUDED_DESC_RE = re.compile(r"короткометраж|документал�
 KP_RATING_RE = re.compile(r"\bkp\s*:", re.IGNORECASE)
 BOT_NOT_FOUND_RE = re.compile(
     r"(?:не\s*найден|ничего\s*не\s*найдено|нет\s*в\s*базе|отсутствует|недоступ|ошибка\s*поиска|по\s*вашему\s*запросу\s*ничего)",
+    re.IGNORECASE,
+)
+BOT_CHECK_TEXT_RE = re.compile(
+    r"(?:"
+    r"пройд(?:ите|и)\s+проверк|"
+    r"проверк[ауеи]\s+(?:на\s+)?(?:бот|робот|человек|безопасност)|"
+    r"подтверд(?:ите|и),?\s+что\s+(?:вы\s+)?не\s*(?:бот|робот)|"
+    r"докаж(?:ите|и),?\s+что\s+(?:вы\s+)?не\s*(?:бот|робот)|"
+    r"(?:^|\W)я\s+не\s*(?:бот|робот)|"
+    r"вы\s+не\s*(?:бот|робот)|"
+    r"\b(?:captcha|капч[ауеи]|antibot|антибот|anti-bot|recaptcha|turnstile)\b|"
+    r"(?:verify|confirm)\s+(?:that\s+)?(?:you\s+are\s+)?(?:human|not\s+a\s+(?:bot|robot))|"
+    r"нажмите\s+(?:на\s+)?кнопк[уи].{0,40}(?:проверк|робот|бот|подтверд)|"
+    r"решите\s+(?:пример|задач).{0,30}(?:проверк|бот|робот)"
+    r")",
+    re.IGNORECASE,
+)
+BOT_CHECK_BTN_RE = re.compile(
+    r"(?:"
+    r"пройти\s+проверк|"
+    r"проверк[ау]\s+на\s+бота|"
+    r"я\s+не\s*(?:бот|робот)|"
+    r"подтверд\w*.*не\s*(?:бот|робот)|"
+    r"\b(?:captcha|капча|verify|i'?m\s+not\s+a\s+robot)\b"
+    r")",
     re.IGNORECASE,
 )
 
@@ -168,12 +194,62 @@ def _is_watch_button(text: str) -> bool:
     return any(k in low for k in ("смотреть", "запустить", "воспроизвести", "1 серия"))
 
 
+def _extract_button_urls(msg: Any) -> list[tuple[str, str]]:
+    urls: list[tuple[str, str]] = []
+    buttons = getattr(msg, "buttons", None)
+    if not buttons:
+        return urls
+    for row in buttons:
+        for btn in row:
+            label = (getattr(btn, "text", "") or "").strip() or "Ссылка"
+            url = getattr(btn, "url", None) or getattr(getattr(btn, "button", None), "url", None)
+            if url and isinstance(url, str):
+                urls.append((label, url))
+    return urls
+
+
+def _is_bot_check_message(msg: Any) -> bool:
+    if not msg or _has_video_media(msg):
+        return False
+    text = (getattr(msg, "raw_text", None) or getattr(msg, "text", None) or "").strip()
+    if text and BOT_CHECK_TEXT_RE.search(text):
+        return True
+    buttons = getattr(msg, "buttons", None)
+    if buttons:
+        for row in buttons:
+            for btn in row:
+                b_text = (getattr(btn, "text", "") or "").strip()
+                if b_text and BOT_CHECK_BTN_RE.search(b_text):
+                    return True
+    return False
+
+
 class GrabCancelled(Exception):
     """Raised when /stop_grab cancels the current background grab queue."""
 
 
 class SourceNotFoundError(Exception):
     """Raised when SOURCE_BOT explicitly has no video for the requested kp_id."""
+
+
+class BotCheckRequiredError(Exception):
+    """Raised when SOURCE_BOT asks the user account to pass a bot/captcha verification check."""
+
+    def __init__(
+        self,
+        *,
+        message: Any = None,
+        text: str = "",
+        chat_peer: Any = None,
+    ) -> None:
+        self.message = message
+        self.text = (
+            text
+            or (getattr(message, "raw_text", None) or getattr(message, "text", None) or "").strip()
+        )
+        self.urls = _extract_button_urls(message) if message is not None else []
+        self.chat_peer = chat_peer
+        super().__init__(self.text or "Требуется проверка на бота")
 
 
 class GrabberManager:
@@ -194,7 +270,7 @@ class GrabberManager:
         send_poster_to_bin: bool,
         get_file_info_fn: Callable[[Any], tuple[str, int, str]],
         human_readable_size_fn: Callable[[int], str],
-        upsert_catalog_fn: Callable[[int, str, str], None],
+        upsert_catalog_fn: Callable[..., None],
     ) -> None:
         self.bot = bot
         self.user_client = user_client
@@ -214,10 +290,15 @@ class GrabberManager:
 
         self.current_task: asyncio.Task | None = None
         self.stop_event = asyncio.Event()
+        self.captcha_resume_event = asyncio.Event()
+        self.waiting_for_captcha: bool = False
+        self._last_captcha_alert_ts: float = 0.0
         self.user_self_id: int | None = None
         self._bot_username: str | None = None
         self._relay_future: asyncio.Future | None = None
         self._relay_lock = asyncio.Lock()
+        self._on_demand_tasks: dict[int, asyncio.Task] = {}
+        self._negative_kp_cache: dict[int, float] = {}
 
         self.progress: dict[str, Any] = {
             "mode": "",
@@ -372,6 +453,12 @@ class GrabberManager:
                 f"(<code>{len(self.grabbed_kp_ids)}</code> с KP ID)."
             )
         p = self.progress
+        pause_note = (
+            f"\n\n🛡 <b>ПАУЗА:</b> бот @{html.escape(self.source_bot)} требует пройти проверку. "
+            f"После прохождения нажмите /resume или дождитесь автопродолжения."
+            if self.waiting_for_captcha
+            else ""
+        )
         return (
             f"📊 <b>Статус импорта ({html.escape(p['mode'])})</b>\n\n"
             f"🎬 Текущий: <b>{html.escape(p['current'] or 'подготовка...')}</b>\n"
@@ -380,6 +467,7 @@ class GrabberManager:
             f"⏭ Дубли: <code>{p['skipped']}</code>\n"
             f"🔎 Нет у источника: <code>{p['not_found']}</code>\n"
             f"❌ Ошибок: <code>{p['failed']}</code>"
+            f"{pause_note}"
         )
 
     def is_relay_active(self, sender_id: int | None) -> bool:
@@ -424,13 +512,19 @@ class GrabberManager:
                 if attempts >= 5:
                     raise
 
-    async def _notify_admin(self, text: str, parse_mode: str | None = None) -> None:
+    async def _notify_admin(
+        self,
+        text: str,
+        parse_mode: str | None = None,
+        buttons: Any = None,
+    ) -> None:
         try:
             await self.bot.send_message(
                 self.admin_id,
                 text,
                 parse_mode=parse_mode,
                 link_preview=False,
+                buttons=buttons,
             )
         except Exception as e:
             logger.warning(f"Failed to notify ADMIN_ID {self.admin_id}: {e}")
@@ -488,7 +582,15 @@ class GrabberManager:
             if not res_list:
                 break
 
-            matched = self._filter_inline_results(list(res_list))
+            raw_results = list(res_list)
+            matched = self._filter_inline_results(raw_results)
+            if not matched:
+                for item in raw_results:
+                    t = (getattr(item, "title", None) or "").strip()
+                    d = (getattr(item, "description", None) or "").strip()
+                    combined = f"{t}\n{d}".strip()
+                    if combined and BOT_CHECK_TEXT_RE.search(combined):
+                        raise BotCheckRequiredError(text=combined)
             for item in matched:
                 if item not in collected:
                     collected.append(item)
@@ -659,6 +761,9 @@ class GrabberManager:
                 for m in incoming:
                     if _has_video_media(m):
                         return m, latest_incoming
+                for m in incoming:
+                    if _is_bot_check_message(m):
+                        raise BotCheckRequiredError(message=m, chat_peer=chat_peer)
                 # Fail fast if SOURCE_BOT explicitly replied with a plain text "not found"
                 top_text = (getattr(latest_incoming, "raw_text", None) or "").strip()
                 if (
@@ -711,6 +816,11 @@ class GrabberManager:
                 )
                 if _has_video_media(clicked_msg):
                     return clicked_msg, source_entity
+                if _is_bot_check_message(clicked_msg):
+                    raise BotCheckRequiredError(message=clicked_msg, chat_peer=source_entity)
+
+            if _is_bot_check_message(latest_incoming):
+                raise BotCheckRequiredError(message=latest_incoming, chat_peer=source_entity)
 
         reply_hint = (getattr(latest_incoming, "raw_text", None) or "").strip() if latest_incoming else ""
         raise SourceNotFoundError(
@@ -776,6 +886,8 @@ class GrabberManager:
         for candidate in (latest_incoming, sent_msg):
             if candidate is None:
                 continue
+            if _is_bot_check_message(candidate):
+                raise BotCheckRequiredError(message=candidate, chat_peer=source_entity)
             watch_btn = _find_button(candidate, _is_watch_button)
             if watch_btn:
                 r_idx, c_idx, _ = watch_btn
@@ -784,6 +896,8 @@ class GrabberManager:
                 )
                 if _has_video_media(clicked_msg):
                     return clicked_msg, source_entity
+                if _is_bot_check_message(clicked_msg):
+                    raise BotCheckRequiredError(message=clicked_msg, chat_peer=source_entity)
 
         reply_hint = ""
         for candidate in (latest_incoming, sent_msg):
@@ -826,6 +940,9 @@ class GrabberManager:
                     if _has_video_media(m):
                         return m
                 for m in incoming:
+                    if _is_bot_check_message(m):
+                        raise BotCheckRequiredError(message=m, chat_peer=chat_peer)
+                for m in incoming:
                     if _buttons_snapshot(m):
                         return m
                 return incoming[0]
@@ -834,6 +951,8 @@ class GrabberManager:
                 lambda mid=msg.id: self.user_client.get_messages(chat_peer, ids=mid)
             )
             if fresh and _msg_signature(fresh) != prev_sig:
+                if _is_bot_check_message(fresh):
+                    raise BotCheckRequiredError(message=fresh, chat_peer=chat_peer)
                 return fresh
 
             await self._sleep_interruptible(2.0)
@@ -884,7 +1003,13 @@ class GrabberManager:
         code_id = f"{self.id_prefix}{msg_id}"
         stream_url = f"{self.fqdn}/stream/{msg_id}"
         _, file_size, _ = self.get_file_info(bin_msg)
-        self.upsert_catalog(msg_id, display_title, self.human_readable_size(file_size))
+        self.upsert_catalog(
+            msg_id,
+            display_title,
+            self.human_readable_size(file_size),
+            kp_id=kp_id,
+            poster_url=poster_url,
+        )
 
         caption_lines = [
             f"🎬 <b>{escaped_title}</b>",
@@ -1038,6 +1163,7 @@ class GrabberManager:
         first_msg: Any,
         chat_peer: Any,
         send_report: bool = True,
+        on_demand: bool = False,
     ) -> dict[str, Any]:
         if not _has_video_media(first_msg):
             raise RuntimeError(f"Бот @{self.source_bot} не выдал видеофайл для «{title}».")
@@ -1081,6 +1207,21 @@ class GrabberManager:
         )
 
         current_episodes: list[dict[str, Any]] = [{"number": episode_num, "url": first_url}]
+
+        if on_demand and (has_fwd or has_season_btn):
+            seasons_data.append({"season": current_season, "episodes": current_episodes})
+            record: dict[str, Any] = {
+                "title": title,
+                "type": category,
+                "poster": poster_url,
+                "seasons": seasons_data,
+            }
+            if kp_id:
+                record["kp_id"] = int(kp_id)
+            if year:
+                record["year"] = int(year)
+            self._append_to_export_file(record)
+            return {"status": "ok", "record": record}
 
         while True:
             if self.stop_event.is_set():
@@ -1219,9 +1360,10 @@ class GrabberManager:
         kp_meta: KinopoiskMedia,
         notify_duplicate: bool = True,
         send_report: bool = True,
+        on_demand: bool = False,
     ) -> dict[str, Any]:
         title = kp_meta.display_title()
-        if self.is_duplicate_kp(kp_meta.kp_id) or self.is_duplicate(title):
+        if not on_demand and (self.is_duplicate_kp(kp_meta.kp_id) or self.is_duplicate(title)):
             if notify_duplicate:
                 await self._notify_admin(
                     f"⏭ Пропущено (уже в {GRABBED_FILE}): <b>{html.escape(title)}</b> (<code>kp{kp_meta.kp_id}</code>)",
@@ -1249,7 +1391,125 @@ class GrabberManager:
             first_msg=msg,
             chat_peer=chat_peer,
             send_report=send_report,
+            on_demand=on_demand,
         )
+
+    def resolve_kp_msg_id(
+        self,
+        kp_id: int,
+        season: int | None = None,
+        episode: int | None = None,
+    ) -> int | None:
+        """Look up a BIN_CHANNEL msg_id for a given kp_id (and optional season/episode) in export_records."""
+        target_season = season or 1
+        target_episode = episode or 1
+        for rec in reversed(self.export_records):
+            if rec.get("kp_id") != kp_id:
+                continue
+            seasons = rec.get("seasons") or []
+            if not seasons:
+                continue
+            chosen_season = None
+            for s in seasons:
+                if s.get("season") == target_season:
+                    chosen_season = s
+                    break
+            if chosen_season is None and season is None:
+                chosen_season = seasons[0]
+            if not chosen_season:
+                continue
+
+            episodes = chosen_season.get("episodes") or []
+            chosen_ep = None
+            for ep in episodes:
+                if ep.get("number") == target_episode:
+                    chosen_ep = ep
+                    break
+            if chosen_ep is None and episode is None and episodes:
+                chosen_ep = episodes[0]
+            if not chosen_ep:
+                continue
+
+            url = str(chosen_ep.get("url") or "")
+            m = re.search(r"/stream/(\d+)", url)
+            if m:
+                return int(m.group(1))
+        return None
+
+    async def grab_single_kp_on_demand(
+        self,
+        kp_id: int,
+        season: int | None = None,
+        episode: int | None = None,
+    ) -> int | None:
+        """
+        Safely fetch and store a kp_id on-demand when requested via /stream/kp{id},
+        deduplicating concurrent browser/Range probe requests via a single-flight task.
+        """
+        existing = self.resolve_kp_msg_id(kp_id, season=season, episode=episode)
+        if existing:
+            return existing
+
+        if season not in (None, 1) or episode not in (None, 1):
+            return None
+
+        if self.is_running():
+            return None
+
+        neg_ts = self._negative_kp_cache.get(kp_id)
+        if neg_ts and (time.monotonic() - neg_ts) < 300:
+            return None
+
+        task = self._on_demand_tasks.get(kp_id)
+        if task is None or task.done():
+            task = asyncio.create_task(self._do_on_demand_kp(kp_id))
+            self._on_demand_tasks[kp_id] = task
+
+        try:
+            return await task
+        finally:
+            if self._on_demand_tasks.get(kp_id) is task and task.done():
+                self._on_demand_tasks.pop(kp_id, None)
+
+    async def _do_on_demand_kp(self, kp_id: int) -> int | None:
+        try:
+            ok, _ = await self._ensure_ready()
+            if not ok:
+                return None
+
+            self.stop_event.clear()
+
+            kp_meta: KinopoiskMedia | None = None
+            if self.kinopoisk and self.kinopoisk.is_configured():
+                kp_meta = await self.kinopoisk.get_by_id(kp_id)
+
+            if not kp_meta:
+                kp_meta = KinopoiskMedia(
+                    kp_id=kp_id,
+                    title=f"kp{kp_id}",
+                    original_title="",
+                    year=None,
+                    category="Фильм",
+                    poster_url="",
+                    rating_kp=None,
+                    description="",
+                )
+
+            await self._process_kp_media(
+                query_text=f"kp{kp_id}",
+                kp_meta=kp_meta,
+                notify_duplicate=False,
+                send_report=False,
+                on_demand=True,
+            )
+            return self.resolve_kp_msg_id(kp_id)
+        except BotCheckRequiredError as bc_err:
+            await self._notify_bot_check_on_demand(bc_err, context=f"kp{kp_id}")
+            return None
+        except Exception as e:
+            logger.warning(f"On-demand grab failed for kp{kp_id}: {e}")
+            self._negative_kp_cache[kp_id] = time.monotonic()
+            return None
 
     # ------------------------------------------------------------------
     # Mode B: Classic Inline Result
@@ -1431,6 +1691,8 @@ class GrabberManager:
             return False, err or "Ошибка инициализации."
         if self.is_running():
             return False, "⚠️ Задача импорта уже выполняется. Используйте `/stop_grab` для остановки."
+        if any(not t.done() for t in self._on_demand_tasks.values()):
+            return False, "⏳ Сейчас загружается видео по прямой ссылке `/stream/kp...`, повторите команду через пару секунд."
 
         self.stop_event.clear()
         mode_name = "inline" if force_inline else ("kinopoisk+inline" if (self.kinopoisk and self.kinopoisk.is_configured()) else "inline")
@@ -1446,6 +1708,8 @@ class GrabberManager:
             return False, err or "Ошибка инициализации."
         if self.is_running():
             return False, "⚠️ Задача импорта уже выполняется. Используйте `/stop_grab` для остановки."
+        if any(not t.done() for t in self._on_demand_tasks.values()):
+            return False, "⏳ Сейчас загружается видео по прямой ссылке `/stream/kp...`, повторите команду через пару секунд."
 
         self.stop_event.clear()
         self.current_task = asyncio.create_task(self._run_grab_all(query_text))
@@ -1462,6 +1726,8 @@ class GrabberManager:
             return False, "❌ Не задана переменная окружения `KINOPOISK_API_KEY` для `/grab_top`."
         if self.is_running():
             return False, "⚠️ Задача импорта уже выполняется. Используйте `/stop_grab` для остановки."
+        if any(not t.done() for t in self._on_demand_tasks.values()):
+            return False, "⏳ Сейчас загружается видео по прямой ссылке `/stream/kp...`, повторите команду через пару секунд."
 
         limit = max(1, min(limit, 1000))
         self.stop_event.clear()
@@ -1471,10 +1737,133 @@ class GrabberManager:
             f"цель: <code>{limit}</code> тайтлов — фильмы, сериалы со всеми сериями, мультики, аниме)..."
         )
 
+    async def resume_from_captcha(self) -> str:
+        if not self.is_running() or not self.waiting_for_captcha:
+            return "ℹ️ Импорт сейчас не стоит на паузе из-за проверки."
+        self.captcha_resume_event.set()
+        return "▶️ Возобновляю импорт и повторяю текущий тайтл..."
+
+    def _build_bot_check_alert(
+        self,
+        err: BotCheckRequiredError,
+        *,
+        paused: bool,
+        context: str = "",
+    ) -> tuple[str, list[list]]:
+        lines = [
+            f"🛡 <b>Бот @{html.escape(self.source_bot)} требует пройти проверку на бота!</b>",
+        ]
+        if context:
+            lines.append(f"🎬 Запрос: <code>{html.escape(context)}</code>")
+        if err.text:
+            snippet = html.escape(err.text[:600])
+            lines.append("")
+            lines.append(f"💬 <b>Сообщение от @{html.escape(self.source_bot)}:</b>")
+            lines.append(f"<blockquote>{snippet}</blockquote>")
+
+        buttons: list[list] = []
+        if err.urls:
+            lines.append("")
+            lines.append("🔗 <b>Ссылки из сообщения проверки:</b>")
+            for label, url in err.urls[:4]:
+                lines.append(f"• {html.escape(label)}: {html.escape(url)}")
+                buttons.append([Button.url(f"🔗 {label[:40]}", url)])
+
+        lines.append("")
+        if paused:
+            lines.append(
+                f"⏸ <b>Массовый импорт поставлен на паузу</b> "
+                f"(добавлено: <code>{self.progress.get('processed', 0)}/{self.progress.get('total', 0)}</code>).\n"
+                f"Откройте чат с @{html.escape(self.source_bot)} с клиентского аккаунта и пройдите проверку.\n"
+                f"После прохождения импорт продолжится автоматически, либо нажмите кнопку ниже (или отправьте /resume)."
+            )
+            buttons.append([Button.inline("✅ Проверка пройдена — продолжить", b"grab_resume")])
+        else:
+            lines.append(
+                f"Откройте чат с @{html.escape(self.source_bot)} с клиентского аккаунта и пройдите проверку."
+            )
+
+        return "\n".join(lines), buttons
+
+    async def _notify_bot_check_on_demand(self, err: BotCheckRequiredError, *, context: str = "") -> None:
+        now = time.monotonic()
+        if (now - self._last_captcha_alert_ts) < 60:
+            return
+        self._last_captcha_alert_ts = now
+        alert_text, buttons = self._build_bot_check_alert(err, paused=False, context=context)
+        await self._notify_admin(alert_text, parse_mode="html", buttons=buttons or None)
+
+    async def _handle_bot_check_pause(self, err: BotCheckRequiredError, *, context: str = "") -> None:
+        self.waiting_for_captcha = True
+        self.captcha_resume_event.clear()
+        prev_current = self.progress.get("current", "")
+        self.progress["current"] = f"⏸ Ожидание проверки в @{self.source_bot} ({prev_current})"
+
+        alert_text, buttons = self._build_bot_check_alert(err, paused=True, context=context)
+        await self._notify_admin(alert_text, parse_mode="html", buttons=buttons or None)
+
+        captcha_msg = err.message
+        captcha_msg_id = getattr(captcha_msg, "id", 0) or 0
+        captcha_sig = _msg_signature(captcha_msg) if captcha_msg is not None else None
+        chat_peer = err.chat_peer
+        poll_tick = 0
+
+        try:
+            while True:
+                if self.stop_event.is_set():
+                    raise GrabCancelled()
+                if self.captcha_resume_event.is_set():
+                    break
+
+                await asyncio.sleep(3.0)
+                if self.stop_event.is_set():
+                    raise GrabCancelled()
+                if self.captcha_resume_event.is_set():
+                    break
+
+                poll_tick += 1
+                if poll_tick % 3 != 0:
+                    continue
+
+                try:
+                    if chat_peer is None:
+                        chat_peer = await self._get_source_entity()
+                    recent = await self.user_client.get_messages(chat_peer, limit=4)
+                    if recent:
+                        newest = recent[0]
+                        if newest.id > captcha_msg_id and not getattr(newest, "out", False):
+                            if _is_bot_check_message(newest):
+                                captcha_msg = newest
+                                captcha_msg_id = newest.id
+                                captcha_sig = _msg_signature(newest)
+                            else:
+                                break
+                        elif captcha_msg_id:
+                            for m in recent:
+                                if m.id == captcha_msg_id and captcha_sig is not None:
+                                    if _msg_signature(m) != captcha_sig and not _is_bot_check_message(m):
+                                        return
+                except FloodWaitError as fw:
+                    await self._sleep_interruptible(int(getattr(fw, "seconds", 5)) + 2)
+                except GrabCancelled:
+                    raise
+                except Exception as poll_err:
+                    logger.debug(f"Captcha poll error: {poll_err}")
+        finally:
+            self.waiting_for_captcha = False
+            self.captcha_resume_event.clear()
+            self.progress["current"] = prev_current
+
+        await self._notify_admin(
+            f"✅ <b>Проверка пройдена!</b> Продолжаю импорт (<code>{html.escape(context or prev_current)}</code>)...",
+            parse_mode="html",
+        )
+
     async def stop_grab(self) -> str:
         if not self.is_running():
             return "ℹ️ Сейчас нет активной задачи импорта."
         self.stop_event.set()
+        self.captcha_resume_event.set()
         return "🛑 Останавливаю очередь импорта... Завершаю текущий шаг."
 
     # ------------------------------------------------------------------
@@ -1515,91 +1904,98 @@ class GrabberManager:
                     parse_mode="html",
                 )
 
-                try:
-                    direct_kp_id = None if force_inline else parse_kp_id(query_text)
-                    kp_meta: KinopoiskMedia | None = None
+                for _attempt in range(5):
+                    try:
+                        direct_kp_id = None if force_inline else parse_kp_id(query_text)
+                        kp_meta: KinopoiskMedia | None = None
 
-                    if direct_kp_id is not None:
-                        if kp_enabled:
-                            kp_meta = await self.kinopoisk.get_by_id(direct_kp_id)
-                        if not kp_meta:
-                            kp_meta = KinopoiskMedia(
-                                kp_id=direct_kp_id,
-                                title=f"kp{direct_kp_id}",
-                                original_title="",
-                                year=None,
-                                category="Фильм",
-                                poster_url="",
-                                rating_kp=None,
-                                description="",
+                        if direct_kp_id is not None:
+                            if kp_enabled:
+                                kp_meta = await self.kinopoisk.get_by_id(direct_kp_id)
+                            if not kp_meta:
+                                kp_meta = KinopoiskMedia(
+                                    kp_id=direct_kp_id,
+                                    title=f"kp{direct_kp_id}",
+                                    original_title="",
+                                    year=None,
+                                    category="Фильм",
+                                    poster_url="",
+                                    rating_kp=None,
+                                    description="",
+                                )
+                            res = await self._process_kp_media(
+                                query_text=query_text,
+                                kp_meta=kp_meta,
+                                send_report=False,
                             )
-                        res = await self._process_kp_media(
-                            query_text=query_text,
-                            kp_meta=kp_meta,
-                            send_report=False,
-                        )
-                    elif kp_enabled:
-                        kp_meta = await self.kinopoisk.search_by_keyword(query_text)
-                        if kp_meta:
-                            try:
-                                res = await self._process_kp_media(
-                                    query_text=query_text,
-                                    kp_meta=kp_meta,
-                                    send_report=False,
-                                )
-                            except SourceNotFoundError:
-                                logger.info(
-                                    f"kp{kp_meta.kp_id} not found in @{self.source_bot}, falling back to inline_query for '{query_text}'"
-                                )
+                        elif kp_enabled:
+                            kp_meta = await self.kinopoisk.search_by_keyword(query_text)
+                            if kp_meta:
+                                try:
+                                    res = await self._process_kp_media(
+                                        query_text=query_text,
+                                        kp_meta=kp_meta,
+                                        send_report=False,
+                                    )
+                                except SourceNotFoundError:
+                                    logger.info(
+                                        f"kp{kp_meta.kp_id} not found in @{self.source_bot}, falling back to inline_query for '{query_text}'"
+                                    )
+                                    matched = await self._query_inline_filtered(query_text, limit=1)
+                                    if not matched:
+                                        raise SourceNotFoundError(
+                                            f"Ни по kp{kp_meta.kp_id}, ни через inline-поиск @{self.source_bot} видео не найдено."
+                                        )
+                                    res = await self._process_inline_result(
+                                        query_text,
+                                        matched[0],
+                                        kp_meta=kp_meta,
+                                        send_report=False,
+                                    )
+                            else:
                                 matched = await self._query_inline_filtered(query_text, limit=1)
                                 if not matched:
-                                    raise SourceNotFoundError(
-                                        f"Ни по kp{kp_meta.kp_id}, ни через inline-поиск @{self.source_bot} видео не найдено."
+                                    self.progress["not_found"] += 1
+                                    await self._notify_admin(
+                                        f"⚠️ Не найден результат для «{html.escape(query_text)}».",
+                                        parse_mode="html",
                                     )
-                                res = await self._process_inline_result(
-                                    query_text,
-                                    matched[0],
-                                    kp_meta=kp_meta,
-                                    send_report=False,
-                                )
+                                    break
+                                res = await self._process_inline_result(query_text, matched[0], send_report=False)
                         else:
                             matched = await self._query_inline_filtered(query_text, limit=1)
                             if not matched:
                                 self.progress["not_found"] += 1
                                 await self._notify_admin(
-                                    f"⚠️ Не найден результат для «{html.escape(query_text)}».",
+                                    f"⚠️ Не найден подходящий результат с рейтингом <code>kp:</code> для «{html.escape(query_text)}».",
                                     parse_mode="html",
                                 )
-                                continue
+                                break
                             res = await self._process_inline_result(query_text, matched[0], send_report=False)
-                    else:
-                        matched = await self._query_inline_filtered(query_text, limit=1)
-                        if not matched:
-                            self.progress["not_found"] += 1
-                            await self._notify_admin(
-                                f"⚠️ Не найден подходящий результат с рейтингом <code>kp:</code> для «{html.escape(query_text)}».",
-                                parse_mode="html",
-                            )
-                            continue
-                        res = await self._process_inline_result(query_text, matched[0], send_report=False)
 
-                    if res["status"] == "duplicate":
-                        self.progress["skipped"] += 1
-                    else:
-                        self.progress["processed"] += 1
-                        batch_records.append(res["record"])
-                except GrabCancelled:
-                    raise
-                except SourceNotFoundError as nf_err:
-                    self.progress["not_found"] += 1
-                    await self._notify_admin(f"⚠️ {html.escape(str(nf_err))}", parse_mode="html")
-                except Exception as e:
-                    self.progress["failed"] += 1
-                    logger.error(f"Error grabbing '{query_text}': {e}", exc_info=True)
-                    await self._notify_admin(
-                        f"❌ Ошибка при обработке «{html.escape(query_text)}»: <code>{html.escape(str(e))}</code>",
-                        parse_mode="html",
-                    )
+                        if res["status"] == "duplicate":
+                            self.progress["skipped"] += 1
+                        else:
+                            self.progress["processed"] += 1
+                            batch_records.append(res["record"])
+                        break
+                    except GrabCancelled:
+                        raise
+                    except BotCheckRequiredError as bc_err:
+                        await self._handle_bot_check_pause(bc_err, context=query_text)
+                        continue
+                    except SourceNotFoundError as nf_err:
+                        self.progress["not_found"] += 1
+                        await self._notify_admin(f"⚠️ {html.escape(str(nf_err))}", parse_mode="html")
+                        break
+                    except Exception as e:
+                        self.progress["failed"] += 1
+                        logger.error(f"Error grabbing '{query_text}': {e}", exc_info=True)
+                        await self._notify_admin(
+                            f"❌ Ошибка при обработке «{html.escape(query_text)}»: <code>{html.escape(str(e))}</code>",
+                            parse_mode="html",
+                        )
+                        break
 
                 if idx < len(titles):
                     await self._sleep_interruptible(STEP_DELAY_SECONDS)
@@ -1673,22 +2069,28 @@ class GrabberManager:
                     )
                     continue
 
-                try:
-                    res = await self._process_inline_result(item_title, inline_res, send_report=False)
-                    if res["status"] == "duplicate":
-                        self.progress["skipped"] += 1
-                    else:
-                        self.progress["processed"] += 1
-                        batch_records.append(res["record"])
-                except GrabCancelled:
-                    raise
-                except Exception as e:
-                    self.progress["failed"] += 1
-                    logger.error(f"Error in /grab_all item '{item_title}': {e}", exc_info=True)
-                    await self._notify_admin(
-                        f"❌ Ошибка при обработке «{html.escape(item_title)}»: <code>{html.escape(str(e))}</code>",
-                        parse_mode="html",
-                    )
+                for _attempt in range(5):
+                    try:
+                        res = await self._process_inline_result(item_title, inline_res, send_report=False)
+                        if res["status"] == "duplicate":
+                            self.progress["skipped"] += 1
+                        else:
+                            self.progress["processed"] += 1
+                            batch_records.append(res["record"])
+                        break
+                    except GrabCancelled:
+                        raise
+                    except BotCheckRequiredError as bc_err:
+                        await self._handle_bot_check_pause(bc_err, context=item_title)
+                        continue
+                    except Exception as e:
+                        self.progress["failed"] += 1
+                        logger.error(f"Error in /grab_all item '{item_title}': {e}", exc_info=True)
+                        await self._notify_admin(
+                            f"❌ Ошибка при обработке «{html.escape(item_title)}»: <code>{html.escape(str(e))}</code>",
+                            parse_mode="html",
+                        )
+                        break
 
                 if idx < len(matched):
                     await self._sleep_interruptible(STEP_DELAY_SECONDS)
@@ -1768,27 +2170,34 @@ class GrabberManager:
                     self.progress["skipped"] += 1
                     continue
 
-                try:
-                    res = await self._process_kp_media(
-                        query_text=f"kp{kp_meta.kp_id}",
-                        kp_meta=kp_meta,
-                        notify_duplicate=False,
-                        send_report=False,
-                    )
-                    if res["status"] == "duplicate":
-                        self.progress["skipped"] += 1
-                    else:
-                        self.progress["processed"] += 1
-                        self.progress["index"] = self.progress["processed"]
-                        batch_records.append(res["record"])
-                except GrabCancelled:
-                    raise
-                except SourceNotFoundError:
-                    self.progress["not_found"] += 1
-                    logger.info(f"/grab_top: kp{kp_meta.kp_id} ({display}) not found in @{self.source_bot}")
-                except Exception as e:
-                    self.progress["failed"] += 1
-                    logger.error(f"Error in /grab_top kp{kp_meta.kp_id} ({display}): {e}", exc_info=True)
+                for _attempt in range(5):
+                    try:
+                        res = await self._process_kp_media(
+                            query_text=f"kp{kp_meta.kp_id}",
+                            kp_meta=kp_meta,
+                            notify_duplicate=False,
+                            send_report=False,
+                        )
+                        if res["status"] == "duplicate":
+                            self.progress["skipped"] += 1
+                        else:
+                            self.progress["processed"] += 1
+                            self.progress["index"] = self.progress["processed"]
+                            batch_records.append(res["record"])
+                        break
+                    except GrabCancelled:
+                        raise
+                    except BotCheckRequiredError as bc_err:
+                        await self._handle_bot_check_pause(bc_err, context=f"{display} (kp{kp_meta.kp_id})")
+                        continue
+                    except SourceNotFoundError:
+                        self.progress["not_found"] += 1
+                        logger.info(f"/grab_top: kp{kp_meta.kp_id} ({display}) not found in @{self.source_bot}")
+                        break
+                    except Exception as e:
+                        self.progress["failed"] += 1
+                        logger.error(f"Error in /grab_top kp{kp_meta.kp_id} ({display}): {e}", exc_info=True)
+                        break
 
                 if self.progress["processed"] > 0 and self.progress["processed"] % 10 == 0 and self.progress["processed"] < limit:
                     await self._notify_admin(
