@@ -472,52 +472,172 @@ class GrabberManager:
         return fallback_url or ""
 
     # ------------------------------------------------------------------
-    # Saved Messages ("me") -> BIN_CHANNEL Transfer (No Disk Download)
+    # Inline Result -> SOURCE_BOT DM / Media Resolution (No Disk Download)
     # ------------------------------------------------------------------
-    async def _send_inline_to_me(self, inline_res: Any) -> Any:
-        sent = await self._call_with_flood_wait(lambda: inline_res.click("me"))
+    async def _get_source_entity(self) -> Any:
+        return await self._call_with_flood_wait(
+            lambda: self.user_client.get_input_entity(self.source_bot)
+        )
+
+    def _extract_start_payload(self, msg: Any) -> str | None:
+        buttons = getattr(msg, "buttons", None)
+        if not buttons:
+            return None
+        bot_re = re.compile(
+            rf"https?://(?:t\.me|telegram\.me)/{re.escape(self.source_bot)}\?start=([A-Za-z0-9_-]+)",
+            re.IGNORECASE,
+        )
+        for row in buttons:
+            for btn in row:
+                url = getattr(btn, "url", None)
+                if url:
+                    m = bot_re.search(url)
+                    if m:
+                        return m.group(1)
+        return None
+
+    async def _wait_for_incoming_reply(
+        self,
+        chat_peer: Any,
+        after_id: int,
+        timeout_polls: int = 6,
+    ) -> tuple[Any | None, Any | None]:
+        """
+        Poll chat_peer for incoming messages (not outgoing) with id > after_id.
+        Returns (video_msg, latest_incoming_msg).
+        """
+        latest_incoming = None
+        for _ in range(timeout_polls):
+            recent = await self._call_with_flood_wait(
+                lambda: self.user_client.get_messages(chat_peer, limit=10)
+            )
+            incoming = [
+                m for m in (recent or [])
+                if m is not None and m.id > after_id and not getattr(m, "out", False)
+            ]
+            if incoming:
+                latest_incoming = incoming[0]
+                for m in incoming:
+                    if _has_video_media(m):
+                        return m, latest_incoming
+            await self._sleep_interruptible(2.0)
+        return None, latest_incoming
+
+    async def _send_inline_and_get_media(self, inline_res: Any) -> tuple[Any, Any]:
+        """
+        Click the inline result inside the DM chat with SOURCE_BOT so the bot
+        sends the video message directly in chat (just like manual inline selection).
+        Also supports inline bots that embed video directly or use ?start= deep links.
+        Returns (media_message, chat_peer).
+        """
+        source_entity = await self._get_source_entity()
+
+        # Ensure the DM with SOURCE_BOT is initialized if never messaged before
+        existing = await self._call_with_flood_wait(
+            lambda: self.user_client.get_messages(source_entity, limit=1)
+        )
+        if not existing:
+            await self._call_with_flood_wait(
+                lambda: self.user_client.send_message(source_entity, "/start")
+            )
+            await self._sleep_interruptible(2.5)
+            existing = await self._call_with_flood_wait(
+                lambda: self.user_client.get_messages(source_entity, limit=1)
+            )
+
+        before_id = existing[0].id if existing else 0
+
+        sent = await self._call_with_flood_wait(lambda: inline_res.click(source_entity))
         await self._sleep_interruptible(STEP_DELAY_SECONDS)
 
-        msg = None
+        sent_msg = None
         if hasattr(sent, "id") and hasattr(sent, "media"):
-            msg = sent
+            sent_msg = sent
         elif hasattr(sent, "updates"):
             for upd in sent.updates:
                 upd_msg = getattr(upd, "message", None)
                 if upd_msg is not None and hasattr(upd_msg, "id"):
-                    msg = upd_msg
+                    sent_msg = upd_msg
                     break
 
-        if msg is None:
-            recent = await self._call_with_flood_wait(lambda: self.user_client.get_messages("me", limit=1))
-            if recent:
-                msg = recent[0]
+        # Case 1: Inline bot embedded the video directly inside the inline result itself
+        if sent_msg is not None and _has_video_media(sent_msg):
+            return sent_msg, source_entity
 
-        if msg is None:
-            raise RuntimeError("Не удалось получить отправленное сообщение в Избранном (me).")
+        # Case 2: SOURCE_BOT replied in DM with a new incoming video message
+        video_msg, latest_incoming = await self._wait_for_incoming_reply(
+            source_entity, after_id=before_id, timeout_polls=6
+        )
+        if video_msg is not None:
+            return video_msg, source_entity
 
-        # Re-fetch fresh message state and wait briefly if media hasn't appeared yet
-        for _ in range(4):
-            fresh = await self._call_with_flood_wait(
-                lambda mid=msg.id: self.user_client.get_messages("me", ids=mid)
+        # Check if sent_msg itself was edited in-place by SOURCE_BOT into a video
+        if sent_msg is not None:
+            fresh_sent = await self._call_with_flood_wait(
+                lambda mid=sent_msg.id: self.user_client.get_messages(source_entity, ids=mid)
             )
-            if fresh:
-                msg = fresh
-            if _has_video_media(msg):
-                break
-            await self._sleep_interruptible(2.0)
+            if fresh_sent:
+                sent_msg = fresh_sent
+                if _has_video_media(sent_msg):
+                    return sent_msg, source_entity
 
-        # If inline bot sent a card with a "Смотреть" / "1 серия" button instead of immediate video
-        if not _has_video_media(msg):
-            watch_btn = _find_button(msg, _is_watch_button)
+        # Case 3: Inline card or reply contains a t.me/<SOURCE_BOT>?start=... URL button
+        for candidate in (latest_incoming, sent_msg):
+            if candidate is None:
+                continue
+            payload = self._extract_start_payload(candidate)
+            if payload:
+                latest_now = await self._call_with_flood_wait(
+                    lambda: self.user_client.get_messages(source_entity, limit=1)
+                )
+                start_after_id = latest_now[0].id if latest_now else before_id
+                await self._call_with_flood_wait(
+                    lambda p=payload: self.user_client.send_message(source_entity, f"/start {p}")
+                )
+                await self._sleep_interruptible(STEP_DELAY_SECONDS)
+                video_msg, latest_incoming = await self._wait_for_incoming_reply(
+                    source_entity, after_id=start_after_id, timeout_polls=6
+                )
+                if video_msg is not None:
+                    return video_msg, source_entity
+
+        # Case 4: Reply/card has a callback button like "Смотреть" / "1 серия"
+        for candidate in (latest_incoming, sent_msg):
+            if candidate is None:
+                continue
+            watch_btn = _find_button(candidate, _is_watch_button)
             if watch_btn:
                 r_idx, c_idx, _ = watch_btn
-                msg = await self._click_and_wait_update(msg, r_idx, c_idx)
+                clicked_msg = await self._click_and_wait_update(
+                    candidate, r_idx, c_idx, chat_peer=source_entity
+                )
+                if _has_video_media(clicked_msg):
+                    return clicked_msg, source_entity
 
-        return msg
+        # Provide diagnostic detail if SOURCE_BOT sent a text message instead of video
+        reply_hint = ""
+        for candidate in (latest_incoming, sent_msg):
+            txt = (getattr(candidate, "raw_text", None) or "").strip() if candidate else ""
+            if txt:
+                reply_hint = f" Ответ бота: «{txt[:160]}»"
+                break
+        raise RuntimeError(
+            f"Бот @{self.source_bot} не выдал видеофайл.{reply_hint}"
+        )
 
-    async def _click_and_wait_update(self, msg: Any, row_idx: int, col_idx: int) -> Any:
+    async def _click_and_wait_update(
+        self,
+        msg: Any,
+        row_idx: int,
+        col_idx: int,
+        chat_peer: Any,
+    ) -> Any:
         prev_sig = _msg_signature(msg)
+        latest_before = await self._call_with_flood_wait(
+            lambda: self.user_client.get_messages(chat_peer, limit=1)
+        )
+        last_id_before = latest_before[0].id if latest_before else msg.id
+
         try:
             await self._call_with_flood_wait(lambda: msg.click(row_idx, col_idx))
         except MessageNotModifiedError:
@@ -525,21 +645,41 @@ class GrabberManager:
 
         await self._sleep_interruptible(STEP_DELAY_SECONDS)
 
-        updated = msg
-        for _ in range(4):
-            fresh = await self._call_with_flood_wait(
-                lambda mid=msg.id: self.user_client.get_messages("me", ids=mid)
+        for _ in range(5):
+            # 1. Check if SOURCE_BOT sent a brand-new incoming message in DM
+            recent = await self._call_with_flood_wait(
+                lambda: self.user_client.get_messages(chat_peer, limit=8)
             )
-            if fresh:
-                updated = fresh
-            if _msg_signature(updated) != prev_sig:
-                break
+            incoming = [
+                m for m in (recent or [])
+                if m is not None and m.id > last_id_before and not getattr(m, "out", False)
+            ]
+            if incoming:
+                for m in incoming:
+                    if _has_video_media(m):
+                        return m
+                for m in incoming:
+                    if _buttons_snapshot(m):
+                        return m
+                return incoming[0]
+
+            # 2. Check if SOURCE_BOT edited the existing message in place
+            fresh = await self._call_with_flood_wait(
+                lambda mid=msg.id: self.user_client.get_messages(chat_peer, ids=mid)
+            )
+            if fresh and _msg_signature(fresh) != prev_sig:
+                return fresh
+
             await self._sleep_interruptible(2.0)
-        return updated
+
+        fresh = await self._call_with_flood_wait(
+            lambda mid=msg.id: self.user_client.get_messages(chat_peer, ids=mid)
+        )
+        return fresh or msg
 
     async def _forward_media_to_bin(self, msg: Any, display_title: str) -> str:
         """
-        Forward/copy Telegram media from Saved Messages to BIN_CHANNEL without local disk storage,
+        Forward/copy Telegram media to BIN_CHANNEL without local disk storage,
         format BIN_CHANNEL caption in project format, update catalog, and return {FQDN}/stream/{msg_id}.
         """
         if not _has_video_media(msg):
@@ -640,8 +780,8 @@ class GrabberManager:
             await self._notify_admin(f"⏭ Пропущено (уже в {GRABBED_FILE}): <b>{html.escape(title)}</b>", parse_mode="html")
             return {"status": "duplicate", "title": title}
 
-        # 1. Send selected inline result to Saved Messages ("me")
-        msg = await self._send_inline_to_me(inline_res)
+        # 1. Send selected inline result in SOURCE_BOT DM and get video message
+        msg, chat_peer = await self._send_inline_and_get_media(inline_res)
 
         # 2. Extract thumbnail and upload to imgbb
         thumb_bytes, fallback_url = await self._extract_thumb_bytes(inline_res, sent_msg=msg)
@@ -685,7 +825,7 @@ class GrabberManager:
                     break
 
                 r_idx, c_idx, _ = fwd_btn
-                msg = await self._click_and_wait_update(msg, r_idx, c_idx)
+                msg = await self._click_and_wait_update(msg, r_idx, c_idx, chat_peer=chat_peer)
 
                 if not _has_video_media(msg):
                     break
@@ -710,7 +850,7 @@ class GrabberManager:
                 break
 
             r_idx, c_idx, _ = season_menu_btn
-            menu_msg = await self._click_and_wait_update(msg, r_idx, c_idx)
+            menu_msg = await self._click_and_wait_update(msg, r_idx, c_idx, chat_peer=chat_peer)
 
             next_season = current_season + 1
             next_season_btn = _find_button(menu_msg, lambda t, ns=next_season: _is_target_season_button(t, ns))
@@ -723,7 +863,7 @@ class GrabberManager:
                 )
                 if nested_season_btn:
                     nr, nc, _ = nested_season_btn
-                    menu_msg = await self._click_and_wait_update(menu_msg, nr, nc)
+                    menu_msg = await self._click_and_wait_update(menu_msg, nr, nc, chat_peer=chat_peer)
                     next_season_btn = _find_button(
                         menu_msg,
                         lambda t, ns=next_season: _is_target_season_button(t, ns),
@@ -733,13 +873,13 @@ class GrabberManager:
                 break
 
             sr, sc, _ = next_season_btn
-            msg = await self._click_and_wait_update(menu_msg, sr, sc)
+            msg = await self._click_and_wait_update(menu_msg, sr, sc, chat_peer=chat_peer)
 
             # If an episode list menu appeared (or "1" / "1 серия" button is shown), click episode 1
             first_ep_btn = _find_button(msg, _is_first_episode_button)
             if first_ep_btn and (_find_button(msg, _is_forward_button) is None or not _has_video_media(msg) or _get_doc_id(msg) in seen_doc_ids):
                 er, ec, _ = first_ep_btn
-                msg = await self._click_and_wait_update(msg, er, ec)
+                msg = await self._click_and_wait_update(msg, er, ec, chat_peer=chat_peer)
 
             if not _has_video_media(msg):
                 break
