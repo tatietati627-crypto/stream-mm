@@ -15,10 +15,15 @@ import re
 from urllib.parse import quote
 
 from aiohttp import web
+from dotenv import load_dotenv
 from telethon import TelegramClient, events, Button
 from telethon.sessions import MemorySession, StringSession
 from telethon.errors import FloodWaitError, ApiIdInvalidError, TokenInvalidError
 from telethon.tl.types import DocumentAttributeFilename, DocumentAttributeVideo
+
+from grabber import GrabberManager
+
+load_dotenv()
 
 # ------------------------------------------------------------------------------
 # Logging Configuration
@@ -44,6 +49,12 @@ SITE_URL = os.environ.get("SITE_URL", "").strip()
 SESSION_STRING = os.environ.get("SESSION_STRING", "").strip()
 FQDN = os.environ.get("FQDN", "").rstrip("/")
 PORT = int(os.environ.get("PORT", 8080))
+
+# Mass Inline Grabber Configuration
+SOURCE_BOT = os.getenv("SOURCE_BOT", "").strip().lstrip("@")
+USER_SESSION_STRING = os.getenv("USER_SESSION_STRING", "").strip()
+IMGBB_API_KEY = os.getenv("IMGBB_API_KEY", "").strip()
+ADMIN_ID_RAW = os.getenv("ADMIN_ID", "").strip()
 
 # Basic Validation
 missing_vars = []
@@ -90,6 +101,8 @@ if PUBLIC_CHANNEL:
     logger.info(f"  PUBLIC_CHANNEL: {PUBLIC_CHANNEL}")
 logger.info(f"  ID_PREFIX: {ID_PREFIX}")
 logger.info(f"  PORT: {PORT}")
+if SOURCE_BOT:
+    logger.info(f"  SOURCE_BOT: @{SOURCE_BOT}")
 
 # ------------------------------------------------------------------------------
 # Telethon Client Setup (Persistent Session to Avoid Authorization Loops)
@@ -100,8 +113,23 @@ else:
     session = "bot_session"  # Saves session to SQLite bot_session.session file
 
 OWNER_ID = 8370006396
+if ADMIN_ID_RAW:
+    try:
+        ADMIN_ID = int(ADMIN_ID_RAW)
+    except ValueError:
+        logger.error(f"ADMIN_ID must be an integer, got '{ADMIN_ID_RAW}'")
+        sys.exit(1)
+else:
+    ADMIN_ID = OWNER_ID
+
+logger.info(f"  ADMIN_ID: {ADMIN_ID}")
 
 bot = TelegramClient(session, API_ID, API_HASH)
+user_client = (
+    TelegramClient(StringSession(USER_SESSION_STRING), API_ID, API_HASH)
+    if USER_SESSION_STRING
+    else None
+)
 
 # ------------------------------------------------------------------------------
 # Utility Helpers
@@ -280,6 +308,20 @@ def upsert_catalog_entry(msg_id: int, title: str, size_str: str) -> None:
     }
     save_catalog(CATALOG)
 
+grabber = GrabberManager(
+    bot=bot,
+    user_client=user_client,
+    source_bot=SOURCE_BOT,
+    bin_channel=BIN_CHANNEL,
+    admin_id=ADMIN_ID,
+    imgbb_api_key=IMGBB_API_KEY,
+    fqdn=FQDN,
+    id_prefix=ID_PREFIX,
+    get_file_info_fn=get_file_info,
+    human_readable_size_fn=human_readable_size,
+    upsert_catalog_fn=upsert_catalog_entry,
+)
+
 def build_watch_url(item: dict) -> str:
     if SITE_URL:
         if "{query}" in SITE_URL:
@@ -392,7 +434,7 @@ async def resolve_command_target_id(event) -> int | None:
 # Telegram Bot Handlers (Owner-Only Management + Public Inline Search)
 # ------------------------------------------------------------------------------
 def is_owner(event) -> bool:
-    return bool(event.is_private and event.sender_id == OWNER_ID)
+    return bool(event.is_private and event.sender_id == ADMIN_ID)
 
 @bot.on(events.InlineQuery)
 async def handle_inline_query(event):
@@ -466,6 +508,9 @@ async def handle_start(event):
         "Отправьте или перешлите мне видео (до 2–4 ГБ).\n"
         "Я очищу название, присвою ID и выдам короткую ссылку для плеера.\n\n"
         "🛠 **Команды управления:**\n"
+        "• `/grab` + список названий (с новой строки) — массовый импорт из inline-бота\n"
+        "• `/grab_all <запрос>` — импорт до 10 подходящих фильмов по запросу\n"
+        "• `/stop_grab` — безопасно прервать текущий импорт\n"
         "• `/disable 499` (или `br499`, ссылка, ответ на сообщение) — отключить ссылку плеера\n"
         "• `/enable 499` — снова включить ссылку\n"
         "• `/disabled` — список отключённых ссылок\n"
@@ -593,9 +638,65 @@ async def handle_sync_command(event):
         parse_mode="html"
     )
 
+@bot.on(events.NewMessage(pattern=r"^/grab(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_grab(event):
+    """Start background mass import of titles (one per line) from SOURCE_BOT."""
+    if not is_owner(event):
+        return
+
+    raw_text = (event.raw_text or "").strip()
+    body = re.sub(r"^/grab(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
+    titles = [line.strip() for line in body.splitlines() if line.strip()]
+
+    if not titles:
+        await event.respond(
+            "⚠️ Укажите список названий с новой строки после `/grab`, например:\n"
+            "`/grab\nИнтерстеллар\nВо все тяжкие`",
+            parse_mode="md",
+        )
+        return
+
+    _, response_text = await grabber.start_grab_list(titles)
+    await event.respond(response_text, parse_mode="html")
+
+
+@bot.on(events.NewMessage(pattern=r"^/grab_all(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_grab_all(event):
+    """Start background import of up to 10 matching inline results for a query."""
+    if not is_owner(event):
+        return
+
+    raw_text = (event.raw_text or "").strip()
+    query_text = re.sub(r"^/grab_all(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
+
+    if not query_text:
+        await event.respond(
+            "⚠️ Укажите поисковый запрос после команды, например:\n`/grab_all Гарри Поттер`",
+            parse_mode="md",
+        )
+        return
+
+    _, response_text = await grabber.start_grab_all(query_text)
+    await event.respond(response_text, parse_mode="html")
+
+
+@bot.on(events.NewMessage(pattern=r"^/stop_grab(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_stop_grab(event):
+    """Safely interrupt the active background grab queue."""
+    if not is_owner(event):
+        return
+
+    response_text = await grabber.stop_grab()
+    await event.respond(response_text)
+
+
 @bot.on(events.NewMessage)
 async def handle_media(event):
     """Handle incoming videos, documents, or audio files."""
+    if grabber.is_relay_active(event.sender_id) and event.message and event.message.media:
+        if grabber.deliver_relay_message(event.message):
+            return
+
     if not is_owner(event):
         return
     # Ignore commands
@@ -973,6 +1074,18 @@ async def main():
     bot_info = await bot.get_me()
     logger.info(f"Bot connected as @{bot_info.username} ({bot_info.first_name})")
 
+    if user_client:
+        try:
+            await user_client.connect()
+            if await user_client.is_user_authorized():
+                u_me = await user_client.get_me()
+                grabber.user_self_id = u_me.id
+                logger.info(f"User client connected as @{u_me.username or u_me.id} (mass grabber ready)")
+            else:
+                logger.warning("USER_SESSION_STRING is not authorized; /grab commands will be unavailable.")
+        except Exception as ue:
+            logger.warning(f"Failed to connect user_client: {ue}")
+
     if not CATALOG:
         asyncio.create_task(sync_catalog_from_channel())
 
@@ -990,7 +1103,12 @@ async def main():
     except (KeyboardInterrupt, SystemExit):
         logger.info("Shutting down service...")
     finally:
+        if grabber.is_running() and grabber.current_task:
+            grabber.stop_event.set()
+            grabber.current_task.cancel()
         await runner.cleanup()
+        if user_client and user_client.is_connected():
+            await user_client.disconnect()
         await bot.disconnect()
         logger.info("Service stopped gracefully.")
 
