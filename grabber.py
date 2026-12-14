@@ -42,6 +42,7 @@ from kinopoisk import KinopoiskClient, KinopoiskMedia, parse_kp_id
 logger = logging.getLogger("telegram_streamer.grabber")
 
 GRABBED_FILE = "grabbed.json"
+EXPORT_FILE = "grabbed_export.json"
 STEP_DELAY_SECONDS = 3.5
 
 EXCLUDED_DESC_RE = re.compile(r"короткометраж|документальн", re.IGNORECASE)
@@ -232,7 +233,9 @@ class GrabberManager:
         self.grabbed_keys: set[str] = set()
         self.grabbed_kp_ids: set[int] = set()
         self.grabbed_items: list[dict[str, Any]] = []
+        self.export_records: list[dict[str, Any]] = []
         self._load_grabbed()
+        self._load_export_records()
 
     # ------------------------------------------------------------------
     # Duplicate Persistence (grabbed.json)
@@ -280,6 +283,38 @@ class GrabberManager:
                 json.dump(payload, f, ensure_ascii=False, indent=2)
         except Exception as e:
             logger.warning(f"Failed to save {GRABBED_FILE}: {e}")
+
+    def _load_export_records(self) -> None:
+        try:
+            if os.path.exists(EXPORT_FILE):
+                with open(EXPORT_FILE, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    self.export_records = [r for r in data if isinstance(r, dict)]
+        except Exception as e:
+            logger.warning(f"Failed to load {EXPORT_FILE}: {e}")
+            self.export_records = []
+
+    def _append_to_export_file(self, record: dict[str, Any]) -> None:
+        kp_id = record.get("kp_id")
+        norm_title = _normalize_key(str(record.get("title", "")))
+        replaced = False
+        for i, existing in enumerate(self.export_records):
+            if kp_id and existing.get("kp_id") == kp_id:
+                self.export_records[i] = record
+                replaced = True
+                break
+            if not kp_id and norm_title and _normalize_key(str(existing.get("title", ""))) == norm_title:
+                self.export_records[i] = record
+                replaced = True
+                break
+        if not replaced:
+            self.export_records.append(record)
+        try:
+            with open(EXPORT_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.export_records, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            logger.warning(f"Failed to save {EXPORT_FILE}: {e}")
 
     def is_duplicate(self, text: str) -> bool:
         key = _normalize_key(text)
@@ -1169,6 +1204,7 @@ class GrabberManager:
             media_type=category,
             kp_id=kp_id,
         )
+        self._append_to_export_file(record)
         if send_report:
             await self._send_admin_report(record)
         return {"status": "ok", "record": record}
@@ -1225,6 +1261,7 @@ class GrabberManager:
         *,
         kp_meta: KinopoiskMedia | None = None,
         notify_duplicate: bool = True,
+        send_report: bool = False,
     ) -> dict[str, Any]:
         raw_title = getattr(inline_res, "title", None) or query_text
         title = kp_meta.display_title() if kp_meta else _clean_result_title(raw_title)
@@ -1266,7 +1303,7 @@ class GrabberManager:
             year=kp_meta.year if kp_meta else None,
             first_msg=msg,
             chat_peer=chat_peer,
-            send_report=True,
+            send_report=send_report,
         )
 
     # ------------------------------------------------------------------
@@ -1334,6 +1371,56 @@ class GrabberManager:
             file=bio,
             caption=f"📄 JSON: {record['title']}{kp_suffix}",
         )
+
+    async def _send_batch_bundle(
+        self,
+        records: list[dict[str, Any]],
+        *,
+        label: str,
+        target_chat_id: int | None = None,
+    ) -> None:
+        """Send all records in ONE combined .json file and ONE combined .txt file."""
+        if not records:
+            return
+        dest = target_chat_id or self.admin_id
+
+        # If a single item was grabbed, send the clean text report inline too
+        if len(records) == 1:
+            await self._send_admin_report(records[0])
+            return
+
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+
+        json_bytes = json.dumps(records, ensure_ascii=False, indent=2).encode("utf-8")
+        json_bio = io.BytesIO(json_bytes)
+        json_bio.name = f"export_{stamp}.json"
+        await self.bot.send_file(
+            dest,
+            file=json_bio,
+            caption=f"📦 Общий JSON ({label}): {len(records)} тайтлов",
+        )
+
+        combined_txt = "\n\n" + ("\n" + "=" * 40 + "\n\n").join(
+            self._format_report_text(rec) for rec in records
+        )
+        txt_bio = io.BytesIO(combined_txt.lstrip("\n").encode("utf-8"))
+        txt_bio.name = f"export_{stamp}.txt"
+        await self.bot.send_file(
+            dest,
+            file=txt_bio,
+            caption=f"📝 Текстовый шаблон ({label}): {len(records)} тайтлов",
+        )
+
+    async def send_full_export(self, target_chat_id: int | None = None) -> str:
+        """Send the entire accumulated grabbed_export.json as one file."""
+        if not self.export_records:
+            return f"ℹ️ Файл <code>{EXPORT_FILE}</code> пока пуст — ни одного тайтла ещё не выгружено."
+        await self._send_batch_bundle(
+            self.export_records,
+            label="вся база",
+            target_chat_id=target_chat_id,
+        )
+        return f"✅ Выгружен единый файл (<code>{len(self.export_records)}</code> тайтлов из <code>{EXPORT_FILE}</code>)."
 
     # ------------------------------------------------------------------
     # Public Background Task Starters
@@ -1405,6 +1492,7 @@ class GrabberManager:
             "failed": 0,
         }
         kp_enabled = bool(not force_inline and self.kinopoisk and self.kinopoisk.is_configured())
+        batch_records: list[dict[str, Any]] = []
 
         try:
             for idx, query_text in enumerate(titles, start=1):
@@ -1445,14 +1533,21 @@ class GrabberManager:
                                 rating_kp=None,
                                 description="",
                             )
-                        res = await self._process_kp_media(query_text=query_text, kp_meta=kp_meta)
+                        res = await self._process_kp_media(
+                            query_text=query_text,
+                            kp_meta=kp_meta,
+                            send_report=False,
+                        )
                     elif kp_enabled:
                         kp_meta = await self.kinopoisk.search_by_keyword(query_text)
                         if kp_meta:
                             try:
-                                res = await self._process_kp_media(query_text=query_text, kp_meta=kp_meta)
+                                res = await self._process_kp_media(
+                                    query_text=query_text,
+                                    kp_meta=kp_meta,
+                                    send_report=False,
+                                )
                             except SourceNotFoundError:
-                                # Fallback to classic inline_query if kp_id wasn't found in SOURCE_BOT
                                 logger.info(
                                     f"kp{kp_meta.kp_id} not found in @{self.source_bot}, falling back to inline_query for '{query_text}'"
                                 )
@@ -1461,7 +1556,12 @@ class GrabberManager:
                                     raise SourceNotFoundError(
                                         f"Ни по kp{kp_meta.kp_id}, ни через inline-поиск @{self.source_bot} видео не найдено."
                                     )
-                                res = await self._process_inline_result(query_text, matched[0], kp_meta=kp_meta)
+                                res = await self._process_inline_result(
+                                    query_text,
+                                    matched[0],
+                                    kp_meta=kp_meta,
+                                    send_report=False,
+                                )
                         else:
                             matched = await self._query_inline_filtered(query_text, limit=1)
                             if not matched:
@@ -1471,7 +1571,7 @@ class GrabberManager:
                                     parse_mode="html",
                                 )
                                 continue
-                            res = await self._process_inline_result(query_text, matched[0])
+                            res = await self._process_inline_result(query_text, matched[0], send_report=False)
                     else:
                         matched = await self._query_inline_filtered(query_text, limit=1)
                         if not matched:
@@ -1481,12 +1581,13 @@ class GrabberManager:
                                 parse_mode="html",
                             )
                             continue
-                        res = await self._process_inline_result(query_text, matched[0])
+                        res = await self._process_inline_result(query_text, matched[0], send_report=False)
 
                     if res["status"] == "duplicate":
                         self.progress["skipped"] += 1
                     else:
                         self.progress["processed"] += 1
+                        batch_records.append(res["record"])
                 except GrabCancelled:
                     raise
                 except SourceNotFoundError as nf_err:
@@ -1503,15 +1604,18 @@ class GrabberManager:
                 if idx < len(titles):
                     await self._sleep_interruptible(STEP_DELAY_SECONDS)
 
+            await self._send_batch_bundle(batch_records, label="/grab")
             await self._notify_admin(
                 f"✅ <b>Импорт завершён!</b>\n"
                 f"• Добавлено: <code>{self.progress['processed']}</code>\n"
                 f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>\n"
                 f"• Не найдено у источника: <code>{self.progress['not_found']}</code>\n"
-                f"• Ошибок: <code>{self.progress['failed']}</code>",
+                f"• Ошибок: <code>{self.progress['failed']}</code>\n"
+                f"• Общий файл всей базы: /export",
                 parse_mode="html",
             )
         except GrabCancelled:
+            await self._send_batch_bundle(batch_records, label="/grab (прервано)")
             await self._notify_admin(
                 f"🛑 <b>Импорт прерван по команде /stop_grab.</b>\n"
                 f"• Успешно добавлено до остановки: <code>{self.progress['processed']}</code>\n"
@@ -1519,6 +1623,7 @@ class GrabberManager:
                 parse_mode="html",
             )
         except Exception as e:
+            await self._send_batch_bundle(batch_records, label="/grab (ошибка)")
             logger.error(f"Fatal error in _run_grab_list: {e}", exc_info=True)
             await self._notify_admin(
                 f"❌ Критическая ошибка фоновой задачи: <code>{html.escape(str(e))}</code>",
@@ -1536,6 +1641,7 @@ class GrabberManager:
             "not_found": 0,
             "failed": 0,
         }
+        batch_records: list[dict[str, Any]] = []
         try:
             matched = await self._query_inline_filtered(query_text, limit=10)
             if not matched:
@@ -1568,11 +1674,12 @@ class GrabberManager:
                     continue
 
                 try:
-                    res = await self._process_inline_result(item_title, inline_res)
+                    res = await self._process_inline_result(item_title, inline_res, send_report=False)
                     if res["status"] == "duplicate":
                         self.progress["skipped"] += 1
                     else:
                         self.progress["processed"] += 1
+                        batch_records.append(res["record"])
                 except GrabCancelled:
                     raise
                 except Exception as e:
@@ -1586,6 +1693,7 @@ class GrabberManager:
                 if idx < len(matched):
                     await self._sleep_interruptible(STEP_DELAY_SECONDS)
 
+            await self._send_batch_bundle(batch_records, label=f"/grab_all {query_text}")
             await self._notify_admin(
                 f"✅ <b>Импорт /grab_all завершён!</b>\n"
                 f"• Запрос: <code>{html.escape(query_text)}</code>\n"
@@ -1595,6 +1703,7 @@ class GrabberManager:
                 parse_mode="html",
             )
         except GrabCancelled:
+            await self._send_batch_bundle(batch_records, label=f"/grab_all {query_text} (прервано)")
             await self._notify_admin(
                 f"🛑 <b>Импорт /grab_all прерван по команде /stop_grab.</b>\n"
                 f"• Добавлено до остановки: <code>{self.progress['processed']}</code>\n"
@@ -1602,6 +1711,7 @@ class GrabberManager:
                 parse_mode="html",
             )
         except Exception as e:
+            await self._send_batch_bundle(batch_records, label=f"/grab_all {query_text} (ошибка)")
             logger.error(f"Fatal error in _run_grab_all: {e}", exc_info=True)
             await self._notify_admin(
                 f"❌ Критическая ошибка /grab_all: <code>{html.escape(str(e))}</code>",
@@ -1619,6 +1729,7 @@ class GrabberManager:
             "not_found": 0,
             "failed": 0,
         }
+        batch_records: list[dict[str, Any]] = []
         try:
             items = await self.kinopoisk.fetch_collection(
                 preset=preset,
@@ -1636,7 +1747,7 @@ class GrabberManager:
             self.progress["total"] = len(items)
             await self._notify_admin(
                 f"📚 Получено из Кинопоиска: <code>{len(items)}</code> новых тайтлов.\n"
-                f"Начинаю массовую выгрузку в канал...",
+                f"Начинаю массовую выгрузку в канал... Все фильмы будут собраны в один общий файл (остановить: /stop_grab или /stop).",
                 parse_mode="html",
             )
 
@@ -1657,12 +1768,13 @@ class GrabberManager:
                         query_text=f"kp{kp_meta.kp_id}",
                         kp_meta=kp_meta,
                         notify_duplicate=False,
-                        send_report=True,
+                        send_report=False,
                     )
                     if res["status"] == "duplicate":
                         self.progress["skipped"] += 1
                     else:
                         self.progress["processed"] += 1
+                        batch_records.append(res["record"])
                 except GrabCancelled:
                     raise
                 except SourceNotFoundError:
@@ -1684,24 +1796,28 @@ class GrabberManager:
                 if idx < len(items):
                     await self._sleep_interruptible(STEP_DELAY_SECONDS)
 
+            await self._send_batch_bundle(batch_records, label=f"/grab_top {preset}")
             await self._notify_admin(
                 f"✅ <b>Массовый импорт /grab_top завершён!</b>\n"
                 f"• Подборка: <code>{html.escape(preset)}</code>\n"
                 f"• Добавлено: <code>{self.progress['processed']}</code>\n"
                 f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>\n"
                 f"• Нет у @{html.escape(self.source_bot)}: <code>{self.progress['not_found']}</code>\n"
-                f"• Ошибок: <code>{self.progress['failed']}</code>",
+                f"• Ошибок: <code>{self.progress['failed']}</code>\n"
+                f"• Полный архив всех фильмов: /export",
                 parse_mode="html",
             )
         except GrabCancelled:
+            await self._send_batch_bundle(batch_records, label=f"/grab_top {preset} (остановлено)")
             await self._notify_admin(
-                f"🛑 <b>Массовый импорт /grab_top остановлен (/stop_grab).</b>\n"
+                f"🛑 <b>Массовый импорт /grab_top остановлен.</b>\n"
                 f"• Обработано: <code>{self.progress['index']}/{self.progress['total']}</code>\n"
                 f"• Добавлено: <code>{self.progress['processed']}</code>\n"
                 f"• Нет у источника: <code>{self.progress['not_found']}</code>",
                 parse_mode="html",
             )
         except Exception as e:
+            await self._send_batch_bundle(batch_records, label=f"/grab_top {preset} (ошибка)")
             logger.error(f"Fatal error in _run_grab_top: {e}", exc_info=True)
             await self._notify_admin(
                 f"❌ Критическая ошибка /grab_top: <code>{html.escape(str(e))}</code>",

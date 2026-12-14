@@ -527,7 +527,8 @@ async def handle_start(event):
         "• `/grab_inline` + список — классический импорт только через inline-режим\n"
         "• `/grab_all <запрос>` — импорт до 10 подходящих фильмов по запросу\n"
         "• `/grab_status` — текущий статус массового импорта\n"
-        "• `/stop_grab` — безопасно прервать текущий импорт\n"
+        "• `/export` — скачать один общий файл со всеми выгруженными фильмами\n"
+        "• `/stop_grab` (или `/stop`) — безопасно остановить текущий импорт\n"
         "• `/disable 499` (или `br499`, ссылка, ответ на сообщение) — отключить ссылку плеера\n"
         "• `/enable 499` — снова включить ссылку\n"
         "• `/disabled` — список отключённых ссылок\n"
@@ -754,7 +755,17 @@ async def handle_grab_status(event):
     await event.respond(grabber.get_status_text(), parse_mode="html")
 
 
-@bot.on(events.NewMessage(pattern=r"^/stop_grab(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+@bot.on(events.NewMessage(pattern=r"^/(?:export|grab_export)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_export(event):
+    """Send the single cumulative JSON + TXT export file of all grabbed titles."""
+    if not is_owner(event):
+        return
+
+    response_text = await grabber.send_full_export(target_chat_id=event.chat_id)
+    await event.respond(response_text, parse_mode="html")
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:stop_grab|stop)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_stop_grab(event):
     """Safely interrupt the active background grab queue."""
     if not is_owner(event):
