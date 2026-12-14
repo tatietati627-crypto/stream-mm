@@ -1468,7 +1468,7 @@ class GrabberManager:
         self.current_task = asyncio.create_task(self._run_grab_top(preset=preset, limit=limit))
         return True, (
             f"🚀 Собираю подборку Кинопоиска (<code>{html.escape(preset)}</code>, "
-            f"цель: до <code>{limit}</code> тайтлов, пропуская уже выгруженные)..."
+            f"цель: <code>{limit}</code> тайтлов — фильмы, сериалы со всеми сериями, мультики, аниме)..."
         )
 
     async def stop_grab(self) -> str:
@@ -1731,9 +1731,11 @@ class GrabberManager:
         }
         batch_records: list[dict[str, Any]] = []
         try:
+            # Fetch extra candidates so missing titles in SOURCE_BOT don't reduce target count
+            fetch_limit = min(limit + max(50, limit // 2), 1200)
             items = await self.kinopoisk.fetch_collection(
                 preset=preset,
-                limit=limit,
+                limit=fetch_limit,
                 skip_kp_ids=set(self.grabbed_kp_ids),
             )
             if not items:
@@ -1744,19 +1746,22 @@ class GrabberManager:
                 )
                 return
 
-            self.progress["total"] = len(items)
+            self.progress["total"] = limit
             await self._notify_admin(
-                f"📚 Получено из Кинопоиска: <code>{len(items)}</code> новых тайтлов.\n"
-                f"Начинаю массовую выгрузку в канал... Все фильмы будут собраны в один общий файл (остановить: /stop_grab или /stop).",
+                f"📚 Получено кандидатов из Кинопоиска: <code>{len(items)}</code>. Цель выгрузки: <code>{limit}</code> тайтлов "
+                f"(серии и сезоны считаются внутри тайтла и не тратят лимит!).\n"
+                f"Остановить: /stop_grab или /stop.",
                 parse_mode="html",
             )
 
             for idx, kp_meta in enumerate(items, start=1):
                 if self.stop_event.is_set():
                     raise GrabCancelled()
+                if self.progress["processed"] >= limit:
+                    break
 
                 display = kp_meta.display_title()
-                self.progress["index"] = idx
+                self.progress["index"] = self.progress["processed"]
                 self.progress["current"] = f"{display} (kp{kp_meta.kp_id})"
 
                 if self.is_duplicate_kp(kp_meta.kp_id) or self.is_duplicate(display):
@@ -1774,6 +1779,7 @@ class GrabberManager:
                         self.progress["skipped"] += 1
                     else:
                         self.progress["processed"] += 1
+                        self.progress["index"] = self.progress["processed"]
                         batch_records.append(res["record"])
                 except GrabCancelled:
                     raise
@@ -1784,16 +1790,15 @@ class GrabberManager:
                     self.progress["failed"] += 1
                     logger.error(f"Error in /grab_top kp{kp_meta.kp_id} ({display}): {e}", exc_info=True)
 
-                if idx % 10 == 0 and idx < len(items):
+                if self.progress["processed"] > 0 and self.progress["processed"] % 10 == 0 and self.progress["processed"] < limit:
                     await self._notify_admin(
-                        f"📊 <b>Прогресс /grab_top:</b> <code>{idx}/{len(items)}</code>\n"
-                        f"✅ Добавлено: <code>{self.progress['processed']}</code> · "
+                        f"📊 <b>Прогресс /grab_top:</b> выгружено <code>{self.progress['processed']}/{limit}</code> тайтлов\n"
                         f"🔎 Нет у источника: <code>{self.progress['not_found']}</code> · "
                         f"❌ Ошибок: <code>{self.progress['failed']}</code>",
                         parse_mode="html",
                     )
 
-                if idx < len(items):
+                if self.progress["processed"] < limit and idx < len(items):
                     await self._sleep_interruptible(STEP_DELAY_SECONDS)
 
             await self._send_batch_bundle(batch_records, label=f"/grab_top {preset}")

@@ -454,16 +454,20 @@ class KinopoiskClient:
                 items = data.get("items") or []
                 if not items:
                     break
+                films_only = preset in ("films", "movies", "film", "top250", "top")
                 for raw in items:
                     if not isinstance(raw, dict) or self._is_excluded_doc_or_short(raw):
                         continue
                     item = self._parse_unofficial_item(raw)
-                    if item and item.kp_id not in seen_ids:
-                        seen_ids.add(item.kp_id)
-                        self._cache_put(item)
-                        collected.append(item)
-                        if len(collected) >= limit:
-                            break
+                    if not item or item.kp_id in seen_ids:
+                        continue
+                    if films_only and item.category == "Сериал":
+                        continue
+                    seen_ids.add(item.kp_id)
+                    self._cache_put(item)
+                    collected.append(item)
+                    if len(collected) >= limit:
+                        break
                 total_pages = int(data.get("totalPages") or 1)
                 if page >= total_pages:
                     break
@@ -507,16 +511,20 @@ class KinopoiskClient:
                 items = data.get("items") or []
                 if not items:
                     break
+                films_only = preset in ("films", "movies", "film", "top250", "top")
                 for raw in items:
                     if not isinstance(raw, dict) or self._is_excluded_doc_or_short(raw):
                         continue
                     item = self._parse_unofficial_item(raw)
-                    if item and item.kp_id not in seen_ids:
-                        seen_ids.add(item.kp_id)
-                        self._cache_put(item)
-                        collected.append(item)
-                        if len(collected) >= limit:
-                            break
+                    if not item or item.kp_id in seen_ids:
+                        continue
+                    if films_only and item.category == "Сериал":
+                        continue
+                    seen_ids.add(item.kp_id)
+                    self._cache_put(item)
+                    collected.append(item)
+                    if len(collected) >= limit:
+                        break
                 total_pages = int(data.get("totalPages") or 1)
                 if page >= total_pages:
                     break
@@ -539,6 +547,7 @@ class KinopoiskClient:
         }
         if preset in ("films", "movies", "film"):
             params_base["type"] = "movie"
+            params_base["isSeries"] = "false"
         elif preset in ("series", "tv"):
             params_base["type"] = "tv-series"
         elif preset in ("anime",):
@@ -546,6 +555,8 @@ class KinopoiskClient:
         elif preset in ("cartoons", "cartoon", "mult"):
             params_base["type"] = "cartoon"
         elif preset in ("top250", "top"):
+            params_base["type"] = "movie"
+            params_base["isSeries"] = "false"
             params_base["rating.kp"] = "7.5-10"
             params_base["lists"] = "top250"
         elif re.fullmatch(r"\d{4}", preset):
@@ -576,16 +587,20 @@ class KinopoiskClient:
             if not docs:
                 break
 
+            films_only = preset in ("films", "movies", "film", "top250", "top")
             for raw in docs:
                 if not isinstance(raw, dict) or self._is_excluded_doc_or_short(raw):
                     continue
                 item = self._parse_poiskkino_item(raw)
-                if item and item.kp_id not in seen_ids:
-                    seen_ids.add(item.kp_id)
-                    self._cache_put(item)
-                    collected.append(item)
-                    if len(collected) >= limit:
-                        break
+                if not item or item.kp_id in seen_ids:
+                    continue
+                if films_only and item.category == "Сериал":
+                    continue
+                seen_ids.add(item.kp_id)
+                self._cache_put(item)
+                collected.append(item)
+                if len(collected) >= limit:
+                    break
 
             pages_total = int(data.get("pages") or 1)
             if page >= pages_total:
