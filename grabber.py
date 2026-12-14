@@ -234,15 +234,9 @@ def _parse_se_from_text(text: str, *, allow_nxnn: bool = False) -> tuple[int | N
     return s_val, e_val
 
 
-def _extract_season_episode(msg: Any) -> tuple[int | None, int | None]:
-    """Extract (season, episode) from SOURCE_BOT caption or attached document filename."""
+def _extract_document_filename(msg: Any) -> str:
     if not msg:
-        return None, None
-    raw_text = (getattr(msg, "raw_text", None) or getattr(msg, "text", None) or "").strip()
-    s_val, e_val = _parse_se_from_text(raw_text, allow_nxnn=False)
-    if s_val is not None and e_val is not None:
-        return s_val, e_val
-
+        return ""
     file_obj = getattr(msg, "file", None)
     fname = getattr(file_obj, "name", None) if file_obj else None
     if not fname:
@@ -252,8 +246,21 @@ def _extract_season_episode(msg: Any) -> tuple[int | None, int | None]:
             if attr_name:
                 fname = attr_name
                 break
+    return str(fname or "")
+
+
+def _extract_season_episode(msg: Any) -> tuple[int | None, int | None]:
+    """Extract (season, episode) from SOURCE_BOT caption or attached document filename."""
+    if not msg:
+        return None, None
+    raw_text = (getattr(msg, "raw_text", None) or getattr(msg, "text", None) or "").strip()
+    s_val, e_val = _parse_se_from_text(raw_text, allow_nxnn=False)
+    if s_val is not None and e_val is not None:
+        return s_val, e_val
+
+    fname = _extract_document_filename(msg)
     if fname:
-        f_s, f_e = _parse_se_from_text(str(fname), allow_nxnn=True)
+        f_s, f_e = _parse_se_from_text(fname, allow_nxnn=True)
         if s_val is None:
             s_val = f_s
         if e_val is None:
@@ -505,6 +512,118 @@ class GrabberManager:
             entry["kp_id"] = int(kp_id)
         self.grabbed_items.append(entry)
         self._save_grabbed()
+
+    def unmark_grabbed(self, *, title: str = "", kp_id: int | None = None) -> int:
+        """Remove a title / kp_id from grabbed.json so it can be cleanly re-grabbed."""
+        norm_title = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", title or ""))
+        norm_full = _normalize_key(title or "")
+        removed = 0
+
+        if kp_id:
+            self.grabbed_kp_ids.discard(int(kp_id))
+            self.grabbed_keys.discard(f"kp{int(kp_id)}")
+        for k in (norm_title, norm_full):
+            if k:
+                self.grabbed_keys.discard(k)
+
+        kept_items: list[dict[str, Any]] = []
+        for item in self.grabbed_items:
+            if not isinstance(item, dict):
+                kept_items.append(item)
+                continue
+            item_kp = item.get("kp_id")
+            item_t = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", str(item.get("title") or "")))
+            item_q = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", str(item.get("query") or "")))
+            matched = False
+            if kp_id and item_kp and int(item_kp) == int(kp_id):
+                matched = True
+            elif norm_title and (item_t == norm_title or item_q == norm_title):
+                matched = True
+            if matched:
+                removed += 1
+                if item_kp:
+                    self.grabbed_kp_ids.discard(int(item_kp))
+                    self.grabbed_keys.discard(f"kp{int(item_kp)}")
+                for field in ("query", "title"):
+                    val = _normalize_key(str(item.get(field) or ""))
+                    if val:
+                        self.grabbed_keys.discard(val)
+            else:
+                kept_items.append(item)
+
+        self.grabbed_items = kept_items
+        self._save_grabbed()
+        return removed
+
+    def remove_export_record(self, *, title: str = "", kp_id: int | None = None) -> int:
+        """Remove a title / kp_id from grabbed_export.json."""
+        norm_title = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", title or ""))
+        kept: list[dict[str, Any]] = []
+        removed = 0
+        for rec in self.export_records:
+            rec_kp = rec.get("kp_id")
+            rec_t = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", str(rec.get("title") or "")))
+            if (kp_id and rec_kp and int(rec_kp) == int(kp_id)) or (norm_title and rec_t == norm_title):
+                removed += 1
+            else:
+                kept.append(rec)
+        if removed:
+            self.export_records = kept
+            try:
+                with open(EXPORT_FILE, "w", encoding="utf-8") as f:
+                    json.dump(self.export_records, f, ensure_ascii=False, indent=2)
+            except Exception as e:
+                logger.warning(f"Failed to save {EXPORT_FILE}: {e}")
+        return removed
+
+    def rebuild_export_seasons_from_catalog(
+        self,
+        catalog_items: list[dict[str, Any]],
+        *,
+        kp_id: int | None = None,
+        title: str = "",
+    ) -> bool:
+        """Rebuild seasons/episodes in grabbed_export.json from repaired CATALOG entries."""
+        norm_title = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", title or ""))
+        target_rec = None
+        for rec in self.export_records:
+            rec_kp = rec.get("kp_id")
+            rec_t = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", str(rec.get("title") or "")))
+            if (kp_id and rec_kp and int(rec_kp) == int(kp_id)) or (norm_title and rec_t == norm_title):
+                target_rec = rec
+                break
+        if target_rec is None:
+            return False
+
+        seasons_map: dict[int, dict[int, str]] = {}
+        for item in sorted(catalog_items, key=lambda x: int(x.get("id") or 0)):
+            mid = int(item.get("id") or 0)
+            if not mid:
+                continue
+            s_val, e_val = _parse_se_from_text(str(item.get("title") or ""), allow_nxnn=False)
+            s_num = s_val or 1
+            e_num = e_val or 1
+            seasons_map.setdefault(s_num, {})[e_num] = f"{self.fqdn}/stream/{mid}"
+
+        if not seasons_map:
+            return False
+
+        target_rec["seasons"] = [
+            {
+                "season": s_num,
+                "episodes": [
+                    {"number": e_num, "url": url}
+                    for e_num, url in sorted(eps.items())
+                ],
+            }
+            for s_num, eps in sorted(seasons_map.items())
+        ]
+        try:
+            with open(EXPORT_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.export_records, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            logger.warning(f"Failed to save {EXPORT_FILE}: {e}")
+        return True
 
     # ------------------------------------------------------------------
     # State & Relay Helpers

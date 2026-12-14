@@ -27,8 +27,13 @@ from telethon.tl.types import (
     UpdateBotInlineSend,
 )
 
-from grabber import GrabberManager
-from kinopoisk import KinopoiskClient
+from grabber import (
+    GrabberManager,
+    _extract_document_filename,
+    _normalize_key,
+    _parse_se_from_text,
+)
+from kinopoisk import KinopoiskClient, parse_kp_id
 
 load_dotenv()
 
@@ -1168,6 +1173,8 @@ async def handle_start(event):
         "• `/enable 499` — снова включить ссылку\n"
         "• `/disabled` — список отключённых ссылок\n"
         "• `/sync` — проиндексировать все видео из `BIN_CHANNEL` для инлайн-поиска\n"
+        "• `/fix_seasons [название или kpID]` — исправить номера сезонов и серий у уже загруженных видео\n"
+        "• `/regrab <название или kpID>` — удалить старые серии из канала и перезагрузить сериал заново\n"
         "• `/health` — проверить состояние бота"
     )
     await event.respond(welcome_text)
@@ -1289,6 +1296,375 @@ async def handle_sync_command(event):
         f"🎞 Найдено при сканировании: <code>{count}</code>\n"
         f"📚 Всего в каталоге: <code>{len(CATALOG)}</code>",
         parse_mode="html"
+    )
+
+
+def _series_base_title(title: str) -> str:
+    return re.sub(r"\s*[—–-]\s*\d+\s*сезон.*$", "", (title or "").strip(), flags=re.IGNORECASE).strip()
+
+
+def _series_match_key(title: str) -> str:
+    base = _series_base_title(title)
+    base = re.sub(r"^(?:Постер:\s*)", "", base, flags=re.IGNORECASE).strip()
+    no_year = re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", base).strip()
+    return _normalize_key(no_year or base)
+
+
+def _build_bin_caption(
+    msg_id: int,
+    display_title: str,
+    *,
+    kp_id: int | None = None,
+    poster_url: str = "",
+    disabled: bool = False,
+) -> str:
+    code_id = f"{ID_PREFIX}{msg_id}"
+    stream_url = f"{FQDN}/stream/{msg_id}"
+    lines: list[str] = []
+    if disabled:
+        lines.append(DISABLED_MARKER)
+        lines.append("")
+    lines.append(f"🎬 <b>{html.escape(display_title)}</b>")
+    lines.append("")
+    lines.append(f"🆔 <code>{html.escape(code_id)}</code>")
+    if kp_id:
+        lines.append(f"🎞 <b>KP:</b> <code>kp{int(kp_id)}</code>")
+    if poster_url:
+        lines.append(f"🖼 <b>Постер:</b> <code>{html.escape(poster_url)}</code>")
+    lines.append(f"🔗 <code>{html.escape(stream_url)}</code>")
+    return "\n".join(lines)
+
+
+async def fix_seasons_in_channel(filter_text: str = "") -> dict:
+    """
+    Scan BIN_CHANNEL video messages, check attached filenames for real S/E numbers,
+    and update mislabeled captions + catalog.json + grabbed_export.json in place.
+    """
+    filter_kp = parse_kp_id(filter_text) if filter_text else None
+    filter_key = _series_match_key(filter_text) if (filter_text and not filter_kp) else ""
+
+    batch_size = 100
+    current_start = 1
+    empty_batches = 0
+    scanned = 0
+    fixed = 0
+    rebuilt_exports = 0
+    touched_groups: dict[str, tuple[int | None, str]] = {}
+    series_stats: dict[str, dict] = {}
+
+    while True:
+        batch_end = current_start + batch_size
+        ids = list(range(current_start, batch_end))
+        try:
+            messages = await bot.get_messages(BIN_CHANNEL, ids=ids)
+        except FloodWaitError as e:
+            await asyncio.sleep(e.seconds + 1)
+            continue
+        except Exception as e:
+            logger.error(f"Error scanning BIN_CHANNEL in fix_seasons ({current_start}-{batch_end - 1}): {e}")
+            break
+
+        found_in_batch = False
+        for msg in messages:
+            if not msg:
+                continue
+            found_in_batch = True
+            if not msg.media:
+                continue
+            if getattr(msg, "photo", None) and not getattr(msg, "document", None) and not getattr(msg, "video", None):
+                continue
+
+            file_name, file_size, _ = get_file_info(msg)
+            if not file_size:
+                continue
+
+            raw_text = msg.raw_text or ""
+            clean_title = extract_clean_title(msg, file_name)
+            kp_match = KP_TEXT_RE.search(raw_text)
+            kp_id = int(kp_match.group(1)) if kp_match else None
+            poster_match = POSTER_TEXT_RE.search(raw_text)
+            poster_url = poster_match.group(1).strip() if poster_match else ""
+            is_disabled = DISABLED_MARKER in raw_text or msg.id in DISABLED_IDS
+
+            series_base = _series_base_title(clean_title)
+            s_key = f"kp:{kp_id}" if kp_id else f"t:{_series_match_key(series_base)}"
+
+            if filter_kp and kp_id != filter_kp:
+                continue
+            if filter_key and filter_key not in _series_match_key(series_base):
+                continue
+
+            scanned += 1
+            cap_s, cap_e = _parse_se_from_text(clean_title, allow_nxnn=False)
+            doc_fname = _extract_document_filename(msg) or file_name
+            fn_s, fn_e = _parse_se_from_text(doc_fname, allow_nxnn=True)
+
+            final_s, final_e = cap_s, cap_e
+            if fn_s is not None and fn_e is not None and (fn_s != cap_s or fn_e != cap_e):
+                new_title = f"{series_base} — {fn_s} сезон {fn_e} серия"
+                new_caption = _build_bin_caption(
+                    msg.id,
+                    new_title,
+                    kp_id=kp_id,
+                    poster_url=poster_url,
+                    disabled=is_disabled,
+                )
+                try:
+                    await bot.edit_message(
+                        BIN_CHANNEL,
+                        msg.id,
+                        new_caption,
+                        parse_mode="html",
+                        link_preview=False,
+                    )
+                    final_s, final_e = fn_s, fn_e
+                    clean_title = new_title
+                    fixed += 1
+                    touched_groups[s_key] = (kp_id, series_base)
+                    await asyncio.sleep(0.15)
+                except FloodWaitError as e:
+                    await asyncio.sleep(e.seconds + 1)
+                except Exception as edit_err:
+                    logger.warning(f"fix_seasons edit failed for msg {msg.id}: {edit_err}")
+
+            entry = {
+                "id": msg.id,
+                "code": f"{ID_PREFIX}{msg.id}",
+                "title": clean_title,
+                "size": human_readable_size(file_size),
+            }
+            if kp_id:
+                entry["kp_id"] = kp_id
+            if poster_url:
+                entry["poster"] = poster_url
+            CATALOG[msg.id] = entry
+
+            if final_s is not None and final_e is not None:
+                st = series_stats.setdefault(
+                    s_key,
+                    {
+                        "kp_id": kp_id,
+                        "title": series_base,
+                        "seasons": set(),
+                        "max_s1_ep": 0,
+                        "s1_count": 0,
+                    },
+                )
+                st["seasons"].add(final_s)
+                if final_s == 1:
+                    st["s1_count"] += 1
+                    st["max_s1_ep"] = max(st["max_s1_ep"], final_e)
+
+        if found_in_batch:
+            empty_batches = 0
+        else:
+            empty_batches += 1
+            if empty_batches >= 3:
+                break
+        current_start = batch_end
+
+    save_catalog(CATALOG)
+    rebuild_kp_stream_index()
+
+    for s_key, (kp_id, series_base) in touched_groups.items():
+        items_for_group = [
+            item
+            for item in CATALOG.values()
+            if (kp_id and item.get("kp_id") == kp_id)
+            or (not kp_id and _series_match_key(item.get("title", "")) == _series_match_key(series_base))
+        ]
+        if grabber.rebuild_export_seasons_from_catalog(items_for_group, kp_id=kp_id, title=series_base):
+            rebuilt_exports += 1
+
+    suspect_series: list[dict] = []
+    for st in series_stats.values():
+        if st["max_s1_ep"] >= 26 and 2 not in st["seasons"]:
+            suspect_series.append(
+                {
+                    "title": st["title"],
+                    "kp_id": st["kp_id"],
+                    "max_s1_ep": st["max_s1_ep"],
+                }
+            )
+
+    return {
+        "scanned": scanned,
+        "fixed": fixed,
+        "rebuilt_exports": rebuilt_exports,
+        "suspect_series": suspect_series,
+    }
+
+
+@bot.on(events.NewMessage(pattern=r"^/fix_seasons(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_fix_seasons(event):
+    """Scan BIN_CHANNEL and repair mislabeled season/episode captions using attached filenames."""
+    if not is_owner(event):
+        return
+
+    parts = (event.raw_text or "").strip().split(maxsplit=1)
+    filter_text = parts[1].strip() if len(parts) > 1 else ""
+    status = await event.respond(
+        "🔄 <i>Проверяю видео в BIN_CHANNEL и исправляю номера сезонов/серий по именам файлов...</i>",
+        parse_mode="html",
+    )
+    res = await fix_seasons_in_channel(filter_text=filter_text)
+
+    lines = [
+        "✅ <b>Проверка сезонов завершена!</b>",
+        "",
+        f"🎞 Проверено видео: <code>{res['scanned']}</code>",
+        f"✏️ Исправлено подписей в канале и каталоге: <code>{res['fixed']}</code>",
+        f"📦 Обновлено записей в экспорте: <code>{res['rebuilt_exports']}</code>",
+    ]
+    suspects = res["suspect_series"]
+    if suspects:
+        lines.append("")
+        lines.append(
+            "⚠️ <b>Не удалось определить сезон по имени файла (источник прислал файл без S02E01):</b>"
+        )
+        for s in suspects[:15]:
+            cmd_arg = f"kp{s['kp_id']}" if s.get("kp_id") else s["title"]
+            lines.append(
+                f"• <b>{html.escape(s['title'])}</b> (до <code>1 сезон {s['max_s1_ep']} серия</code>) → "
+                f"<code>/regrab {html.escape(cmd_arg)}</code>"
+            )
+    await status.edit("\n".join(lines), parse_mode="html")
+
+
+@bot.on(events.NewMessage(pattern=r"^/regrab(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_regrab(event):
+    """Delete broken episodes of a specific series/movie from BIN_CHANNEL and re-grab it cleanly."""
+    if not is_owner(event):
+        return
+
+    raw_text = (event.raw_text or "").strip()
+    query = re.sub(r"^/regrab(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
+    if not query:
+        await event.respond(
+            "⚠️ Укажите название или KP ID, например:\n"
+            "`/regrab Менталист`\n"
+            "`/regrab kp412246`",
+            parse_mode="md",
+        )
+        return
+
+    status = await event.respond(
+        f"🗑 <i>Ищу и удаляю старые сообщения для</i> <b>{html.escape(query)}</b>...",
+        parse_mode="html",
+    )
+
+    target_kp = parse_kp_id(query)
+    target_key = _series_match_key(query) if not target_kp else ""
+
+    if not target_kp and target_key:
+        for item in CATALOG.values():
+            if _series_match_key(item.get("title", "")) == target_key and item.get("kp_id"):
+                target_kp = int(item["kp_id"])
+                break
+    if not target_kp and target_key:
+        for rec in grabber.export_records:
+            if _series_match_key(str(rec.get("title") or "")) == target_key and rec.get("kp_id"):
+                target_kp = int(rec["kp_id"])
+                break
+
+    matched_title = query
+    ids_to_delete: set[int] = set()
+
+    # Collect from CATALOG first
+    for mid, item in list(CATALOG.items()):
+        item_kp = item.get("kp_id")
+        item_key = _series_match_key(item.get("title", ""))
+        if (target_kp and item_kp and int(item_kp) == target_kp) or (
+            target_key and item_key and item_key == target_key
+        ):
+            ids_to_delete.add(int(mid))
+            if item.get("title"):
+                matched_title = _series_base_title(str(item["title"]))
+
+    # Also scan BIN_CHANNEL to catch recent uploads & poster posts not yet synced
+    batch_size = 100
+    current_start = 1
+    empty_batches = 0
+    while True:
+        batch_end = current_start + batch_size
+        try:
+            messages = await bot.get_messages(BIN_CHANNEL, ids=list(range(current_start, batch_end)))
+        except FloodWaitError as e:
+            await asyncio.sleep(e.seconds + 1)
+            continue
+        except Exception as e:
+            logger.error(f"Error scanning BIN_CHANNEL in /regrab ({current_start}-{batch_end - 1}): {e}")
+            break
+
+        found_in_batch = False
+        for msg in messages:
+            if not msg:
+                continue
+            found_in_batch = True
+            raw_msg_text = msg.raw_text or ""
+            kp_m = KP_TEXT_RE.search(raw_msg_text)
+            msg_kp = int(kp_m.group(1)) if kp_m else None
+            msg_title = extract_clean_title(msg, "")
+            poster_title = ""
+            if not msg_title or msg_title == "Видео":
+                poster_line_m = re.search(r"🖼\s*Постер:\s*(?!https?://)(.+)", raw_msg_text)
+                if poster_line_m:
+                    poster_title = poster_line_m.group(1).strip()
+            msg_key = _series_match_key(poster_title or msg_title)
+            if (target_kp and msg_kp == target_kp) or (target_key and msg_key and msg_key == target_key):
+                ids_to_delete.add(int(msg.id))
+                if msg_title and msg_title != "Видео":
+                    matched_title = _series_base_title(msg_title)
+
+        if found_in_batch:
+            empty_batches = 0
+        else:
+            empty_batches += 1
+            if empty_batches >= 3:
+                break
+        current_start = batch_end
+
+    deleted_count = 0
+    sorted_ids = sorted(ids_to_delete)
+    for idx in range(0, len(sorted_ids), 100):
+        chunk = sorted_ids[idx : idx + 100]
+        try:
+            await bot.delete_messages(BIN_CHANNEL, chunk)
+            deleted_count += len(chunk)
+        except FloodWaitError as e:
+            await asyncio.sleep(e.seconds + 1)
+            await bot.delete_messages(BIN_CHANNEL, chunk)
+            deleted_count += len(chunk)
+        except Exception as del_err:
+            logger.warning(f"Failed deleting BIN_CHANNEL chunk {chunk[:5]}: {del_err}")
+
+    for mid in sorted_ids:
+        CATALOG.pop(mid, None)
+        DISABLED_IDS.discard(mid)
+    save_catalog(CATALOG)
+    save_disabled_ids(DISABLED_IDS)
+    rebuild_kp_stream_index()
+
+    grabber.unmark_grabbed(title=matched_title, kp_id=target_kp)
+    grabber.remove_export_record(title=matched_title, kp_id=target_kp)
+
+    regrab_query = f"kp{target_kp}" if target_kp else matched_title
+    if grabber.is_running():
+        await status.edit(
+            f"🧹 <b>Очистка выполнена!</b>\n\n"
+            f"🗑 Удалено старых сообщений из BIN_CHANNEL: <code>{deleted_count}</code>\n"
+            f"♻️ Запись сброшена из истории выгрузок.\n\n"
+            f"Сейчас идёт другой импорт, поэтому перезагрузка не запущена автоматически.\n"
+            f"Когда он закончится (или после /stop), отправьте:\n"
+            f"<code>/regrab {html.escape(regrab_query)}</code>",
+            parse_mode="html",
+        )
+        return
+
+    ok, start_msg = await grabber.start_grab_list([regrab_query])
+    await status.edit(
+        f"🧹 Удалено старых сообщений из BIN_CHANNEL: <code>{deleted_count}</code>\n\n{start_msg}",
+        parse_mode="html",
     )
 
 @bot.on(events.NewMessage(pattern=r"^/grab(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
