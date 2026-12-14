@@ -22,6 +22,7 @@ from telethon.errors import FloodWaitError, ApiIdInvalidError, TokenInvalidError
 from telethon.tl.types import DocumentAttributeFilename, DocumentAttributeVideo
 
 from grabber import GrabberManager
+from kinopoisk import KinopoiskClient
 
 load_dotenv()
 
@@ -50,11 +51,14 @@ SESSION_STRING = os.environ.get("SESSION_STRING", "").strip()
 FQDN = os.environ.get("FQDN", "").rstrip("/")
 PORT = int(os.environ.get("PORT", 8080))
 
-# Mass Inline Grabber Configuration
+# Mass Inline & Kinopoisk Grabber Configuration
 SOURCE_BOT = os.getenv("SOURCE_BOT", "").strip().lstrip("@")
 USER_SESSION_STRING = os.getenv("USER_SESSION_STRING", "").strip()
 IMGBB_API_KEY = os.getenv("IMGBB_API_KEY", "").strip()
 ADMIN_ID_RAW = os.getenv("ADMIN_ID", "").strip()
+KINOPOISK_API_KEY = os.getenv("KINOPOISK_API_KEY", "").strip()
+KINOPOISK_API_PROVIDER = os.getenv("KINOPOISK_API_PROVIDER", "auto").strip()
+SEND_POSTER_TO_BIN = os.getenv("SEND_POSTER_TO_BIN", "true").strip().lower() not in ("0", "false", "no")
 
 # Basic Validation
 missing_vars = []
@@ -103,6 +107,8 @@ logger.info(f"  ID_PREFIX: {ID_PREFIX}")
 logger.info(f"  PORT: {PORT}")
 if SOURCE_BOT:
     logger.info(f"  SOURCE_BOT: @{SOURCE_BOT}")
+if KINOPOISK_API_KEY:
+    logger.info(f"  KINOPOISK_API_KEY: configured (provider={KINOPOISK_API_PROVIDER})")
 
 # ------------------------------------------------------------------------------
 # Telethon Client Setup (Persistent Session to Avoid Authorization Loops)
@@ -225,7 +231,7 @@ def extract_clean_title(message, fallback_filename: str) -> str:
         stripped = line.strip()
         if not stripped:
             continue
-        if stripped.startswith(DISABLED_MARKER) or stripped.startswith("🆔") or stripped.startswith("🔗"):
+        if stripped.startswith((DISABLED_MARKER, "🆔", "🔗", "🎞", "🖼", "📂")):
             continue
         if stripped.lower().startswith("uploaded by user"):
             continue
@@ -308,15 +314,21 @@ def upsert_catalog_entry(msg_id: int, title: str, size_str: str) -> None:
     }
     save_catalog(CATALOG)
 
+kinopoisk_client = KinopoiskClient(KINOPOISK_API_KEY, provider=KINOPOISK_API_PROVIDER)
+
 grabber = GrabberManager(
     bot=bot,
     user_client=user_client,
     source_bot=SOURCE_BOT,
     bin_channel=BIN_CHANNEL,
+    public_channel=PUBLIC_CHANNEL,
+    brand_footer=BRAND_FOOTER,
     admin_id=ADMIN_ID,
     imgbb_api_key=IMGBB_API_KEY,
     fqdn=FQDN,
     id_prefix=ID_PREFIX,
+    kinopoisk=kinopoisk_client,
+    send_poster_to_bin=SEND_POSTER_TO_BIN,
     get_file_info_fn=get_file_info,
     human_readable_size_fn=human_readable_size,
     upsert_catalog_fn=upsert_catalog_entry,
@@ -370,6 +382,8 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
                 continue
             found_in_batch = True
             if not msg.media:
+                continue
+            if getattr(msg, "photo", None) and not getattr(msg, "document", None) and not getattr(msg, "video", None):
                 continue
 
             file_name, file_size, _ = get_file_info(msg)
@@ -508,8 +522,11 @@ async def handle_start(event):
         "Отправьте или перешлите мне видео (до 2–4 ГБ).\n"
         "Я очищу название, присвою ID и выдам короткую ссылку для плеера.\n\n"
         "🛠 **Команды управления:**\n"
-        "• `/grab` + список названий (с новой строки) — массовый импорт из inline-бота\n"
+        "• `/grab` + список (названия или `kp2213`) — умный импорт (Кинопоиск API + inline fallback)\n"
+        "• `/grab_top [категория] [число]` — массовый импорт из Кинопоиска (напр. `/grab_top 500`, `/grab_top series 200`)\n"
+        "• `/grab_inline` + список — классический импорт только через inline-режим\n"
         "• `/grab_all <запрос>` — импорт до 10 подходящих фильмов по запросу\n"
+        "• `/grab_status` — текущий статус массового импорта\n"
         "• `/stop_grab` — безопасно прервать текущий импорт\n"
         "• `/disable 499` (или `br499`, ссылка, ответ на сообщение) — отключить ссылку плеера\n"
         "• `/enable 499` — снова включить ссылку\n"
@@ -678,6 +695,63 @@ async def handle_grab_all(event):
 
     _, response_text = await grabber.start_grab_all(query_text)
     await event.respond(response_text, parse_mode="html")
+
+
+@bot.on(events.NewMessage(pattern=r"^/grab_inline(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_grab_inline(event):
+    """Legacy inline-only import of titles (one per line) from SOURCE_BOT."""
+    if not is_owner(event):
+        return
+
+    raw_text = (event.raw_text or "").strip()
+    body = re.sub(r"^/grab_inline(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
+    titles = [line.strip() for line in body.splitlines() if line.strip()]
+
+    if not titles:
+        await event.respond(
+            "⚠️ Укажите список названий с новой строки после `/grab_inline`.",
+            parse_mode="md",
+        )
+        return
+
+    _, response_text = await grabber.start_grab_list(titles, force_inline=True)
+    await event.respond(response_text, parse_mode="html")
+
+
+@bot.on(events.NewMessage(pattern=r"^/grab_top(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_grab_top(event):
+    """Auto-import up to 500+ movies/series/anime/cartoons from Kinopoisk API."""
+    if not is_owner(event):
+        return
+
+    raw_text = (event.raw_text or "").strip()
+    args_str = re.sub(r"^/grab_top(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
+    tokens = args_str.split()
+
+    preset = "popular"
+    limit = 500
+    for tok in tokens:
+        low = tok.lower()
+        if tok.isdigit():
+            val = int(tok)
+            if 1900 <= val <= 2035:
+                preset = tok
+            else:
+                limit = val
+        else:
+            preset = low
+
+    _, response_text = await grabber.start_grab_top(preset=preset, limit=limit)
+    await event.respond(response_text, parse_mode="html")
+
+
+@bot.on(events.NewMessage(pattern=r"^/grab_status(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_grab_status(event):
+    """Show progress of the active grab queue."""
+    if not is_owner(event):
+        return
+
+    await event.respond(grabber.get_status_text(), parse_mode="html")
 
 
 @bot.on(events.NewMessage(pattern=r"^/stop_grab(?:@[A-Za-z0-9_]+)?(?:\s|$)"))

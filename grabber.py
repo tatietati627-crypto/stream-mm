@@ -1,11 +1,18 @@
 #!/usr/bin/env python3
 """
-Mass Inline Media & Metadata Importer Module.
-Uses a Telethon user client (StringSession) to query an external inline bot (SOURCE_BOT),
-downloads thumbnails to imgbb via aiohttp, forwards media through Saved Messages ("me")
-to BIN_CHANNEL without saving video files to local disk, automatically navigates
-episodes ("Вперёд") and seasons ("Сезон" / "Серии"), and sends formatted reports + JSON
-to ADMIN_ID via the main bot.
+Mass Media & Metadata Importer Module.
+Supports:
+  1. Kinopoisk API mode (/grab_top, /grab with kpID or title lookup):
+     - Fetches metadata, exact kp_id, category, and HD poster URL from Kinopoisk API.
+     - Sends kp{kp_id} directly to SOURCE_BOT DM, scrapes single movies or all seasons/episodes.
+     - Falls back to inline_query if a title isn't found by kp_id.
+  2. Classic Inline mode (/grab_inline, /grab_all, or /grab without KINOPOISK_API_KEY):
+     - Queries SOURCE_BOT via inline_query, filters out shorts/documentaries, requires kp: rating.
+     - Uploads thumbnail to ImgBB if needed.
+  3. Channel & Admin Outputs:
+     - Forwards video(s) to BIN_CHANNEL without disk download, formatted with br{id}, kp{kp_id}, poster, stream URL.
+     - Publishes poster photo with kp{kp_id} once per title to BIN_CHANNEL (if enabled) and PUBLIC_CHANNEL (if set).
+     - Sends formatted text report + structured .json to ADMIN_ID, with duplicate tracking in grabbed.json.
 """
 
 import asyncio
@@ -30,6 +37,8 @@ from telethon.errors import (
     UserNotParticipantError,
 )
 
+from kinopoisk import KinopoiskClient, KinopoiskMedia, parse_kp_id
+
 logger = logging.getLogger("telegram_streamer.grabber")
 
 GRABBED_FILE = "grabbed.json"
@@ -37,6 +46,10 @@ STEP_DELAY_SECONDS = 3.5
 
 EXCLUDED_DESC_RE = re.compile(r"короткометраж|документальн", re.IGNORECASE)
 KP_RATING_RE = re.compile(r"\bkp\s*:", re.IGNORECASE)
+BOT_NOT_FOUND_RE = re.compile(
+    r"(?:не\s*найден|ничего\s*не\s*найдено|нет\s*в\s*базе|отсутствует|недоступ|ошибка\s*поиска|по\s*вашему\s*запросу\s*ничего)",
+    re.IGNORECASE,
+)
 
 
 def _normalize_key(text: str) -> str:
@@ -158,6 +171,10 @@ class GrabCancelled(Exception):
     """Raised when /stop_grab cancels the current background grab queue."""
 
 
+class SourceNotFoundError(Exception):
+    """Raised when SOURCE_BOT explicitly has no video for the requested kp_id."""
+
+
 class GrabberManager:
     def __init__(
         self,
@@ -166,10 +183,14 @@ class GrabberManager:
         user_client: TelegramClient | None,
         source_bot: str,
         bin_channel: int,
+        public_channel: int | None,
+        brand_footer: str,
         admin_id: int,
         imgbb_api_key: str,
         fqdn: str,
         id_prefix: str,
+        kinopoisk: KinopoiskClient | None,
+        send_poster_to_bin: bool,
         get_file_info_fn: Callable[[Any], tuple[str, int, str]],
         human_readable_size_fn: Callable[[int], str],
         upsert_catalog_fn: Callable[[int, str, str], None],
@@ -178,10 +199,14 @@ class GrabberManager:
         self.user_client = user_client
         self.source_bot = source_bot.lstrip("@").strip()
         self.bin_channel = bin_channel
+        self.public_channel = public_channel
+        self.brand_footer = brand_footer.strip()
         self.admin_id = admin_id
         self.imgbb_api_key = imgbb_api_key.strip()
         self.fqdn = fqdn.rstrip("/")
         self.id_prefix = id_prefix
+        self.kinopoisk = kinopoisk
+        self.send_poster_to_bin = send_poster_to_bin
         self.get_file_info = get_file_info_fn
         self.human_readable_size = human_readable_size_fn
         self.upsert_catalog = upsert_catalog_fn
@@ -193,7 +218,19 @@ class GrabberManager:
         self._relay_future: asyncio.Future | None = None
         self._relay_lock = asyncio.Lock()
 
+        self.progress: dict[str, Any] = {
+            "mode": "",
+            "total": 0,
+            "index": 0,
+            "current": "",
+            "processed": 0,
+            "skipped": 0,
+            "not_found": 0,
+            "failed": 0,
+        }
+
         self.grabbed_keys: set[str] = set()
+        self.grabbed_kp_ids: set[int] = set()
         self.grabbed_items: list[dict[str, Any]] = []
         self._load_grabbed()
 
@@ -211,7 +248,9 @@ class GrabberManager:
                 elif isinstance(data, dict):
                     keys = data.get("keys", [])
                     items = data.get("items", [])
+                    kp_ids = data.get("kp_ids", [])
                     self.grabbed_keys = {_normalize_key(str(x)) for x in keys if str(x).strip()}
+                    self.grabbed_kp_ids = {int(x) for x in kp_ids if str(x).isdigit()}
                     self.grabbed_items = items if isinstance(items, list) else []
                     for item in self.grabbed_items:
                         if isinstance(item, dict):
@@ -219,15 +258,22 @@ class GrabberManager:
                                 val = item.get(field)
                                 if val:
                                     self.grabbed_keys.add(_normalize_key(str(val)))
+                            kid = item.get("kp_id")
+                            if kid and str(kid).isdigit():
+                                kid_int = int(kid)
+                                self.grabbed_kp_ids.add(kid_int)
+                                self.grabbed_keys.add(f"kp{kid_int}")
         except Exception as e:
             logger.warning(f"Failed to load {GRABBED_FILE}: {e}")
             self.grabbed_keys = set()
+            self.grabbed_kp_ids = set()
             self.grabbed_items = []
 
     def _save_grabbed(self) -> None:
         try:
             payload = {
                 "keys": sorted(self.grabbed_keys),
+                "kp_ids": sorted(self.grabbed_kp_ids),
                 "items": self.grabbed_items,
             }
             with open(GRABBED_FILE, "w", encoding="utf-8") as f:
@@ -237,23 +283,44 @@ class GrabberManager:
 
     def is_duplicate(self, text: str) -> bool:
         key = _normalize_key(text)
-        return bool(key and key in self.grabbed_keys)
+        if key and key in self.grabbed_keys:
+            return True
+        kid = parse_kp_id(text)
+        if kid is not None and self.is_duplicate_kp(kid):
+            return True
+        return False
 
-    def mark_grabbed(self, *, query: str, title: str, media_type: str) -> None:
+    def is_duplicate_kp(self, kp_id: int | None) -> bool:
+        if not kp_id:
+            return False
+        return kp_id in self.grabbed_kp_ids or f"kp{kp_id}" in self.grabbed_keys
+
+    def mark_grabbed(
+        self,
+        *,
+        query: str,
+        title: str,
+        media_type: str,
+        kp_id: int | None = None,
+    ) -> None:
         q_key = _normalize_key(query)
         t_key = _normalize_key(title)
         if q_key:
             self.grabbed_keys.add(q_key)
         if t_key:
             self.grabbed_keys.add(t_key)
-        self.grabbed_items.append(
-            {
-                "query": query,
-                "title": title,
-                "type": media_type,
-                "grabbed_at": datetime.now(timezone.utc).isoformat(),
-            }
-        )
+        if kp_id:
+            self.grabbed_kp_ids.add(int(kp_id))
+            self.grabbed_keys.add(f"kp{int(kp_id)}")
+        entry: dict[str, Any] = {
+            "query": query,
+            "title": title,
+            "type": media_type,
+            "grabbed_at": datetime.now(timezone.utc).isoformat(),
+        }
+        if kp_id:
+            entry["kp_id"] = int(kp_id)
+        self.grabbed_items.append(entry)
         self._save_grabbed()
 
     # ------------------------------------------------------------------
@@ -261,6 +328,24 @@ class GrabberManager:
     # ------------------------------------------------------------------
     def is_running(self) -> bool:
         return self.current_task is not None and not self.current_task.done()
+
+    def get_status_text(self) -> str:
+        if not self.is_running():
+            return (
+                f"ℹ️ Активной задачи импорта нет.\n"
+                f"📚 Всего в <code>{GRABBED_FILE}</code>: <code>{len(self.grabbed_items)}</code> тайтлов "
+                f"(<code>{len(self.grabbed_kp_ids)}</code> с KP ID)."
+            )
+        p = self.progress
+        return (
+            f"📊 <b>Статус импорта ({html.escape(p['mode'])})</b>\n\n"
+            f"🎬 Текущий: <b>{html.escape(p['current'] or 'подготовка...')}</b>\n"
+            f"📈 Прогресс: <code>{p['index']}/{p['total']}</code>\n"
+            f"✅ Добавлено: <code>{p['processed']}</code>\n"
+            f"⏭ Дубли: <code>{p['skipped']}</code>\n"
+            f"🔎 Нет у источника: <code>{p['not_found']}</code>\n"
+            f"❌ Ошибок: <code>{p['failed']}</code>"
+        )
 
     def is_relay_active(self, sender_id: int | None) -> bool:
         return (
@@ -338,7 +423,7 @@ class GrabberManager:
         return True, None
 
     # ------------------------------------------------------------------
-    # Inline Query & Filtering
+    # Inline Query & Filtering (Classic Mode)
     # ------------------------------------------------------------------
     def _filter_inline_results(self, results: list[Any]) -> list[Any]:
         filtered: list[Any] = []
@@ -384,26 +469,36 @@ class GrabberManager:
         return collected[:limit]
 
     # ------------------------------------------------------------------
-    # Thumbnail Download & ImgBB Upload
+    # Poster Download & ImgBB Upload
     # ------------------------------------------------------------------
-    async def _extract_thumb_bytes(self, inline_res: Any, sent_msg: Any | None = None) -> tuple[bytes | None, str | None]:
-        raw_res = getattr(inline_res, "result", None)
+    async def _download_url_bytes(self, url: str) -> bytes | None:
+        if not url or not url.startswith(("http://", "https://")):
+            return None
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as resp:
+                    if resp.status == 200:
+                        data = await resp.read()
+                        if data:
+                            return data
+        except Exception as e:
+            logger.debug(f"HTTP poster fetch failed ({url}): {e}")
+        return None
+
+    async def _extract_thumb_bytes(
+        self,
+        inline_res: Any | None,
+        sent_msg: Any | None = None,
+    ) -> tuple[bytes | None, str | None]:
+        raw_res = getattr(inline_res, "result", None) if inline_res is not None else None
         thumb = getattr(raw_res, "thumb", None)
         thumb_url = getattr(thumb, "url", None) if thumb else None
 
-        # 1. Try downloading WebDocument URL directly via aiohttp
-        if thumb_url and isinstance(thumb_url, str) and thumb_url.startswith(("http://", "https://")):
-            try:
-                async with aiohttp.ClientSession() as session:
-                    async with session.get(thumb_url, timeout=aiohttp.ClientTimeout(total=20)) as resp:
-                        if resp.status == 200:
-                            data = await resp.read()
-                            if data:
-                                return data, thumb_url
-            except Exception as e:
-                logger.debug(f"HTTP thumb fetch failed ({thumb_url}): {e}")
+        if thumb_url and isinstance(thumb_url, str):
+            data = await self._download_url_bytes(thumb_url)
+            if data:
+                return data, thumb_url
 
-        # 2. Try downloading Telegram WebDocument / Photo from inline result
         if thumb is not None:
             try:
                 data = await self.user_client.download_file(thumb, bytes)
@@ -412,16 +507,16 @@ class GrabberManager:
             except Exception as e:
                 logger.debug(f"Telethon download_file(thumb) failed: {e}")
 
-        for photo_attr in (getattr(inline_res, "photo", None), getattr(raw_res, "photo", None)):
-            if photo_attr is not None:
-                try:
-                    data = await self.user_client.download_media(photo_attr, file=bytes)
-                    if data:
-                        return data, thumb_url
-                except Exception as e:
-                    logger.debug(f"Telethon download_media(inline photo) failed: {e}")
+        if inline_res is not None:
+            for photo_attr in (getattr(inline_res, "photo", None), getattr(raw_res, "photo", None)):
+                if photo_attr is not None:
+                    try:
+                        data = await self.user_client.download_media(photo_attr, file=bytes)
+                        if data:
+                            return data, thumb_url
+                    except Exception as e:
+                        logger.debug(f"Telethon download_media(inline photo) failed: {e}")
 
-        # 3. Fallback: try photo or video thumbnail from the message in "me"
         if sent_msg is not None:
             if getattr(sent_msg, "photo", None):
                 try:
@@ -445,7 +540,6 @@ class GrabberManager:
         if not image_bytes:
             return fallback_url or ""
         if not self.imgbb_api_key:
-            logger.warning("IMGBB_API_KEY is not set; cannot upload poster to imgbb.")
             return fallback_url or ""
 
         upload_url = f"https://api.imgbb.com/1/upload?key={self.imgbb_api_key}"
@@ -472,12 +566,26 @@ class GrabberManager:
         return fallback_url or ""
 
     # ------------------------------------------------------------------
-    # Inline Result -> SOURCE_BOT DM / Media Resolution (No Disk Download)
+    # SOURCE_BOT DM Interaction (kp{id} & inline_res.click)
     # ------------------------------------------------------------------
     async def _get_source_entity(self) -> Any:
         return await self._call_with_flood_wait(
             lambda: self.user_client.get_input_entity(self.source_bot)
         )
+
+    async def _ensure_dm_started(self, source_entity: Any) -> int:
+        existing = await self._call_with_flood_wait(
+            lambda: self.user_client.get_messages(source_entity, limit=1)
+        )
+        if not existing:
+            await self._call_with_flood_wait(
+                lambda: self.user_client.send_message(source_entity, "/start")
+            )
+            await self._sleep_interruptible(2.5)
+            existing = await self._call_with_flood_wait(
+                lambda: self.user_client.get_messages(source_entity, limit=1)
+            )
+        return existing[0].id if existing else 0
 
     def _extract_start_payload(self, msg: Any) -> str | None:
         buttons = getattr(msg, "buttons", None)
@@ -502,10 +610,6 @@ class GrabberManager:
         after_id: int,
         timeout_polls: int = 6,
     ) -> tuple[Any | None, Any | None]:
-        """
-        Poll chat_peer for incoming messages (not outgoing) with id > after_id.
-        Returns (video_msg, latest_incoming_msg).
-        """
         latest_incoming = None
         for _ in range(timeout_polls):
             recent = await self._call_with_flood_wait(
@@ -520,32 +624,69 @@ class GrabberManager:
                 for m in incoming:
                     if _has_video_media(m):
                         return m, latest_incoming
+                # Fail fast if SOURCE_BOT explicitly replied with a plain text "not found"
+                top_text = (getattr(latest_incoming, "raw_text", None) or "").strip()
+                if (
+                    top_text
+                    and not _buttons_snapshot(latest_incoming)
+                    and BOT_NOT_FOUND_RE.search(top_text)
+                ):
+                    return None, latest_incoming
             await self._sleep_interruptible(2.0)
         return None, latest_incoming
 
-    async def _send_inline_and_get_media(self, inline_res: Any) -> tuple[Any, Any]:
-        """
-        Click the inline result inside the DM chat with SOURCE_BOT so the bot
-        sends the video message directly in chat (just like manual inline selection).
-        Also supports inline bots that embed video directly or use ?start= deep links.
-        Returns (media_message, chat_peer).
-        """
+    async def _send_kp_id_and_get_media(self, kp_id: int) -> tuple[Any, Any]:
+        """Send kp{kp_id} directly to SOURCE_BOT DM and return (media_message, chat_peer)."""
         source_entity = await self._get_source_entity()
+        before_id = await self._ensure_dm_started(source_entity)
 
-        # Ensure the DM with SOURCE_BOT is initialized if never messaged before
-        existing = await self._call_with_flood_wait(
-            lambda: self.user_client.get_messages(source_entity, limit=1)
+        await self._call_with_flood_wait(
+            lambda: self.user_client.send_message(source_entity, f"kp{kp_id}")
         )
-        if not existing:
-            await self._call_with_flood_wait(
-                lambda: self.user_client.send_message(source_entity, "/start")
-            )
-            await self._sleep_interruptible(2.5)
-            existing = await self._call_with_flood_wait(
-                lambda: self.user_client.get_messages(source_entity, limit=1)
-            )
+        await self._sleep_interruptible(STEP_DELAY_SECONDS)
 
-        before_id = existing[0].id if existing else 0
+        video_msg, latest_incoming = await self._wait_for_incoming_reply(
+            source_entity, after_id=before_id, timeout_polls=6
+        )
+        if video_msg is not None:
+            return video_msg, source_entity
+
+        if latest_incoming is not None:
+            payload = self._extract_start_payload(latest_incoming)
+            if payload:
+                latest_now = await self._call_with_flood_wait(
+                    lambda: self.user_client.get_messages(source_entity, limit=1)
+                )
+                start_after_id = latest_now[0].id if latest_now else before_id
+                await self._call_with_flood_wait(
+                    lambda p=payload: self.user_client.send_message(source_entity, f"/start {p}")
+                )
+                await self._sleep_interruptible(STEP_DELAY_SECONDS)
+                video_msg, latest_incoming = await self._wait_for_incoming_reply(
+                    source_entity, after_id=start_after_id, timeout_polls=6
+                )
+                if video_msg is not None:
+                    return video_msg, source_entity
+
+            watch_btn = _find_button(latest_incoming, _is_watch_button)
+            if watch_btn:
+                r_idx, c_idx, _ = watch_btn
+                clicked_msg = await self._click_and_wait_update(
+                    latest_incoming, r_idx, c_idx, chat_peer=source_entity
+                )
+                if _has_video_media(clicked_msg):
+                    return clicked_msg, source_entity
+
+        reply_hint = (getattr(latest_incoming, "raw_text", None) or "").strip() if latest_incoming else ""
+        raise SourceNotFoundError(
+            f"Бот @{self.source_bot} не выдал видео по kp{kp_id}."
+            + (f" Ответ: «{reply_hint[:140]}»" if reply_hint else "")
+        )
+
+    async def _send_inline_and_get_media(self, inline_res: Any) -> tuple[Any, Any]:
+        """Click inline result inside SOURCE_BOT DM and return (media_message, chat_peer)."""
+        source_entity = await self._get_source_entity()
+        before_id = await self._ensure_dm_started(source_entity)
 
         sent = await self._call_with_flood_wait(lambda: inline_res.click(source_entity))
         await self._sleep_interruptible(STEP_DELAY_SECONDS)
@@ -560,18 +701,15 @@ class GrabberManager:
                     sent_msg = upd_msg
                     break
 
-        # Case 1: Inline bot embedded the video directly inside the inline result itself
         if sent_msg is not None and _has_video_media(sent_msg):
             return sent_msg, source_entity
 
-        # Case 2: SOURCE_BOT replied in DM with a new incoming video message
         video_msg, latest_incoming = await self._wait_for_incoming_reply(
             source_entity, after_id=before_id, timeout_polls=6
         )
         if video_msg is not None:
             return video_msg, source_entity
 
-        # Check if sent_msg itself was edited in-place by SOURCE_BOT into a video
         if sent_msg is not None:
             fresh_sent = await self._call_with_flood_wait(
                 lambda mid=sent_msg.id: self.user_client.get_messages(source_entity, ids=mid)
@@ -581,7 +719,6 @@ class GrabberManager:
                 if _has_video_media(sent_msg):
                     return sent_msg, source_entity
 
-        # Case 3: Inline card or reply contains a t.me/<SOURCE_BOT>?start=... URL button
         for candidate in (latest_incoming, sent_msg):
             if candidate is None:
                 continue
@@ -601,7 +738,6 @@ class GrabberManager:
                 if video_msg is not None:
                     return video_msg, source_entity
 
-        # Case 4: Reply/card has a callback button like "Смотреть" / "1 серия"
         for candidate in (latest_incoming, sent_msg):
             if candidate is None:
                 continue
@@ -614,16 +750,13 @@ class GrabberManager:
                 if _has_video_media(clicked_msg):
                     return clicked_msg, source_entity
 
-        # Provide diagnostic detail if SOURCE_BOT sent a text message instead of video
         reply_hint = ""
         for candidate in (latest_incoming, sent_msg):
             txt = (getattr(candidate, "raw_text", None) or "").strip() if candidate else ""
             if txt:
                 reply_hint = f" Ответ бота: «{txt[:160]}»"
                 break
-        raise RuntimeError(
-            f"Бот @{self.source_bot} не выдал видеофайл.{reply_hint}"
-        )
+        raise RuntimeError(f"Бот @{self.source_bot} не выдал видеофайл.{reply_hint}")
 
     async def _click_and_wait_update(
         self,
@@ -646,7 +779,6 @@ class GrabberManager:
         await self._sleep_interruptible(STEP_DELAY_SECONDS)
 
         for _ in range(5):
-            # 1. Check if SOURCE_BOT sent a brand-new incoming message in DM
             recent = await self._call_with_flood_wait(
                 lambda: self.user_client.get_messages(chat_peer, limit=8)
             )
@@ -663,7 +795,6 @@ class GrabberManager:
                         return m
                 return incoming[0]
 
-            # 2. Check if SOURCE_BOT edited the existing message in place
             fresh = await self._call_with_flood_wait(
                 lambda mid=msg.id: self.user_client.get_messages(chat_peer, ids=mid)
             )
@@ -677,18 +808,23 @@ class GrabberManager:
         )
         return fresh or msg
 
-    async def _forward_media_to_bin(self, msg: Any, display_title: str) -> str:
-        """
-        Forward/copy Telegram media to BIN_CHANNEL without local disk storage,
-        format BIN_CHANNEL caption in project format, update catalog, and return {FQDN}/stream/{msg_id}.
-        """
+    # ------------------------------------------------------------------
+    # Forwarding Video & Publishing Posters to Channels
+    # ------------------------------------------------------------------
+    async def _forward_media_to_bin(
+        self,
+        msg: Any,
+        display_title: str,
+        *,
+        kp_id: int | None = None,
+        poster_url: str = "",
+    ) -> tuple[int, str]:
         if not _has_video_media(msg):
             raise RuntimeError("Сообщение не содержит видео/документ для выгрузки.")
 
         escaped_title = html.escape(display_title)
         bin_msg = None
 
-        # Primary path: user_client writes directly to BIN_CHANNEL (server-side Telegram media reuse)
         try:
             bin_msg = await self._call_with_flood_wait(
                 lambda: self.user_client.send_file(
@@ -715,11 +851,17 @@ class GrabberManager:
         _, file_size, _ = self.get_file_info(bin_msg)
         self.upsert_catalog(msg_id, display_title, self.human_readable_size(file_size))
 
-        bin_caption = (
-            f"🎬 <b>{escaped_title}</b>\n\n"
-            f"🆔 <code>{html.escape(code_id)}</code>\n"
-            f"🔗 <code>{html.escape(stream_url)}</code>"
-        )
+        caption_lines = [
+            f"🎬 <b>{escaped_title}</b>",
+            "",
+            f"🆔 <code>{html.escape(code_id)}</code>",
+        ]
+        if kp_id:
+            caption_lines.append(f"🎞 <b>KP:</b> <code>kp{int(kp_id)}</code>")
+        if poster_url:
+            caption_lines.append(f"🖼 <b>Постер:</b> <code>{html.escape(poster_url)}</code>")
+        caption_lines.append(f"🔗 <code>{html.escape(stream_url)}</code>")
+        bin_caption = "\n".join(caption_lines)
 
         try:
             await self._call_with_flood_wait(
@@ -738,7 +880,7 @@ class GrabberManager:
             except Exception as inner_err:
                 logger.warning(f"Could not edit BIN_CHANNEL caption for {msg_id}: {inner_err}")
 
-        return stream_url
+        return msg_id, stream_url
 
     async def _relay_to_bin_via_bot(self, msg: Any, display_title: str) -> Any:
         if not self._bot_username:
@@ -768,54 +910,147 @@ class GrabberManager:
         )
         return bin_msg
 
+    async def _publish_poster_to_channels(
+        self,
+        *,
+        title: str,
+        category: str,
+        kp_id: int | None,
+        poster_url: str,
+        poster_bytes: bytes | None,
+        first_msg_id: int,
+    ) -> None:
+        """Send poster photo + kp_id metadata once per title to BIN_CHANNEL (if enabled) and PUBLIC_CHANNEL."""
+        if not poster_url and not poster_bytes:
+            return
+
+        if not poster_bytes and poster_url:
+            poster_bytes = await self._download_url_bytes(poster_url)
+
+        def _make_photo_input() -> Any:
+            if poster_bytes:
+                bio = io.BytesIO(poster_bytes)
+                bio.name = "poster.jpg"
+                return bio
+            return poster_url
+
+        escaped_title = html.escape(title)
+        escaped_cat = html.escape(category)
+        code_id = f"{self.id_prefix}{first_msg_id}"
+
+        if self.send_poster_to_bin:
+            bin_lines = [
+                f"🖼 <b>Постер: {escaped_title}</b>",
+                "",
+                f"📂 <b>Категория:</b> {escaped_cat}",
+                f"🆔 <b>ID:</b> <code>{html.escape(code_id)}</code>",
+            ]
+            if kp_id:
+                bin_lines.append(f"🎞 <b>KP ID:</b> <code>kp{int(kp_id)}</code>")
+            if poster_url:
+                bin_lines.append(f"🔗 <b>Постер:</b> <code>{html.escape(poster_url)}</code>")
+
+            try:
+                await self._call_with_flood_wait(
+                    lambda: self.bot.send_file(
+                        self.bin_channel,
+                        file=_make_photo_input(),
+                        caption="\n".join(bin_lines),
+                        parse_mode="html",
+                    )
+                )
+            except Exception as e:
+                logger.warning(f"Failed to send poster to BIN_CHANNEL for '{title}': {e}")
+
+        if self.public_channel and self.public_channel != self.bin_channel:
+            pub_lines = [
+                f"🎬 <b>{escaped_title}</b>",
+                "",
+                f"📂 <b>Категория:</b> {escaped_cat}",
+                f"🆔 <code>{html.escape(code_id)}</code>",
+            ]
+            if kp_id:
+                pub_lines.append(f"🎞 <b>KP:</b> <code>kp{int(kp_id)}</code>")
+            if self.brand_footer:
+                pub_lines.append("")
+                pub_lines.append(html.escape(self.brand_footer))
+
+            try:
+                await self._call_with_flood_wait(
+                    lambda: self.bot.send_file(
+                        self.public_channel,
+                        file=_make_photo_input(),
+                        caption="\n".join(pub_lines),
+                        parse_mode="html",
+                    )
+                )
+            except Exception as e:
+                logger.warning(f"Failed to send poster to PUBLIC_CHANNEL for '{title}': {e}")
+
     # ------------------------------------------------------------------
-    # Single Title Scraping (Movie or Multi-Season Series)
+    # Core Episode / Season Scraper (Shared by KP ID & Inline Modes)
     # ------------------------------------------------------------------
-    async def _process_inline_result(self, query_text: str, inline_res: Any) -> dict[str, Any]:
-        raw_title = getattr(inline_res, "title", None) or query_text
-        title = _clean_result_title(raw_title)
-        description = (getattr(inline_res, "description", None) or "").strip()
-
-        if self.is_duplicate(title):
-            await self._notify_admin(f"⏭ Пропущено (уже в {GRABBED_FILE}): <b>{html.escape(title)}</b>", parse_mode="html")
-            return {"status": "duplicate", "title": title}
-
-        # 1. Send selected inline result in SOURCE_BOT DM and get video message
-        msg, chat_peer = await self._send_inline_and_get_media(inline_res)
-
-        # 2. Extract thumbnail and upload to imgbb
-        thumb_bytes, fallback_url = await self._extract_thumb_bytes(inline_res, sent_msg=msg)
-        poster_url = await self._upload_to_imgbb(thumb_bytes, fallback_url)
-
-        if not _has_video_media(msg):
+    async def _scrape_all_episodes_and_report(
+        self,
+        *,
+        query_text: str,
+        title: str,
+        category: str,
+        poster_url: str,
+        poster_bytes: bytes | None,
+        kp_id: int | None,
+        year: int | None,
+        first_msg: Any,
+        chat_peer: Any,
+        send_report: bool = True,
+    ) -> dict[str, Any]:
+        if not _has_video_media(first_msg):
             raise RuntimeError(f"Бот @{self.source_bot} не выдал видеофайл для «{title}».")
 
-        # Inspect whether it has episode/season controls
+        msg = first_msg
         has_fwd = _find_button(msg, _is_forward_button) is not None
         has_season_btn = _find_button(msg, _is_season_menu_button) is not None
-        category = _detect_category(title, description, has_multiple_episodes=(has_fwd or has_season_btn))
+
+        if category == "Фильм" and (has_fwd or has_season_btn):
+            category = "Сериал"
 
         seasons_data: list[dict[str, Any]] = []
         seen_doc_ids: set[int] = set()
-
         current_season = 1
         episode_num = 1
 
-        # First episode / movie video
         first_doc_id = _get_doc_id(msg)
         if first_doc_id is not None:
             seen_doc_ids.add(first_doc_id)
 
-        first_display = f"{title} — {current_season} сезон {episode_num} серия" if (has_fwd or has_season_btn) else title
-        first_url = await self._forward_media_to_bin(msg, first_display)
+        first_display = (
+            f"{title} — {current_season} сезон {episode_num} серия"
+            if (has_fwd or has_season_btn)
+            else title
+        )
+        first_msg_id, first_url = await self._forward_media_to_bin(
+            msg,
+            first_display,
+            kp_id=kp_id,
+            poster_url=poster_url,
+        )
+
+        # Publish poster photo + kp_id to BIN_CHANNEL / PUBLIC_CHANNEL once per title
+        await self._publish_poster_to_channels(
+            title=title,
+            category=category,
+            kp_id=kp_id,
+            poster_url=poster_url,
+            poster_bytes=poster_bytes,
+            first_msg_id=first_msg_id,
+        )
+
         current_episodes: list[dict[str, Any]] = [{"number": episode_num, "url": first_url}]
 
-        # Loop seasons & episodes
         while True:
             if self.stop_event.is_set():
                 raise GrabCancelled()
 
-            # Loop episodes within current_season via "Вперёд"
             while True:
                 if self.stop_event.is_set():
                     raise GrabCancelled()
@@ -832,19 +1067,22 @@ class GrabberManager:
 
                 doc_id = _get_doc_id(msg)
                 if doc_id is not None and doc_id in seen_doc_ids:
-                    logger.info(f"Duplicate doc_id {doc_id} after clicking Вперёд for {title}; stopping season {current_season}.")
                     break
                 if doc_id is not None:
                     seen_doc_ids.add(doc_id)
 
                 episode_num += 1
                 ep_display = f"{title} — {current_season} сезон {episode_num} серия"
-                ep_url = await self._forward_media_to_bin(msg, ep_display)
+                _, ep_url = await self._forward_media_to_bin(
+                    msg,
+                    ep_display,
+                    kp_id=kp_id,
+                    poster_url=poster_url,
+                )
                 current_episodes.append({"number": episode_num, "url": ep_url})
 
             seasons_data.append({"season": current_season, "episodes": current_episodes})
 
-            # Attempt auto-switch to next season
             season_menu_btn = _find_button(msg, _is_season_menu_button)
             if not season_menu_btn:
                 break
@@ -853,9 +1091,11 @@ class GrabberManager:
             menu_msg = await self._click_and_wait_update(msg, r_idx, c_idx, chat_peer=chat_peer)
 
             next_season = current_season + 1
-            next_season_btn = _find_button(menu_msg, lambda t, ns=next_season: _is_target_season_button(t, ns))
+            next_season_btn = _find_button(
+                menu_msg,
+                lambda t, ns=next_season: _is_target_season_button(t, ns),
+            )
 
-            # If opening the menu showed episodes of current season first, click "Сезоны" inside it
             if not next_season_btn:
                 nested_season_btn = _find_button(
                     menu_msg,
@@ -875,9 +1115,12 @@ class GrabberManager:
             sr, sc, _ = next_season_btn
             msg = await self._click_and_wait_update(menu_msg, sr, sc, chat_peer=chat_peer)
 
-            # If an episode list menu appeared (or "1" / "1 серия" button is shown), click episode 1
             first_ep_btn = _find_button(msg, _is_first_episode_button)
-            if first_ep_btn and (_find_button(msg, _is_forward_button) is None or not _has_video_media(msg) or _get_doc_id(msg) in seen_doc_ids):
+            if first_ep_btn and (
+                _find_button(msg, _is_forward_button) is None
+                or not _has_video_media(msg)
+                or _get_doc_id(msg) in seen_doc_ids
+            ):
                 er, ec, _ = first_ep_btn
                 msg = await self._click_and_wait_update(msg, er, ec, chat_peer=chat_peer)
 
@@ -886,7 +1129,6 @@ class GrabberManager:
 
             doc_id = _get_doc_id(msg)
             if doc_id is not None and doc_id in seen_doc_ids:
-                logger.info(f"Season {next_season} produced already-seen doc_id {doc_id}; stopping seasons.")
                 break
             if doc_id is not None:
                 seen_doc_ids.add(doc_id)
@@ -895,27 +1137,137 @@ class GrabberManager:
             episode_num = 1
             current_episodes = []
             ep_display = f"{title} — {current_season} сезон {episode_num} серия"
-            ep_url = await self._forward_media_to_bin(msg, ep_display)
+            _, ep_url = await self._forward_media_to_bin(
+                msg,
+                ep_display,
+                kp_id=kp_id,
+                poster_url=poster_url,
+            )
             current_episodes.append({"number": episode_num, "url": ep_url})
 
             if current_season >= 50:
                 break
 
-        # Upgrade category to Сериал if multiple episodes/seasons were actually grabbed and category was Фильм
         total_eps = sum(len(s["episodes"]) for s in seasons_data)
         if category == "Фильм" and (len(seasons_data) > 1 or total_eps > 1):
             category = "Сериал"
 
-        record = {
+        record: dict[str, Any] = {
             "title": title,
             "type": category,
             "poster": poster_url,
             "seasons": seasons_data,
         }
+        if kp_id:
+            record["kp_id"] = int(kp_id)
+        if year:
+            record["year"] = int(year)
 
-        self.mark_grabbed(query=query_text, title=title, media_type=category)
-        await self._send_admin_report(record)
+        self.mark_grabbed(
+            query=query_text,
+            title=title,
+            media_type=category,
+            kp_id=kp_id,
+        )
+        if send_report:
+            await self._send_admin_report(record)
         return {"status": "ok", "record": record}
+
+    # ------------------------------------------------------------------
+    # Mode A: Kinopoisk Metadata + Direct kp{id}
+    # ------------------------------------------------------------------
+    async def _process_kp_media(
+        self,
+        *,
+        query_text: str,
+        kp_meta: KinopoiskMedia,
+        notify_duplicate: bool = True,
+        send_report: bool = True,
+    ) -> dict[str, Any]:
+        title = kp_meta.display_title()
+        if self.is_duplicate_kp(kp_meta.kp_id) or self.is_duplicate(title):
+            if notify_duplicate:
+                await self._notify_admin(
+                    f"⏭ Пропущено (уже в {GRABBED_FILE}): <b>{html.escape(title)}</b> (<code>kp{kp_meta.kp_id}</code>)",
+                    parse_mode="html",
+                )
+            return {"status": "duplicate", "title": title}
+
+        msg, chat_peer = await self._send_kp_id_and_get_media(kp_meta.kp_id)
+
+        poster_url = kp_meta.poster_url
+        poster_bytes = await self._download_url_bytes(poster_url) if poster_url else None
+        if not poster_url:
+            thumb_bytes, fallback_url = await self._extract_thumb_bytes(None, sent_msg=msg)
+            poster_bytes = thumb_bytes
+            poster_url = await self._upload_to_imgbb(thumb_bytes, fallback_url)
+
+        return await self._scrape_all_episodes_and_report(
+            query_text=query_text,
+            title=title,
+            category=kp_meta.category,
+            poster_url=poster_url,
+            poster_bytes=poster_bytes,
+            kp_id=kp_meta.kp_id,
+            year=kp_meta.year,
+            first_msg=msg,
+            chat_peer=chat_peer,
+            send_report=send_report,
+        )
+
+    # ------------------------------------------------------------------
+    # Mode B: Classic Inline Result
+    # ------------------------------------------------------------------
+    async def _process_inline_result(
+        self,
+        query_text: str,
+        inline_res: Any,
+        *,
+        kp_meta: KinopoiskMedia | None = None,
+        notify_duplicate: bool = True,
+    ) -> dict[str, Any]:
+        raw_title = getattr(inline_res, "title", None) or query_text
+        title = kp_meta.display_title() if kp_meta else _clean_result_title(raw_title)
+        description = (getattr(inline_res, "description", None) or "").strip()
+
+        if self.is_duplicate(title) or (kp_meta and self.is_duplicate_kp(kp_meta.kp_id)):
+            if notify_duplicate:
+                await self._notify_admin(
+                    f"⏭ Пропущено (уже в {GRABBED_FILE}): <b>{html.escape(title)}</b>",
+                    parse_mode="html",
+                )
+            return {"status": "duplicate", "title": title}
+
+        msg, chat_peer = await self._send_inline_and_get_media(inline_res)
+
+        if kp_meta and kp_meta.poster_url:
+            poster_url = kp_meta.poster_url
+            poster_bytes = await self._download_url_bytes(poster_url)
+        else:
+            thumb_bytes, fallback_url = await self._extract_thumb_bytes(inline_res, sent_msg=msg)
+            poster_bytes = thumb_bytes
+            poster_url = await self._upload_to_imgbb(thumb_bytes, fallback_url)
+
+        has_fwd = _find_button(msg, _is_forward_button) is not None
+        has_season_btn = _find_button(msg, _is_season_menu_button) is not None
+        category = (
+            kp_meta.category
+            if kp_meta
+            else _detect_category(title, description, has_multiple_episodes=(has_fwd or has_season_btn))
+        )
+
+        return await self._scrape_all_episodes_and_report(
+            query_text=query_text,
+            title=title,
+            category=category,
+            poster_url=poster_url,
+            poster_bytes=poster_bytes,
+            kp_id=kp_meta.kp_id if kp_meta else None,
+            year=kp_meta.year if kp_meta else None,
+            first_msg=msg,
+            chat_peer=chat_peer,
+            send_report=True,
+        )
 
     # ------------------------------------------------------------------
     # Report Formatting & Delivery to ADMIN_ID
@@ -956,7 +1308,6 @@ class GrabberManager:
     async def _send_admin_report(self, record: dict[str, Any]) -> None:
         report_text = self._format_report_text(record)
 
-        # Send text report (split safely if over Telegram's 4096-char limit)
         if len(report_text) <= 4000:
             await self.bot.send_message(self.admin_id, report_text, link_preview=False)
         else:
@@ -973,21 +1324,21 @@ class GrabberManager:
             if chunk_lines:
                 await self.bot.send_message(self.admin_id, "\n".join(chunk_lines), link_preview=False)
 
-        # Attach structured .json file
         json_bytes = json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8")
         bio = io.BytesIO(json_bytes)
         bio.name = f"{_safe_filename(record['title'])}.json"
 
+        kp_suffix = f" | kp{record['kp_id']}" if record.get("kp_id") else ""
         await self.bot.send_file(
             self.admin_id,
             file=bio,
-            caption=f"📄 JSON: {record['title']}",
+            caption=f"📄 JSON: {record['title']}{kp_suffix}",
         )
 
     # ------------------------------------------------------------------
-    # Public Background Task Starters (/grab, /grab_all, /stop_grab)
+    # Public Background Task Starters
     # ------------------------------------------------------------------
-    async def start_grab_list(self, titles: list[str]) -> tuple[bool, str]:
+    async def start_grab_list(self, titles: list[str], *, force_inline: bool = False) -> tuple[bool, str]:
         ok, err = await self._ensure_ready()
         if not ok:
             return False, err or "Ошибка инициализации."
@@ -995,8 +1346,12 @@ class GrabberManager:
             return False, "⚠️ Задача импорта уже выполняется. Используйте `/stop_grab` для остановки."
 
         self.stop_event.clear()
-        self.current_task = asyncio.create_task(self._run_grab_list(titles))
-        return True, f"🚀 Запущен импорт <code>{len(titles)}</code> тайтлов из @{html.escape(self.source_bot)}."
+        mode_name = "inline" if force_inline else ("kinopoisk+inline" if (self.kinopoisk and self.kinopoisk.is_configured()) else "inline")
+        self.current_task = asyncio.create_task(self._run_grab_list(titles, force_inline=force_inline))
+        return True, (
+            f"🚀 Запущен импорт <code>{len(titles)}</code> позиций ({mode_name}) "
+            f"из @{html.escape(self.source_bot)}."
+        )
 
     async def start_grab_all(self, query_text: str) -> tuple[bool, str]:
         ok, err = await self._ensure_ready()
@@ -1008,8 +1363,25 @@ class GrabberManager:
         self.stop_event.clear()
         self.current_task = asyncio.create_task(self._run_grab_all(query_text))
         return True, (
-            f"🚀 Запущен массовый импорт (до 10 результатов) по запросу "
+            f"🚀 Запущен массовый инлайн-импорт (до 10 результатов) по запросу "
             f"<code>{html.escape(query_text)}</code> из @{html.escape(self.source_bot)}."
+        )
+
+    async def start_grab_top(self, preset: str = "popular", limit: int = 500) -> tuple[bool, str]:
+        ok, err = await self._ensure_ready()
+        if not ok:
+            return False, err or "Ошибка инициализации."
+        if not self.kinopoisk or not self.kinopoisk.is_configured():
+            return False, "❌ Не задана переменная окружения `KINOPOISK_API_KEY` для `/grab_top`."
+        if self.is_running():
+            return False, "⚠️ Задача импорта уже выполняется. Используйте `/stop_grab` для остановки."
+
+        limit = max(1, min(limit, 1000))
+        self.stop_event.clear()
+        self.current_task = asyncio.create_task(self._run_grab_top(preset=preset, limit=limit))
+        return True, (
+            f"🚀 Собираю подборку Кинопоиска (<code>{html.escape(preset)}</code>, "
+            f"цель: до <code>{limit}</code> тайтлов, пропуская уже выгруженные)..."
         )
 
     async def stop_grab(self) -> str:
@@ -1018,17 +1390,32 @@ class GrabberManager:
         self.stop_event.set()
         return "🛑 Останавливаю очередь импорта... Завершаю текущий шаг."
 
-    async def _run_grab_list(self, titles: list[str]) -> None:
-        processed = 0
-        skipped = 0
-        failed = 0
+    # ------------------------------------------------------------------
+    # Background Queue Runners
+    # ------------------------------------------------------------------
+    async def _run_grab_list(self, titles: list[str], *, force_inline: bool = False) -> None:
+        self.progress = {
+            "mode": "/grab_inline" if force_inline else "/grab",
+            "total": len(titles),
+            "index": 0,
+            "current": "",
+            "processed": 0,
+            "skipped": 0,
+            "not_found": 0,
+            "failed": 0,
+        }
+        kp_enabled = bool(not force_inline and self.kinopoisk and self.kinopoisk.is_configured())
+
         try:
             for idx, query_text in enumerate(titles, start=1):
                 if self.stop_event.is_set():
                     raise GrabCancelled()
 
+                self.progress["index"] = idx
+                self.progress["current"] = query_text
+
                 if self.is_duplicate(query_text):
-                    skipped += 1
+                    self.progress["skipped"] += 1
                     await self._notify_admin(
                         f"⏭ [{idx}/{len(titles)}] Пропущено (уже в {GRABBED_FILE}): <b>{html.escape(query_text)}</b>",
                         parse_mode="html",
@@ -1036,29 +1423,77 @@ class GrabberManager:
                     continue
 
                 await self._notify_admin(
-                    f"🔎 [{idx}/{len(titles)}] Ищу в @{html.escape(self.source_bot)}: <b>{html.escape(query_text)}</b>",
+                    f"🔎 [{idx}/{len(titles)}] Обрабатываю: <b>{html.escape(query_text)}</b>",
                     parse_mode="html",
                 )
 
                 try:
-                    matched = await self._query_inline_filtered(query_text, limit=1)
-                    if not matched:
-                        failed += 1
-                        await self._notify_admin(
-                            f"⚠️ Не найден подходящий результат с рейтингом <code>kp:</code> для «{html.escape(query_text)}».",
-                            parse_mode="html",
-                        )
-                        continue
+                    direct_kp_id = None if force_inline else parse_kp_id(query_text)
+                    kp_meta: KinopoiskMedia | None = None
 
-                    res = await self._process_inline_result(query_text, matched[0])
-                    if res["status"] == "duplicate":
-                        skipped += 1
+                    if direct_kp_id is not None:
+                        if kp_enabled:
+                            kp_meta = await self.kinopoisk.get_by_id(direct_kp_id)
+                        if not kp_meta:
+                            kp_meta = KinopoiskMedia(
+                                kp_id=direct_kp_id,
+                                title=f"kp{direct_kp_id}",
+                                original_title="",
+                                year=None,
+                                category="Фильм",
+                                poster_url="",
+                                rating_kp=None,
+                                description="",
+                            )
+                        res = await self._process_kp_media(query_text=query_text, kp_meta=kp_meta)
+                    elif kp_enabled:
+                        kp_meta = await self.kinopoisk.search_by_keyword(query_text)
+                        if kp_meta:
+                            try:
+                                res = await self._process_kp_media(query_text=query_text, kp_meta=kp_meta)
+                            except SourceNotFoundError:
+                                # Fallback to classic inline_query if kp_id wasn't found in SOURCE_BOT
+                                logger.info(
+                                    f"kp{kp_meta.kp_id} not found in @{self.source_bot}, falling back to inline_query for '{query_text}'"
+                                )
+                                matched = await self._query_inline_filtered(query_text, limit=1)
+                                if not matched:
+                                    raise SourceNotFoundError(
+                                        f"Ни по kp{kp_meta.kp_id}, ни через inline-поиск @{self.source_bot} видео не найдено."
+                                    )
+                                res = await self._process_inline_result(query_text, matched[0], kp_meta=kp_meta)
+                        else:
+                            matched = await self._query_inline_filtered(query_text, limit=1)
+                            if not matched:
+                                self.progress["not_found"] += 1
+                                await self._notify_admin(
+                                    f"⚠️ Не найден результат для «{html.escape(query_text)}».",
+                                    parse_mode="html",
+                                )
+                                continue
+                            res = await self._process_inline_result(query_text, matched[0])
                     else:
-                        processed += 1
+                        matched = await self._query_inline_filtered(query_text, limit=1)
+                        if not matched:
+                            self.progress["not_found"] += 1
+                            await self._notify_admin(
+                                f"⚠️ Не найден подходящий результат с рейтингом <code>kp:</code> для «{html.escape(query_text)}».",
+                                parse_mode="html",
+                            )
+                            continue
+                        res = await self._process_inline_result(query_text, matched[0])
+
+                    if res["status"] == "duplicate":
+                        self.progress["skipped"] += 1
+                    else:
+                        self.progress["processed"] += 1
                 except GrabCancelled:
                     raise
+                except SourceNotFoundError as nf_err:
+                    self.progress["not_found"] += 1
+                    await self._notify_admin(f"⚠️ {html.escape(str(nf_err))}", parse_mode="html")
                 except Exception as e:
-                    failed += 1
+                    self.progress["failed"] += 1
                     logger.error(f"Error grabbing '{query_text}': {e}", exc_info=True)
                     await self._notify_admin(
                         f"❌ Ошибка при обработке «{html.escape(query_text)}»: <code>{html.escape(str(e))}</code>",
@@ -1070,29 +1505,37 @@ class GrabberManager:
 
             await self._notify_admin(
                 f"✅ <b>Импорт завершён!</b>\n"
-                f"• Добавлено: <code>{processed}</code>\n"
-                f"• Пропущено (дубли): <code>{skipped}</code>\n"
-                f"• Ошибок / не найдено: <code>{failed}</code>",
+                f"• Добавлено: <code>{self.progress['processed']}</code>\n"
+                f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>\n"
+                f"• Не найдено у источника: <code>{self.progress['not_found']}</code>\n"
+                f"• Ошибок: <code>{self.progress['failed']}</code>",
                 parse_mode="html",
             )
         except GrabCancelled:
             await self._notify_admin(
                 f"🛑 <b>Импорт прерван по команде /stop_grab.</b>\n"
-                f"• Успешно добавлено до остановки: <code>{processed}</code>\n"
-                f"• Пропущено (дубли): <code>{skipped}</code>",
+                f"• Успешно добавлено до остановки: <code>{self.progress['processed']}</code>\n"
+                f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>",
                 parse_mode="html",
             )
         except Exception as e:
             logger.error(f"Fatal error in _run_grab_list: {e}", exc_info=True)
             await self._notify_admin(
-                f"❌ Критическая ошибка фоновой задачи /grab: <code>{html.escape(str(e))}</code>",
+                f"❌ Критическая ошибка фоновой задачи: <code>{html.escape(str(e))}</code>",
                 parse_mode="html",
             )
 
     async def _run_grab_all(self, query_text: str) -> None:
-        processed = 0
-        skipped = 0
-        failed = 0
+        self.progress = {
+            "mode": "/grab_all",
+            "total": 10,
+            "index": 0,
+            "current": query_text,
+            "processed": 0,
+            "skipped": 0,
+            "not_found": 0,
+            "failed": 0,
+        }
         try:
             matched = await self._query_inline_filtered(query_text, limit=10)
             if not matched:
@@ -1102,6 +1545,7 @@ class GrabberManager:
                 )
                 return
 
+            self.progress["total"] = len(matched)
             await self._notify_admin(
                 f"📚 Найдено подходящих результатов: <code>{len(matched)}</code>. Начинаю импорт...",
                 parse_mode="html",
@@ -1112,8 +1556,11 @@ class GrabberManager:
                     raise GrabCancelled()
 
                 item_title = _clean_result_title(getattr(inline_res, "title", None) or query_text)
+                self.progress["index"] = idx
+                self.progress["current"] = item_title
+
                 if self.is_duplicate(item_title):
-                    skipped += 1
+                    self.progress["skipped"] += 1
                     await self._notify_admin(
                         f"⏭ [{idx}/{len(matched)}] Пропущено (дубль): <b>{html.escape(item_title)}</b>",
                         parse_mode="html",
@@ -1123,13 +1570,13 @@ class GrabberManager:
                 try:
                     res = await self._process_inline_result(item_title, inline_res)
                     if res["status"] == "duplicate":
-                        skipped += 1
+                        self.progress["skipped"] += 1
                     else:
-                        processed += 1
+                        self.progress["processed"] += 1
                 except GrabCancelled:
                     raise
                 except Exception as e:
-                    failed += 1
+                    self.progress["failed"] += 1
                     logger.error(f"Error in /grab_all item '{item_title}': {e}", exc_info=True)
                     await self._notify_admin(
                         f"❌ Ошибка при обработке «{html.escape(item_title)}»: <code>{html.escape(str(e))}</code>",
@@ -1142,21 +1589,121 @@ class GrabberManager:
             await self._notify_admin(
                 f"✅ <b>Импорт /grab_all завершён!</b>\n"
                 f"• Запрос: <code>{html.escape(query_text)}</code>\n"
-                f"• Добавлено: <code>{processed}</code>\n"
-                f"• Пропущено (дубли): <code>{skipped}</code>\n"
-                f"• Ошибок: <code>{failed}</code>",
+                f"• Добавлено: <code>{self.progress['processed']}</code>\n"
+                f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>\n"
+                f"• Ошибок: <code>{self.progress['failed']}</code>",
                 parse_mode="html",
             )
         except GrabCancelled:
             await self._notify_admin(
                 f"🛑 <b>Импорт /grab_all прерван по команде /stop_grab.</b>\n"
-                f"• Добавлено до остановки: <code>{processed}</code>\n"
-                f"• Пропущено (дубли): <code>{skipped}</code>",
+                f"• Добавлено до остановки: <code>{self.progress['processed']}</code>\n"
+                f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>",
                 parse_mode="html",
             )
         except Exception as e:
             logger.error(f"Fatal error in _run_grab_all: {e}", exc_info=True)
             await self._notify_admin(
-                f"❌ Критическая ошибка фоновой задачи /grab_all: <code>{html.escape(str(e))}</code>",
+                f"❌ Критическая ошибка /grab_all: <code>{html.escape(str(e))}</code>",
+                parse_mode="html",
+            )
+
+    async def _run_grab_top(self, *, preset: str, limit: int) -> None:
+        self.progress = {
+            "mode": f"/grab_top {preset}",
+            "total": limit,
+            "index": 0,
+            "current": "Загрузка списка из Кинопоиска...",
+            "processed": 0,
+            "skipped": 0,
+            "not_found": 0,
+            "failed": 0,
+        }
+        try:
+            items = await self.kinopoisk.fetch_collection(
+                preset=preset,
+                limit=limit,
+                skip_kp_ids=set(self.grabbed_kp_ids),
+            )
+            if not items:
+                await self._notify_admin(
+                    f"⚠️ Не удалось получить тайтлы из API Кинопоиска (подборка: <code>{html.escape(preset)}</code>). "
+                    f"Проверьте `KINOPOISK_API_KEY` или лимит запросов.",
+                    parse_mode="html",
+                )
+                return
+
+            self.progress["total"] = len(items)
+            await self._notify_admin(
+                f"📚 Получено из Кинопоиска: <code>{len(items)}</code> новых тайтлов.\n"
+                f"Начинаю массовую выгрузку в канал...",
+                parse_mode="html",
+            )
+
+            for idx, kp_meta in enumerate(items, start=1):
+                if self.stop_event.is_set():
+                    raise GrabCancelled()
+
+                display = kp_meta.display_title()
+                self.progress["index"] = idx
+                self.progress["current"] = f"{display} (kp{kp_meta.kp_id})"
+
+                if self.is_duplicate_kp(kp_meta.kp_id) or self.is_duplicate(display):
+                    self.progress["skipped"] += 1
+                    continue
+
+                try:
+                    res = await self._process_kp_media(
+                        query_text=f"kp{kp_meta.kp_id}",
+                        kp_meta=kp_meta,
+                        notify_duplicate=False,
+                        send_report=True,
+                    )
+                    if res["status"] == "duplicate":
+                        self.progress["skipped"] += 1
+                    else:
+                        self.progress["processed"] += 1
+                except GrabCancelled:
+                    raise
+                except SourceNotFoundError:
+                    self.progress["not_found"] += 1
+                    logger.info(f"/grab_top: kp{kp_meta.kp_id} ({display}) not found in @{self.source_bot}")
+                except Exception as e:
+                    self.progress["failed"] += 1
+                    logger.error(f"Error in /grab_top kp{kp_meta.kp_id} ({display}): {e}", exc_info=True)
+
+                if idx % 10 == 0 and idx < len(items):
+                    await self._notify_admin(
+                        f"📊 <b>Прогресс /grab_top:</b> <code>{idx}/{len(items)}</code>\n"
+                        f"✅ Добавлено: <code>{self.progress['processed']}</code> · "
+                        f"🔎 Нет у источника: <code>{self.progress['not_found']}</code> · "
+                        f"❌ Ошибок: <code>{self.progress['failed']}</code>",
+                        parse_mode="html",
+                    )
+
+                if idx < len(items):
+                    await self._sleep_interruptible(STEP_DELAY_SECONDS)
+
+            await self._notify_admin(
+                f"✅ <b>Массовый импорт /grab_top завершён!</b>\n"
+                f"• Подборка: <code>{html.escape(preset)}</code>\n"
+                f"• Добавлено: <code>{self.progress['processed']}</code>\n"
+                f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>\n"
+                f"• Нет у @{html.escape(self.source_bot)}: <code>{self.progress['not_found']}</code>\n"
+                f"• Ошибок: <code>{self.progress['failed']}</code>",
+                parse_mode="html",
+            )
+        except GrabCancelled:
+            await self._notify_admin(
+                f"🛑 <b>Массовый импорт /grab_top остановлен (/stop_grab).</b>\n"
+                f"• Обработано: <code>{self.progress['index']}/{self.progress['total']}</code>\n"
+                f"• Добавлено: <code>{self.progress['processed']}</code>\n"
+                f"• Нет у источника: <code>{self.progress['not_found']}</code>",
+                parse_mode="html",
+            )
+        except Exception as e:
+            logger.error(f"Fatal error in _run_grab_top: {e}", exc_info=True)
+            await self._notify_admin(
+                f"❌ Критическая ошибка /grab_top: <code>{html.escape(str(e))}</code>",
                 parse_mode="html",
             )
