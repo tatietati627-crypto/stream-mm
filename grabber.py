@@ -171,9 +171,20 @@ def _is_target_season_button(text: str, target_season: int) -> bool:
         return True
     if re.match(rf"^(?:[^\w]*\s*)?{target_season}\s*сезон\b", low):
         return True
-    if re.match(rf"^сезон\s*{target_season}\b", low):
+    if re.match(rf"^(?:[^\w]*\s*)?сезон[:\s\-—]*{target_season}\b", low):
         return True
-    if re.match(rf"^s0*{target_season}\b", low):
+    if re.match(rf"^(?:[^\w]*\s*)?s0*{target_season}\b", low):
+        return True
+    return False
+
+
+def _is_numbered_season_button(text: str) -> bool:
+    low = re.sub(r"\s+", " ", text.lower()).strip()
+    if re.match(r"^(?:[^\w]*\s*)?\d+\s*сезон\b", low):
+        return True
+    if re.match(r"^(?:[^\w]*\s*)?сезон[:\s\-—]*\d+\b", low):
+        return True
+    if re.match(r"^(?:[^\w]*\s*)?s0*\d+\b", low):
         return True
     return False
 
@@ -192,6 +203,62 @@ def _is_first_episode_button(text: str) -> bool:
 def _is_watch_button(text: str) -> bool:
     low = text.lower()
     return any(k in low for k in ("смотреть", "запустить", "воспроизвести", "1 серия"))
+
+
+def _parse_se_from_text(text: str, *, allow_nxnn: bool = False) -> tuple[int | None, int | None]:
+    if not text:
+        return None, None
+    cleaned = re.sub(r"[_]+", " ", text)
+    m = re.search(r"\b(\d{1,2})\s*сезон(?:[,\s\-—:]+|\s+)(\d{1,4})\s*сери[яий]\b", cleaned, re.IGNORECASE)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    m = re.search(r"\b(\d{1,4})\s*сери[яий](?:[,\s\-—:]+|\s+)(\d{1,2})\s*сезон\b", cleaned, re.IGNORECASE)
+    if m:
+        return int(m.group(2)), int(m.group(1))
+    m = re.search(r"\bS(\d{1,2})[\s.\-_x]*E(\d{1,3})\b", cleaned, re.IGNORECASE)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    if allow_nxnn:
+        m = re.search(r"\b(\d{1,2})x(\d{2,3})\b", cleaned, re.IGNORECASE)
+        if m:
+            return int(m.group(1)), int(m.group(2))
+
+    s_val: int | None = None
+    e_val: int | None = None
+    s_m = re.search(r"\b(\d{1,2})\s*сезон\b|\bсезон[:\s\-—]+(\d{1,2})\b", cleaned, re.IGNORECASE)
+    if s_m:
+        s_val = int(s_m.group(1) or s_m.group(2))
+    e_m = re.search(r"\b(\d{1,4})\s*сери[яий]\b|\bсери[яий][:\s\-—]+(\d{1,4})\b", cleaned, re.IGNORECASE)
+    if e_m:
+        e_val = int(e_m.group(1) or e_m.group(2))
+    return s_val, e_val
+
+
+def _extract_season_episode(msg: Any) -> tuple[int | None, int | None]:
+    """Extract (season, episode) from SOURCE_BOT caption or attached document filename."""
+    if not msg:
+        return None, None
+    raw_text = (getattr(msg, "raw_text", None) or getattr(msg, "text", None) or "").strip()
+    s_val, e_val = _parse_se_from_text(raw_text, allow_nxnn=False)
+    if s_val is not None and e_val is not None:
+        return s_val, e_val
+
+    file_obj = getattr(msg, "file", None)
+    fname = getattr(file_obj, "name", None) if file_obj else None
+    if not fname:
+        doc = getattr(getattr(msg, "media", None), "document", None)
+        for attr in getattr(doc, "attributes", None) or []:
+            attr_name = getattr(attr, "file_name", None)
+            if attr_name:
+                fname = attr_name
+                break
+    if fname:
+        f_s, f_e = _parse_se_from_text(str(fname), allow_nxnn=True)
+        if s_val is None:
+            s_val = f_s
+        if e_val is None:
+            e_val = f_e
+    return s_val, e_val
 
 
 def _extract_button_urls(msg: Any) -> list[tuple[str, str]]:
@@ -1175,10 +1242,17 @@ class GrabberManager:
         if category == "Фильм" and (has_fwd or has_season_btn):
             category = "Сериал"
 
-        seasons_data: list[dict[str, Any]] = []
+        seasons_map: dict[int, list[dict[str, Any]]] = {}
         seen_doc_ids: set[int] = set()
         current_season = 1
         episode_num = 1
+
+        if has_fwd or has_season_btn:
+            parsed_s, parsed_e = _extract_season_episode(msg)
+            if parsed_s is not None:
+                current_season = parsed_s
+            if parsed_e is not None:
+                episode_num = parsed_e
 
         first_doc_id = _get_doc_id(msg)
         if first_doc_id is not None:
@@ -1206,10 +1280,13 @@ class GrabberManager:
             first_msg_id=first_msg_id,
         )
 
-        current_episodes: list[dict[str, Any]] = [{"number": episode_num, "url": first_url}]
+        seasons_map.setdefault(current_season, []).append({"number": episode_num, "url": first_url})
 
         if on_demand and (has_fwd or has_season_btn):
-            seasons_data.append({"season": current_season, "episodes": current_episodes})
+            seasons_data = [
+                {"season": s_num, "episodes": eps}
+                for s_num, eps in sorted(seasons_map.items())
+            ]
             record: dict[str, Any] = {
                 "title": title,
                 "type": category,
@@ -1247,7 +1324,15 @@ class GrabberManager:
                 if doc_id is not None:
                     seen_doc_ids.add(doc_id)
 
-                episode_num += 1
+                parsed_s, parsed_e = _extract_season_episode(msg)
+                if parsed_s is not None and parsed_s != current_season:
+                    current_season = parsed_s
+                    episode_num = parsed_e if parsed_e is not None else 1
+                elif parsed_e is not None:
+                    episode_num = parsed_e
+                else:
+                    episode_num += 1
+
                 ep_display = f"{title} — {current_season} сезон {episode_num} серия"
                 _, ep_url = await self._forward_media_to_bin(
                     msg,
@@ -1255,9 +1340,7 @@ class GrabberManager:
                     kp_id=kp_id,
                     poster_url=poster_url,
                 )
-                current_episodes.append({"number": episode_num, "url": ep_url})
-
-            seasons_data.append({"season": current_season, "episodes": current_episodes})
+                seasons_map.setdefault(current_season, []).append({"number": episode_num, "url": ep_url})
 
             season_menu_btn = _find_button(msg, _is_season_menu_button)
             if not season_menu_btn:
@@ -1266,25 +1349,27 @@ class GrabberManager:
             r_idx, c_idx, _ = season_menu_btn
             menu_msg = await self._click_and_wait_update(msg, r_idx, c_idx, chat_peer=chat_peer)
 
-            next_season = current_season + 1
+            next_season = max(seasons_map.keys(), default=current_season) + 1
+            has_explicit_seasons = _find_button(menu_msg, _is_numbered_season_button) is not None
+            nested_season_btn = (
+                None
+                if has_explicit_seasons
+                else _find_button(
+                    menu_msg,
+                    lambda t: ("сезон" in t.lower()) and not _is_numbered_season_button(t),
+                )
+            )
+            if nested_season_btn and not _find_button(
+                menu_msg,
+                lambda t, ns=next_season: _is_target_season_button(t, ns) and not t.strip().isdigit(),
+            ):
+                nr, nc, _ = nested_season_btn
+                menu_msg = await self._click_and_wait_update(menu_msg, nr, nc, chat_peer=chat_peer)
+
             next_season_btn = _find_button(
                 menu_msg,
                 lambda t, ns=next_season: _is_target_season_button(t, ns),
             )
-
-            if not next_season_btn:
-                nested_season_btn = _find_button(
-                    menu_msg,
-                    lambda t: "сезон" in t.lower() and not _is_target_season_button(t, current_season),
-                )
-                if nested_season_btn:
-                    nr, nc, _ = nested_season_btn
-                    menu_msg = await self._click_and_wait_update(menu_msg, nr, nc, chat_peer=chat_peer)
-                    next_season_btn = _find_button(
-                        menu_msg,
-                        lambda t, ns=next_season: _is_target_season_button(t, ns),
-                    )
-
             if not next_season_btn:
                 break
 
@@ -1309,9 +1394,9 @@ class GrabberManager:
             if doc_id is not None:
                 seen_doc_ids.add(doc_id)
 
-            current_season = next_season
-            episode_num = 1
-            current_episodes = []
+            parsed_s, parsed_e = _extract_season_episode(msg)
+            current_season = parsed_s if parsed_s is not None else next_season
+            episode_num = parsed_e if parsed_e is not None else 1
             ep_display = f"{title} — {current_season} сезон {episode_num} серия"
             _, ep_url = await self._forward_media_to_bin(
                 msg,
@@ -1319,11 +1404,15 @@ class GrabberManager:
                 kp_id=kp_id,
                 poster_url=poster_url,
             )
-            current_episodes.append({"number": episode_num, "url": ep_url})
+            seasons_map.setdefault(current_season, []).append({"number": episode_num, "url": ep_url})
 
             if current_season >= 50:
                 break
 
+        seasons_data = [
+            {"season": s_num, "episodes": eps}
+            for s_num, eps in sorted(seasons_map.items())
+        ]
         total_eps = sum(len(s["episodes"]) for s in seasons_data)
         if category == "Фильм" and (len(seasons_data) > 1 or total_eps > 1):
             category = "Сериал"
