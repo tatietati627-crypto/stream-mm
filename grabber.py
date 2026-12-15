@@ -83,6 +83,25 @@ def _normalize_key(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip().lower())
 
 
+def _strip_episode_suffix(text: str) -> str:
+    return re.sub(r"\s*[—–-]\s*\d+\s*сезон.*$", "", (text or "").strip(), flags=re.IGNORECASE).strip()
+
+
+def _has_year_suffix(text: str) -> bool:
+    return bool(re.search(r"\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", (text or "").strip()))
+
+
+def _strip_year_suffix(text: str) -> str:
+    return re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", (text or "").strip()).strip()
+
+
+def _title_match_key(text: str) -> str:
+    base = _strip_episode_suffix(text)
+    base = re.sub(r"^(?:Постер:\s*)", "", base, flags=re.IGNORECASE).strip()
+    no_year = _strip_year_suffix(base)
+    return _normalize_key(no_year or base)
+
+
 def _safe_filename(text: str) -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\r\n]+', "_", (text or "").strip())
     cleaned = re.sub(r"\s+", "_", cleaned).strip("._")
@@ -345,6 +364,11 @@ class GrabberManager:
         get_file_info_fn: Callable[[Any], tuple[str, int, str]],
         human_readable_size_fn: Callable[[int], str],
         upsert_catalog_fn: Callable[..., None],
+        catalog: dict[int, dict[str, Any]] | None = None,
+        verify_channel_ids_fn: Callable[[list[int]], Coroutine[Any, Any, tuple[set[int], set[int]]]] | None = None,
+        sync_channel_fn: Callable[[], Coroutine[Any, Any, int]] | None = None,
+        sync_tail_fn: Callable[[], Coroutine[Any, Any, int]] | None = None,
+        await_startup_sync_fn: Callable[[], Coroutine[Any, Any, None]] | None = None,
     ) -> None:
         self.bot = bot
         self.user_client = user_client
@@ -361,6 +385,11 @@ class GrabberManager:
         self.get_file_info = get_file_info_fn
         self.human_readable_size = human_readable_size_fn
         self.upsert_catalog = upsert_catalog_fn
+        self.catalog: dict[int, dict[str, Any]] = catalog if catalog is not None else {}
+        self.verify_channel_ids = verify_channel_ids_fn
+        self.sync_channel = sync_channel_fn
+        self.sync_tail = sync_tail_fn
+        self.await_startup_sync = await_startup_sync_fn
 
         self.current_task: asyncio.Task | None = None
         self.stop_event = asyncio.Event()
@@ -471,19 +500,254 @@ class GrabberManager:
         except Exception as e:
             logger.warning(f"Failed to save {EXPORT_FILE}: {e}")
 
-    def is_duplicate(self, text: str) -> bool:
-        key = _normalize_key(text)
-        if key and key in self.grabbed_keys:
+    def _save_export_records(self) -> None:
+        try:
+            with open(EXPORT_FILE, "w", encoding="utf-8") as f:
+                json.dump(self.export_records, f, ensure_ascii=False, indent=2)
+        except Exception as e:
+            logger.warning(f"Failed to save {EXPORT_FILE}: {e}")
+
+    def _entry_matches(
+        self,
+        *,
+        entry_title: str,
+        entry_kp_id: Any,
+        target_kp: int | None,
+        queries: list[str],
+    ) -> bool:
+        entry_kp_int = int(entry_kp_id) if entry_kp_id and str(entry_kp_id).isdigit() else None
+        if target_kp and entry_kp_int and entry_kp_int == target_kp:
             return True
-        kid = parse_kp_id(text)
-        if kid is not None and self.is_duplicate_kp(kid):
-            return True
+
+        entry_base = _normalize_key(_strip_episode_suffix(entry_title))
+        entry_no_year = _title_match_key(entry_title)
+
+        for q in queries:
+            if not q:
+                continue
+            if target_kp and entry_kp_int and entry_kp_int != target_kp:
+                continue
+            q_base = _normalize_key(_strip_episode_suffix(q))
+            if q_base and entry_base and q_base == entry_base:
+                return True
+            if not _has_year_suffix(_strip_episode_suffix(q)):
+                q_no_year = _title_match_key(q)
+                if q_no_year and entry_no_year and q_no_year == entry_no_year:
+                    return True
         return False
+
+    def _find_candidate_msg_ids(
+        self,
+        *,
+        query: str = "",
+        title: str = "",
+        kp_id: int | None = None,
+    ) -> list[int]:
+        target_kp = int(kp_id) if kp_id else (parse_kp_id(query) or parse_kp_id(title))
+        text_queries = [s for s in (title, query) if s and parse_kp_id(s) is None]
+
+        found: set[int] = set()
+        for mid, item in self.catalog.items():
+            if self._entry_matches(
+                entry_title=str(item.get("title") or ""),
+                entry_kp_id=item.get("kp_id"),
+                target_kp=target_kp,
+                queries=text_queries,
+            ):
+                found.add(int(mid))
+
+        for rec in self.export_records:
+            if self._entry_matches(
+                entry_title=str(rec.get("title") or ""),
+                entry_kp_id=rec.get("kp_id"),
+                target_kp=target_kp,
+                queries=text_queries,
+            ):
+                for s in rec.get("seasons") or []:
+                    for ep in s.get("episodes") or []:
+                        m = re.search(r"/stream/(\d+)", str(ep.get("url") or ""))
+                        if m:
+                            found.add(int(m.group(1)))
+
+        return sorted(found)
+
+    async def is_in_channel(
+        self,
+        *,
+        query: str = "",
+        title: str = "",
+        kp_id: int | None = None,
+    ) -> bool:
+        """Check whether a movie/series actually exists right now in BIN_CHANNEL."""
+        candidate_ids = self._find_candidate_msg_ids(query=query, title=title, kp_id=kp_id)
+        if not candidate_ids:
+            return False
+
+        if self.verify_channel_ids is not None:
+            live_ids, _ = await self.verify_channel_ids(candidate_ids)
+            return bool(live_ids)
+
+        return any(mid in self.catalog for mid in candidate_ids)
+
+    def get_live_kp_ids(self) -> set[int]:
+        return {
+            int(item["kp_id"])
+            for item in self.catalog.values()
+            if item.get("kp_id") and str(item["kp_id"]).isdigit()
+        }
+
+    async def _prepare_channel_state(self, *, full_verify: bool = False) -> None:
+        if self.await_startup_sync is not None:
+            await self.await_startup_sync()
+
+        if full_verify:
+            if not self.catalog and self.sync_channel is not None:
+                await self.sync_channel()
+                return
+            if self.verify_channel_ids is not None and self.catalog:
+                await self.verify_channel_ids(list(self.catalog.keys()))
+            if self.sync_tail is not None:
+                await self.sync_tail()
+            return
+
+        if not self.catalog and self.sync_channel is not None:
+            await self.sync_channel()
+        elif self.sync_tail is not None:
+            await self.sync_tail()
+
+    def prune_dead_msg_ids(self, dead_ids: set[int]) -> None:
+        """Remove deleted BIN_CHANNEL message IDs from export_records and grabbed.json."""
+        if not dead_ids:
+            return
+        export_changed = False
+        kept_records: list[dict[str, Any]] = []
+        removed_entries: list[tuple[str, int | None]] = []
+
+        for rec in self.export_records:
+            rec_had_dead = False
+            new_seasons: list[dict[str, Any]] = []
+            for s in rec.get("seasons") or []:
+                new_eps: list[dict[str, Any]] = []
+                for ep in s.get("episodes") or []:
+                    m = re.search(r"/stream/(\d+)", str(ep.get("url") or ""))
+                    if m and int(m.group(1)) in dead_ids:
+                        rec_had_dead = True
+                        export_changed = True
+                    else:
+                        new_eps.append(ep)
+                if new_eps:
+                    new_seasons.append({**s, "episodes": new_eps})
+
+            if new_seasons:
+                if rec_had_dead:
+                    rec = {**rec, "seasons": new_seasons}
+                kept_records.append(rec)
+            else:
+                if rec_had_dead:
+                    export_changed = True
+                    rk = rec.get("kp_id")
+                    removed_entries.append((str(rec.get("title") or ""), int(rk) if rk and str(rk).isdigit() else None))
+                else:
+                    kept_records.append(rec)
+
+        if export_changed:
+            self.export_records = kept_records
+            self._save_export_records()
+
+        for title_val, kp_val in removed_entries:
+            self.unmark_grabbed(title=title_val, kp_id=kp_val)
+
+    def prune_against_catalog(self, catalog: dict[int, dict[str, Any]]) -> None:
+        """Synchronize grabbed.json and grabbed_export.json so deleted BIN_CHANNEL entries are removed."""
+        live_msg_ids = {int(mid) for mid in catalog.keys()}
+        live_kp_ids = {
+            int(item["kp_id"])
+            for item in catalog.values()
+            if item.get("kp_id") and str(item["kp_id"]).isdigit()
+        }
+        live_keys = {
+            _title_match_key(str(item.get("title") or ""))
+            for item in catalog.values()
+            if item.get("title")
+        }
+        live_keys.discard("")
+
+        export_changed = False
+        kept_records: list[dict[str, Any]] = []
+        for rec in self.export_records:
+            new_seasons: list[dict[str, Any]] = []
+            had_any_url = False
+            for s in rec.get("seasons") or []:
+                new_eps: list[dict[str, Any]] = []
+                for ep in s.get("episodes") or []:
+                    m = re.search(r"/stream/(\d+)", str(ep.get("url") or ""))
+                    if m:
+                        had_any_url = True
+                        if int(m.group(1)) in live_msg_ids:
+                            new_eps.append(ep)
+                        else:
+                            export_changed = True
+                if new_eps:
+                    new_seasons.append({**s, "episodes": new_eps})
+            if new_seasons:
+                if len(new_seasons) != len(rec.get("seasons") or []) or export_changed:
+                    kept_records.append({**rec, "seasons": new_seasons})
+                else:
+                    kept_records.append(rec)
+            elif not had_any_url:
+                rk = rec.get("kp_id")
+                rk_int = int(rk) if rk and str(rk).isdigit() else None
+                rt = _title_match_key(str(rec.get("title") or ""))
+                if (rk_int and rk_int in live_kp_ids) or (rt and rt in live_keys):
+                    kept_records.append(rec)
+                else:
+                    export_changed = True
+            else:
+                export_changed = True
+
+        if export_changed:
+            self.export_records = kept_records
+            self._save_export_records()
+
+        kept_items: list[dict[str, Any]] = []
+        grabbed_changed = False
+        for item in self.grabbed_items:
+            if not isinstance(item, dict):
+                grabbed_changed = True
+                continue
+            ik = item.get("kp_id")
+            ik_int = int(ik) if ik and str(ik).isdigit() else None
+            it = _title_match_key(str(item.get("title") or ""))
+            iq = _title_match_key(str(item.get("query") or ""))
+            if (ik_int and ik_int in live_kp_ids) or (it and it in live_keys) or (iq and iq in live_keys):
+                kept_items.append(item)
+            else:
+                grabbed_changed = True
+
+        if grabbed_changed or len(kept_items) != len(self.grabbed_items):
+            self.grabbed_items = kept_items
+            self.grabbed_kp_ids = set(live_kp_ids)
+            self.grabbed_keys = set(live_keys)
+            for kid in live_kp_ids:
+                self.grabbed_keys.add(f"kp{kid}")
+            for item in kept_items:
+                for field in ("query", "title"):
+                    val = _normalize_key(str(item.get(field) or ""))
+                    if val:
+                        self.grabbed_keys.add(val)
+                ik = item.get("kp_id")
+                if ik and str(ik).isdigit():
+                    self.grabbed_kp_ids.add(int(ik))
+                    self.grabbed_keys.add(f"kp{int(ik)}")
+            self._save_grabbed()
+
+    def is_duplicate(self, text: str) -> bool:
+        return bool(self._find_candidate_msg_ids(query=text, title=text))
 
     def is_duplicate_kp(self, kp_id: int | None) -> bool:
         if not kp_id:
             return False
-        return kp_id in self.grabbed_kp_ids or f"kp{kp_id}" in self.grabbed_keys
+        return bool(self._find_candidate_msg_ids(kp_id=kp_id))
 
     def mark_grabbed(
         self,
@@ -493,6 +757,7 @@ class GrabberManager:
         media_type: str,
         kp_id: int | None = None,
     ) -> None:
+        self.unmark_grabbed(title=title, kp_id=kp_id)
         q_key = _normalize_key(query)
         t_key = _normalize_key(title)
         if q_key:
@@ -633,10 +898,11 @@ class GrabberManager:
 
     def get_status_text(self) -> str:
         if not self.is_running():
+            live_kp_count = len(self.get_live_kp_ids())
             return (
                 f"ℹ️ Активной задачи импорта нет.\n"
-                f"📚 Всего в <code>{GRABBED_FILE}</code>: <code>{len(self.grabbed_items)}</code> тайтлов "
-                f"(<code>{len(self.grabbed_kp_ids)}</code> с KP ID)."
+                f"📚 В каталоге канала: <code>{len(self.catalog)}</code> видео "
+                f"(<code>{live_kp_count}</code> с KP ID)."
             )
         p = self.progress
         pause_note = (
@@ -1571,10 +1837,10 @@ class GrabberManager:
         on_demand: bool = False,
     ) -> dict[str, Any]:
         title = kp_meta.display_title()
-        if not on_demand and (self.is_duplicate_kp(kp_meta.kp_id) or self.is_duplicate(title)):
+        if not on_demand and await self.is_in_channel(query=query_text, title=title, kp_id=kp_meta.kp_id):
             if notify_duplicate:
                 await self._notify_admin(
-                    f"⏭ Пропущено (уже в {GRABBED_FILE}): <b>{html.escape(title)}</b> (<code>kp{kp_meta.kp_id}</code>)",
+                    f"⏭ Пропущено (уже есть в канале): <b>{html.escape(title)}</b> (<code>kp{kp_meta.kp_id}</code>)",
                     parse_mode="html",
                 )
             return {"status": "duplicate", "title": title}
@@ -1656,7 +1922,12 @@ class GrabberManager:
         """
         existing = self.resolve_kp_msg_id(kp_id, season=season, episode=episode)
         if existing:
-            return existing
+            if self.verify_channel_ids is not None:
+                live_ids, _ = await self.verify_channel_ids([existing])
+                if existing in live_ids:
+                    return existing
+            else:
+                return existing
 
         if season not in (None, 1) or episode not in (None, 1):
             return None
@@ -1735,10 +2006,14 @@ class GrabberManager:
         title = kp_meta.display_title() if kp_meta else _clean_result_title(raw_title)
         description = (getattr(inline_res, "description", None) or "").strip()
 
-        if self.is_duplicate(title) or (kp_meta and self.is_duplicate_kp(kp_meta.kp_id)):
+        if await self.is_in_channel(
+            query=query_text,
+            title=title,
+            kp_id=kp_meta.kp_id if kp_meta else None,
+        ):
             if notify_duplicate:
                 await self._notify_admin(
-                    f"⏭ Пропущено (уже в {GRABBED_FILE}): <b>{html.escape(title)}</b>",
+                    f"⏭ Пропущено (уже есть в канале): <b>{html.escape(title)}</b>",
                     parse_mode="html",
                 )
             return {"status": "duplicate", "title": title}
@@ -2092,6 +2367,8 @@ class GrabberManager:
         batch_records: list[dict[str, Any]] = []
 
         try:
+            await self._prepare_channel_state(full_verify=False)
+
             for idx, query_text in enumerate(titles, start=1):
                 if self.stop_event.is_set():
                     raise GrabCancelled()
@@ -2099,10 +2376,10 @@ class GrabberManager:
                 self.progress["index"] = idx
                 self.progress["current"] = query_text
 
-                if self.is_duplicate(query_text):
+                if await self.is_in_channel(query=query_text):
                     self.progress["skipped"] += 1
                     await self._notify_admin(
-                        f"⏭ [{idx}/{len(titles)}] Пропущено (уже в {GRABBED_FILE}): <b>{html.escape(query_text)}</b>",
+                        f"⏭ [{idx}/{len(titles)}] Пропущено (уже есть в канале): <b>{html.escape(query_text)}</b>",
                         parse_mode="html",
                     )
                     continue
@@ -2247,6 +2524,7 @@ class GrabberManager:
         }
         batch_records: list[dict[str, Any]] = []
         try:
+            await self._prepare_channel_state(full_verify=False)
             matched = await self._query_inline_filtered(query_text, limit=10)
             if not matched:
                 await self._notify_admin(
@@ -2269,10 +2547,10 @@ class GrabberManager:
                 self.progress["index"] = idx
                 self.progress["current"] = item_title
 
-                if self.is_duplicate(item_title):
+                if await self.is_in_channel(title=item_title):
                     self.progress["skipped"] += 1
                     await self._notify_admin(
-                        f"⏭ [{idx}/{len(matched)}] Пропущено (дубль): <b>{html.escape(item_title)}</b>",
+                        f"⏭ [{idx}/{len(matched)}] Пропущено (уже есть в канале): <b>{html.escape(item_title)}</b>",
                         parse_mode="html",
                     )
                     continue
@@ -2341,12 +2619,13 @@ class GrabberManager:
         }
         batch_records: list[dict[str, Any]] = []
         try:
+            await self._prepare_channel_state(full_verify=True)
             # Fetch extra candidates so missing titles in SOURCE_BOT don't reduce target count
             fetch_limit = min(limit + max(50, limit // 2), 1200)
             items = await self.kinopoisk.fetch_collection(
                 preset=preset,
                 limit=fetch_limit,
-                skip_kp_ids=set(self.grabbed_kp_ids),
+                skip_kp_ids=self.get_live_kp_ids(),
             )
             if not items:
                 await self._notify_admin(
@@ -2374,7 +2653,7 @@ class GrabberManager:
                 self.progress["index"] = self.progress["processed"]
                 self.progress["current"] = f"{display} (kp{kp_meta.kp_id})"
 
-                if self.is_duplicate_kp(kp_meta.kp_id) or self.is_duplicate(display):
+                if await self.is_in_channel(title=display, kp_id=kp_meta.kp_id):
                     self.progress["skipped"] += 1
                     continue
 

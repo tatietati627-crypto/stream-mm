@@ -376,7 +376,17 @@ grabber = GrabberManager(
     get_file_info_fn=get_file_info,
     human_readable_size_fn=human_readable_size,
     upsert_catalog_fn=upsert_catalog_entry,
+    catalog=CATALOG,
 )
+
+def _extract_msg_ids_from_export_record(rec: dict) -> list[int]:
+    ids: list[int] = []
+    for s in rec.get("seasons") or []:
+        for ep in s.get("episodes") or []:
+            m = re.search(r"/stream/(\d+)", str(ep.get("url") or ""))
+            if m:
+                ids.append(int(m.group(1)))
+    return ids
 
 def rebuild_kp_stream_index() -> None:
     KP_STREAM_INDEX.clear()
@@ -392,7 +402,7 @@ def rebuild_kp_stream_index() -> None:
         if kid_int in KP_STREAM_INDEX:
             continue
         mid = grabber.resolve_kp_msg_id(kid_int)
-        if mid:
+        if mid and mid in CATALOG:
             KP_STREAM_INDEX[kid_int] = mid
 
 rebuild_kp_stream_index()
@@ -409,16 +419,179 @@ def build_watch_url(item: dict) -> str:
         return f"{SITE_URL.rstrip('/')}{sep}q={quote(item['title'])}"
     return f"{FQDN}/watch/{item['id']}"
 
+def _build_catalog_entry_from_msg(msg, file_name: str, file_size: int) -> dict:
+    clean_title = extract_clean_title(msg, file_name)
+    kp_match = KP_TEXT_RE.search(msg.raw_text or "")
+    kp_id = int(kp_match.group(1)) if kp_match else None
+    poster_match = POSTER_TEXT_RE.search(msg.raw_text or "")
+    poster_url = poster_match.group(1).strip() if poster_match else ""
+    entry: dict = {
+        "id": msg.id,
+        "code": f"{ID_PREFIX}{msg.id}",
+        "title": clean_title,
+        "size": human_readable_size(file_size),
+    }
+    if kp_id:
+        entry["kp_id"] = kp_id
+    if poster_url:
+        entry["poster"] = poster_url
+    return entry
+
+async def verify_catalog_ids_in_channel(msg_ids: list[int]) -> tuple[set[int], set[int]]:
+    """
+    Verify directly against BIN_CHANNEL which message IDs still exist as valid videos.
+    Automatically prunes deleted message IDs from CATALOG, DISABLED_IDS, grabbed_export.json, and grabbed.json.
+    """
+    unique_ids = sorted({int(m) for m in msg_ids if int(m) > 0})
+    if not unique_ids:
+        return set(), set()
+
+    live_ids: set[int] = set()
+    dead_ids: set[int] = set()
+    catalog_added = False
+    disabled_changed = False
+
+    for idx in range(0, len(unique_ids), 100):
+        chunk = unique_ids[idx : idx + 100]
+        messages = None
+        while True:
+            try:
+                messages = await bot.get_messages(BIN_CHANNEL, ids=chunk)
+                break
+            except FloodWaitError as e:
+                logger.warning(f"FloodWait during channel verification: sleeping {e.seconds}s")
+                await asyncio.sleep(e.seconds + 1)
+            except Exception as e:
+                logger.warning(f"Failed verifying BIN_CHANNEL ids {chunk[:5]}: {e}")
+                messages = None
+                break
+
+        if messages is None:
+            continue
+
+        for req_id, msg in zip(chunk, messages):
+            if not msg or not msg.media:
+                dead_ids.add(req_id)
+                continue
+            if getattr(msg, "photo", None) and not getattr(msg, "document", None) and not getattr(msg, "video", None):
+                dead_ids.add(req_id)
+                continue
+            file_name, file_size, _ = get_file_info(msg)
+            if not file_size:
+                dead_ids.add(req_id)
+                continue
+
+            live_ids.add(msg.id)
+            if DISABLED_MARKER in (msg.raw_text or "") and msg.id not in DISABLED_IDS:
+                DISABLED_IDS.add(msg.id)
+                disabled_changed = True
+            if msg.id not in CATALOG:
+                CATALOG[msg.id] = _build_catalog_entry_from_msg(msg, file_name, file_size)
+                catalog_added = True
+
+    if dead_ids:
+        for mid in dead_ids:
+            CATALOG.pop(mid, None)
+            if mid in DISABLED_IDS:
+                DISABLED_IDS.discard(mid)
+                disabled_changed = True
+        save_catalog(CATALOG)
+        if disabled_changed:
+            save_disabled_ids(DISABLED_IDS)
+        grabber.prune_dead_msg_ids(dead_ids)
+        rebuild_kp_stream_index()
+    elif catalog_added or disabled_changed:
+        if catalog_added:
+            save_catalog(CATALOG)
+            rebuild_kp_stream_index()
+        if disabled_changed:
+            save_disabled_ids(DISABLED_IDS)
+
+    return live_ids, dead_ids
+
+async def sync_catalog_tail() -> int:
+    """Quickly scan BIN_CHANNEL after the highest known message ID to index manually added posts."""
+    if not CATALOG:
+        return await sync_catalog_from_channel()
+
+    max_known_id = max((int(k) for k in CATALOG.keys()), default=0)
+    current_start = max_known_id + 1
+    batch_size = 100
+    empty_batches = 0
+    added = 0
+    disabled_changed = False
+
+    while True:
+        batch_end = current_start + batch_size
+        ids = list(range(current_start, batch_end))
+        try:
+            messages = await bot.get_messages(BIN_CHANNEL, ids=ids)
+        except FloodWaitError as e:
+            await asyncio.sleep(e.seconds + 1)
+            continue
+        except Exception as e:
+            logger.warning(f"Error tail-syncing BIN_CHANNEL {current_start}-{batch_end - 1}: {e}")
+            break
+
+        found_in_batch = False
+        for msg in messages:
+            if not msg:
+                continue
+            found_in_batch = True
+            if not msg.media:
+                continue
+            if getattr(msg, "photo", None) and not getattr(msg, "document", None) and not getattr(msg, "video", None):
+                continue
+            file_name, file_size, _ = get_file_info(msg)
+            if not file_size:
+                continue
+            if DISABLED_MARKER in (msg.raw_text or "") and msg.id not in DISABLED_IDS:
+                DISABLED_IDS.add(msg.id)
+                disabled_changed = True
+            CATALOG[msg.id] = _build_catalog_entry_from_msg(msg, file_name, file_size)
+            added += 1
+
+        if found_in_batch:
+            empty_batches = 0
+        else:
+            empty_batches += 1
+            if empty_batches >= 2:
+                break
+        current_start = batch_end
+
+    if added:
+        save_catalog(CATALOG)
+        rebuild_kp_stream_index()
+    if disabled_changed:
+        save_disabled_ids(DISABLED_IDS)
+    return added
+
+async def await_startup_sync() -> None:
+    if _sync_task is not None and not _sync_task.done():
+        try:
+            await asyncio.wait_for(asyncio.shield(_sync_task), timeout=20.0)
+        except Exception:
+            pass
+
 async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
     """
-    Index videos from BIN_CHANNEL in batches of 100 IDs (bot-compatible channels.getMessages).
-    Stops after 3 consecutive empty 100-ID batches unless max_scan_id is provided.
+    Index videos from BIN_CHANNEL in batches of 100 IDs (bot-compatible channels.getMessages)
+    and prune deleted entries from CATALOG, grabbed_export.json, and grabbed.json.
     """
     logger.info("Syncing video catalog from BIN_CHANNEL...")
+    max_known_id = max(
+        [int(k) for k in CATALOG.keys()]
+        + [mid for rec in grabber.export_records for mid in _extract_msg_ids_from_export_record(rec)]
+        + [0]
+    )
     batch_size = 100
     current_start = 1
     empty_batches = 0
     indexed_count = 0
+    last_scanned_id = 0
+    scan_completed = True
+    fresh_entries: dict[int, dict] = {}
+    fresh_disabled: set[int] = set()
 
     while True:
         if max_scan_id and current_start > max_scan_id:
@@ -437,8 +610,10 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
             continue
         except Exception as e:
             logger.error(f"Error syncing batch {current_start}-{batch_end - 1}: {e}")
+            scan_completed = False
             break
 
+        last_scanned_id = batch_end - 1
         found_in_batch = False
         for msg in messages:
             if not msg:
@@ -453,43 +628,45 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
             if not file_size:
                 continue
 
-            clean_title = extract_clean_title(msg, file_name)
             if DISABLED_MARKER in (msg.raw_text or ""):
-                DISABLED_IDS.add(msg.id)
+                fresh_disabled.add(msg.id)
 
-            kp_match = KP_TEXT_RE.search(msg.raw_text or "")
-            kp_id = int(kp_match.group(1)) if kp_match else None
-            poster_match = POSTER_TEXT_RE.search(msg.raw_text or "")
-            poster_url = poster_match.group(1).strip() if poster_match else ""
-
-            entry = {
-                "id": msg.id,
-                "code": f"{ID_PREFIX}{msg.id}",
-                "title": clean_title,
-                "size": human_readable_size(file_size),
-            }
-            if kp_id:
-                entry["kp_id"] = kp_id
-            if poster_url:
-                entry["poster"] = poster_url
-            CATALOG[msg.id] = entry
+            fresh_entries[msg.id] = _build_catalog_entry_from_msg(msg, file_name, file_size)
             indexed_count += 1
 
         if found_in_batch:
             empty_batches = 0
         else:
             empty_batches += 1
-            if not max_scan_id and empty_batches >= 3:
+            if not max_scan_id and current_start > max_known_id and empty_batches >= 3:
                 break
 
         current_start = batch_end
         await asyncio.sleep(0.15)
 
+    if last_scanned_id > 0:
+        stale_ids = [
+            mid for mid in list(CATALOG.keys())
+            if mid <= last_scanned_id and (max_scan_id is None or mid <= max_scan_id) and mid not in fresh_entries
+        ]
+        for mid in stale_ids:
+            CATALOG.pop(mid, None)
+            DISABLED_IDS.discard(mid)
+    CATALOG.update(fresh_entries)
+    DISABLED_IDS.update(fresh_disabled)
+
     save_catalog(CATALOG)
     save_disabled_ids(DISABLED_IDS)
+    if max_scan_id is None and scan_completed:
+        grabber.prune_against_catalog(CATALOG)
     rebuild_kp_stream_index()
     logger.info(f"Catalog sync complete: {len(CATALOG)} videos indexed.")
     return indexed_count
+
+grabber.verify_channel_ids = verify_catalog_ids_in_channel
+grabber.sync_channel = sync_catalog_from_channel
+grabber.sync_tail = sync_catalog_tail
+grabber.await_startup_sync = await_startup_sync
 
 def _parse_query_int(request, *keys: str) -> int | None:
     if request is None:
@@ -545,7 +722,14 @@ async def resolve_stream_target(raw_id: str, request=None) -> tuple[int, int | N
 
         msg_id = _lookup_cached_kp_msg_id(kp_id, season=season, episode=episode)
         if msg_id:
-            return msg_id, kp_id
+            live_ids, _ = await verify_catalog_ids_in_channel([msg_id])
+            if msg_id in live_ids:
+                return msg_id, kp_id
+            msg_id = _lookup_cached_kp_msg_id(kp_id, season=season, episode=episode)
+            if msg_id:
+                live_ids, _ = await verify_catalog_ids_in_channel([msg_id])
+                if msg_id in live_ids:
+                    return msg_id, kp_id
 
         if _sync_task is not None and not _sync_task.done():
             try:
@@ -554,7 +738,9 @@ async def resolve_stream_target(raw_id: str, request=None) -> tuple[int, int | N
                 pass
             msg_id = _lookup_cached_kp_msg_id(kp_id, season=season, episode=episode)
             if msg_id:
-                return msg_id, kp_id
+                live_ids, _ = await verify_catalog_ids_in_channel([msg_id])
+                if msg_id in live_ids:
+                    return msg_id, kp_id
 
         msg_id = await grabber.grab_single_kp_on_demand(kp_id, season=season, episode=episode)
         if msg_id:
@@ -839,8 +1025,16 @@ def _mark_inline_delivered(user_id: int, target_key: str) -> bool:
 async def _deliver_kp_on_demand_to_chat(chat_id: int, kp_id: int) -> None:
     existing = _lookup_cached_kp_msg_id(kp_id)
     if existing:
-        await send_video_to_chat(chat_id, existing, kp_id=kp_id)
-        return
+        live_ids, _ = await verify_catalog_ids_in_channel([existing])
+        if existing in live_ids:
+            await send_video_to_chat(chat_id, existing, kp_id=kp_id)
+            return
+        existing = _lookup_cached_kp_msg_id(kp_id)
+        if existing:
+            live_ids, _ = await verify_catalog_ids_in_channel([existing])
+            if existing in live_ids:
+                await send_video_to_chat(chat_id, existing, kp_id=kp_id)
+                return
     if grabber.is_running():
         await bot.send_message(
             chat_id,
@@ -2270,8 +2464,7 @@ async def main():
             logger.warning(f"Failed to connect user_client: {ue}")
 
     global _sync_task
-    if not CATALOG:
-        _sync_task = asyncio.create_task(sync_catalog_from_channel())
+    _sync_task = asyncio.create_task(sync_catalog_from_channel())
 
     app = create_app()
     runner = web.AppRunner(app)
