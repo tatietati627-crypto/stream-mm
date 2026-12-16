@@ -84,7 +84,12 @@ def _normalize_key(text: str) -> str:
 
 
 def _strip_episode_suffix(text: str) -> str:
-    return re.sub(r"\s*[—–-]\s*\d+\s*сезон.*$", "", (text or "").strip(), flags=re.IGNORECASE).strip()
+    return re.sub(
+        r"(?:\s*[—–-]\s*\d+\s*сезон.*|\s+\d+\s*сезон\s+\d+\s*сери\w*.*)$",
+        "",
+        (text or "").strip(),
+        flags=re.IGNORECASE,
+    ).strip()
 
 
 def _has_year_suffix(text: str) -> bool:
@@ -643,6 +648,211 @@ class GrabberManager:
             return bool(live_keys)
 
         return any(k in self.catalog for k in candidate_keys)
+
+    @staticmethod
+    def _record_dedupe_key(record: dict[str, Any]) -> str:
+        kid = record.get("kp_id")
+        if kid and str(kid).isdigit():
+            return f"kp:{int(kid)}"
+        t_key = _title_match_key(str(record.get("title") or ""))
+        if t_key:
+            return f"t:{t_key}"
+        return f"raw:{_normalize_key(str(record.get('title') or ''))}"
+
+    def _build_seasons_from_catalog_items(
+        self,
+        catalog_items: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        seasons_map: dict[int, dict[int, str]] = {}
+        for item in sorted(
+            catalog_items,
+            key=lambda x: (0 if (x.get("storage") or "bin") == "bin" else 1, int(x.get("id") or 0)),
+        ):
+            mid = int(item.get("id") or 0)
+            if not mid:
+                continue
+            storage = str(item.get("storage") or "bin")
+            s_val, e_val = _parse_se_from_text(str(item.get("title") or ""), allow_nxnn=True)
+            s_num = s_val or 1
+            season_bucket = seasons_map.setdefault(s_num, {})
+            if e_val is not None:
+                e_num = e_val
+            else:
+                e_num = 1
+                while e_num in season_bucket:
+                    e_num += 1
+            season_bucket[e_num] = self._build_stream_url(storage, mid)
+
+        return [
+            {
+                "season": s_num,
+                "episodes": [
+                    {"number": e_num, "url": url}
+                    for e_num, url in sorted(eps.items())
+                ],
+            }
+            for s_num, eps in sorted(seasons_map.items())
+        ]
+
+    async def get_existing_export_record(
+        self,
+        *,
+        query: str = "",
+        title: str = "",
+        kp_id: int | None = None,
+        kp_meta: KinopoiskMedia | None = None,
+    ) -> dict[str, Any] | None:
+        """
+        Return a complete export record (title, type, poster, seasons/urls) for an item
+        that already exists in BIN_CHANNEL / FORUM_GROUP so /grab returns its links in the output file.
+        """
+        resolved_kp = int(kp_id) if kp_id else (kp_meta.kp_id if kp_meta else (parse_kp_id(query) or parse_kp_id(title)))
+        query_variants: list[str] = []
+        for candidate_q in (
+            title,
+            query,
+            kp_meta.display_title() if kp_meta else "",
+            kp_meta.title if kp_meta else "",
+            kp_meta.original_title if kp_meta else "",
+        ):
+            if candidate_q and parse_kp_id(candidate_q) is None and candidate_q not in query_variants:
+                query_variants.append(candidate_q)
+
+        candidate_keys = self._find_candidate_storage_keys(
+            query=query or (kp_meta.title if kp_meta else ""),
+            title=title or (kp_meta.display_title() if kp_meta else ""),
+            kp_id=resolved_kp,
+        )
+        catalog_items = [
+            self.catalog[k]
+            for k in candidate_keys
+            if k in self.catalog and isinstance(self.catalog.get(k), dict)
+        ]
+
+        # 1. Check existing grabbed_export.json record
+        matched_export: dict[str, Any] | None = None
+        for rec in reversed(self.export_records):
+            if self._entry_matches(
+                entry_title=str(rec.get("title") or ""),
+                entry_kp_id=rec.get("kp_id"),
+                target_kp=resolved_kp,
+                queries=query_variants,
+            ):
+                matched_export = rec
+                break
+
+        if matched_export is not None:
+            record: dict[str, Any] = {
+                "title": matched_export.get("title") or title or query,
+                "type": matched_export.get("type") or "Фильм",
+                "poster": (matched_export.get("poster") or "").strip(),
+                "seasons": [
+                    {
+                        "season": int(s.get("season") or 1),
+                        "episodes": [dict(ep) for ep in (s.get("episodes") or []) if ep.get("url")],
+                    }
+                    for s in (matched_export.get("seasons") or [])
+                    if (s.get("episodes") or [])
+                ],
+            }
+            if matched_export.get("kp_id"):
+                record["kp_id"] = int(matched_export["kp_id"])
+            elif resolved_kp:
+                record["kp_id"] = int(resolved_kp)
+            if matched_export.get("year"):
+                record["year"] = int(matched_export["year"])
+            elif kp_meta and kp_meta.year:
+                record["year"] = int(kp_meta.year)
+
+            # Enrich from catalog if export has fewer live episodes or empty poster
+            if catalog_items:
+                catalog_seasons = self._build_seasons_from_catalog_items(catalog_items)
+                export_ep_count = sum(len(s.get("episodes") or []) for s in record["seasons"])
+                catalog_ep_count = sum(len(s.get("episodes") or []) for s in catalog_seasons)
+                if catalog_seasons and (not record["seasons"] or catalog_ep_count > export_ep_count):
+                    record["seasons"] = catalog_seasons
+                if not record["poster"]:
+                    for item in catalog_items:
+                        p = (item.get("poster") or "").strip()
+                        if p:
+                            record["poster"] = p
+                            break
+                if not record.get("kp_id"):
+                    for item in catalog_items:
+                        ik = item.get("kp_id")
+                        if ik and str(ik).isdigit():
+                            record["kp_id"] = int(ik)
+                            break
+
+            if not record["poster"] and kp_meta and kp_meta.poster_url:
+                record["poster"] = kp_meta.poster_url
+            if kp_meta and not record.get("type"):
+                record["type"] = kp_meta.category
+            if record["seasons"]:
+                return record
+
+        # 2. Reconstruct from live CATALOG items (e.g. manually uploaded titles or synced from channel)
+        if not catalog_items:
+            return None
+
+        seasons_data = self._build_seasons_from_catalog_items(catalog_items)
+        if not seasons_data:
+            return None
+
+        if not resolved_kp:
+            for item in catalog_items:
+                ik = item.get("kp_id")
+                if ik and str(ik).isdigit():
+                    resolved_kp = int(ik)
+                    break
+
+        poster_url = ""
+        for item in catalog_items:
+            p = (item.get("poster") or "").strip()
+            if p:
+                poster_url = p
+                break
+
+        raw_first_title = _strip_episode_suffix(str(catalog_items[0].get("title") or title or query)).strip()
+        if kp_meta is None and self.kinopoisk and self.kinopoisk.is_configured():
+            try:
+                if resolved_kp:
+                    kp_meta = await self.kinopoisk.get_by_id(resolved_kp)
+                elif raw_first_title:
+                    kp_meta = await self.kinopoisk.search_by_keyword(raw_first_title)
+            except Exception as kp_err:
+                logger.debug(f"Existing record KP enrichment skipped for '{raw_first_title}': {kp_err}")
+
+        if kp_meta:
+            display_title = kp_meta.display_title()
+            if not poster_url and kp_meta.poster_url:
+                poster_url = kp_meta.poster_url
+            if not resolved_kp:
+                resolved_kp = kp_meta.kp_id
+            category = kp_meta.category
+            year_val = kp_meta.year
+        else:
+            display_title = raw_first_title or title or query or "Без названия"
+            total_eps = sum(len(s["episodes"]) for s in seasons_data)
+            if len(seasons_data) > 1 or total_eps > 1:
+                category = "Сериал"
+            else:
+                category = _detect_category(display_title, "")
+            year_val = None
+
+        record = {
+            "title": display_title,
+            "type": category,
+            "poster": poster_url,
+            "seasons": seasons_data,
+        }
+        if resolved_kp:
+            record["kp_id"] = int(resolved_kp)
+        if year_val:
+            record["year"] = int(year_val)
+
+        self._append_to_export_file(record)
+        return record
 
     def get_live_kp_ids(self) -> set[int]:
         return {
@@ -1970,12 +2180,19 @@ class GrabberManager:
     ) -> dict[str, Any]:
         title = kp_meta.display_title()
         if not on_demand and await self.is_in_channel(query=query_text, title=title, kp_id=kp_meta.kp_id):
+            existing_rec = await self.get_existing_export_record(
+                query=query_text,
+                title=title,
+                kp_id=kp_meta.kp_id,
+                kp_meta=kp_meta,
+            )
             if notify_duplicate:
+                suffix = " (добавлен в файл)" if existing_rec else ""
                 await self._notify_admin(
-                    f"⏭ Пропущено (уже есть в канале): <b>{html.escape(title)}</b> (<code>kp{kp_meta.kp_id}</code>)",
+                    f"⏭ Пропущено{suffix} — уже есть в канале: <b>{html.escape(title)}</b> (<code>kp{kp_meta.kp_id}</code>)",
                     parse_mode="html",
                 )
-            return {"status": "duplicate", "title": title}
+            return {"status": "duplicate", "title": title, "record": existing_rec}
 
         msg, chat_peer = await self._send_kp_id_and_get_media(kp_meta.kp_id)
 
@@ -2152,12 +2369,19 @@ class GrabberManager:
             title=title,
             kp_id=kp_meta.kp_id if kp_meta else None,
         ):
+            existing_rec = await self.get_existing_export_record(
+                query=query_text,
+                title=title,
+                kp_id=kp_meta.kp_id if kp_meta else None,
+                kp_meta=kp_meta,
+            )
             if notify_duplicate:
+                suffix = " (добавлен в файл)" if existing_rec else ""
                 await self._notify_admin(
-                    f"⏭ Пропущено (уже есть в канале): <b>{html.escape(title)}</b>",
+                    f"⏭ Пропущено{suffix} — уже есть в канале: <b>{html.escape(title)}</b>",
                     parse_mode="html",
                 )
-            return {"status": "duplicate", "title": title}
+            return {"status": "duplicate", "title": title, "record": existing_rec}
 
         msg, chat_peer = await self._send_inline_and_get_media(inline_res)
 
@@ -2506,6 +2730,15 @@ class GrabberManager:
         }
         kp_enabled = bool(not force_inline and self.kinopoisk and self.kinopoisk.is_configured())
         batch_records: list[dict[str, Any]] = []
+        seen_batch_keys: set[str] = set()
+
+        def _add_batch_record(rec: dict[str, Any] | None) -> None:
+            if not rec:
+                return
+            dkey = self._record_dedupe_key(rec)
+            if dkey not in seen_batch_keys:
+                seen_batch_keys.add(dkey)
+                batch_records.append(rec)
 
         try:
             await self._prepare_channel_state(full_verify=False)
@@ -2519,10 +2752,19 @@ class GrabberManager:
 
                 if await self.is_in_channel(query=query_text):
                     self.progress["skipped"] += 1
-                    await self._notify_admin(
-                        f"⏭ [{idx}/{len(titles)}] Пропущено (уже есть в канале): <b>{html.escape(query_text)}</b>",
-                        parse_mode="html",
-                    )
+                    existing_rec = await self.get_existing_export_record(query=query_text)
+                    if existing_rec:
+                        _add_batch_record(existing_rec)
+                        await self._notify_admin(
+                            f"⏭ [{idx}/{len(titles)}] Уже есть в канале (добавлен в файл): "
+                            f"<b>{html.escape(str(existing_rec.get('title') or query_text))}</b>",
+                            parse_mode="html",
+                        )
+                    else:
+                        await self._notify_admin(
+                            f"⏭ [{idx}/{len(titles)}] Пропущено (уже есть в канале): <b>{html.escape(query_text)}</b>",
+                            parse_mode="html",
+                        )
                     continue
 
                 await self._notify_admin(
@@ -2601,9 +2843,10 @@ class GrabberManager:
 
                         if res["status"] == "duplicate":
                             self.progress["skipped"] += 1
+                            _add_batch_record(res.get("record"))
                         else:
                             self.progress["processed"] += 1
-                            batch_records.append(res["record"])
+                            _add_batch_record(res["record"])
                         break
                     except GrabCancelled:
                         raise
@@ -2629,8 +2872,8 @@ class GrabberManager:
             await self._send_batch_bundle(batch_records, label="/grab")
             await self._notify_admin(
                 f"✅ <b>Импорт завершён!</b>\n"
-                f"• Добавлено: <code>{self.progress['processed']}</code>\n"
-                f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>\n"
+                f"• Добавлено новых: <code>{self.progress['processed']}</code>\n"
+                f"• Уже было в канале (добавлено в файл): <code>{self.progress['skipped']}</code>\n"
                 f"• Не найдено у источника: <code>{self.progress['not_found']}</code>\n"
                 f"• Ошибок: <code>{self.progress['failed']}</code>\n"
                 f"• Общий файл всей базы: /export",
@@ -2641,7 +2884,7 @@ class GrabberManager:
             await self._notify_admin(
                 f"🛑 <b>Импорт прерван по команде /stop_grab.</b>\n"
                 f"• Успешно добавлено до остановки: <code>{self.progress['processed']}</code>\n"
-                f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>",
+                f"• Уже было в канале (добавлено в файл): <code>{self.progress['skipped']}</code>",
                 parse_mode="html",
             )
         except Exception as e:
@@ -2664,6 +2907,16 @@ class GrabberManager:
             "failed": 0,
         }
         batch_records: list[dict[str, Any]] = []
+        seen_batch_keys: set[str] = set()
+
+        def _add_batch_record(rec: dict[str, Any] | None) -> None:
+            if not rec:
+                return
+            dkey = self._record_dedupe_key(rec)
+            if dkey not in seen_batch_keys:
+                seen_batch_keys.add(dkey)
+                batch_records.append(rec)
+
         try:
             await self._prepare_channel_state(full_verify=False)
             matched = await self._query_inline_filtered(query_text, limit=10)
@@ -2690,10 +2943,19 @@ class GrabberManager:
 
                 if await self.is_in_channel(title=item_title):
                     self.progress["skipped"] += 1
-                    await self._notify_admin(
-                        f"⏭ [{idx}/{len(matched)}] Пропущено (уже есть в канале): <b>{html.escape(item_title)}</b>",
-                        parse_mode="html",
-                    )
+                    existing_rec = await self.get_existing_export_record(title=item_title)
+                    if existing_rec:
+                        _add_batch_record(existing_rec)
+                        await self._notify_admin(
+                            f"⏭ [{idx}/{len(matched)}] Уже есть в канале (добавлен в файл): "
+                            f"<b>{html.escape(str(existing_rec.get('title') or item_title))}</b>",
+                            parse_mode="html",
+                        )
+                    else:
+                        await self._notify_admin(
+                            f"⏭ [{idx}/{len(matched)}] Пропущено (уже есть в канале): <b>{html.escape(item_title)}</b>",
+                            parse_mode="html",
+                        )
                     continue
 
                 for _attempt in range(5):
@@ -2701,9 +2963,10 @@ class GrabberManager:
                         res = await self._process_inline_result(item_title, inline_res, send_report=False)
                         if res["status"] == "duplicate":
                             self.progress["skipped"] += 1
+                            _add_batch_record(res.get("record"))
                         else:
                             self.progress["processed"] += 1
-                            batch_records.append(res["record"])
+                            _add_batch_record(res["record"])
                         break
                     except GrabCancelled:
                         raise
@@ -2726,8 +2989,8 @@ class GrabberManager:
             await self._notify_admin(
                 f"✅ <b>Импорт /grab_all завершён!</b>\n"
                 f"• Запрос: <code>{html.escape(query_text)}</code>\n"
-                f"• Добавлено: <code>{self.progress['processed']}</code>\n"
-                f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>\n"
+                f"• Добавлено новых: <code>{self.progress['processed']}</code>\n"
+                f"• Уже было в канале (добавлено в файл): <code>{self.progress['skipped']}</code>\n"
                 f"• Ошибок: <code>{self.progress['failed']}</code>",
                 parse_mode="html",
             )
@@ -2736,7 +2999,7 @@ class GrabberManager:
             await self._notify_admin(
                 f"🛑 <b>Импорт /grab_all прерван по команде /stop_grab.</b>\n"
                 f"• Добавлено до остановки: <code>{self.progress['processed']}</code>\n"
-                f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>",
+                f"• Уже было в канале (добавлено в файл): <code>{self.progress['skipped']}</code>",
                 parse_mode="html",
             )
         except Exception as e:
