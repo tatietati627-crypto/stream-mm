@@ -102,6 +102,15 @@ def _title_match_key(text: str) -> str:
     return _normalize_key(no_year or base)
 
 
+CATEGORY_TO_TOPIC: dict[str, str] = {
+    "Фильм": "Фильмы",
+    "Сериал": "Сериалы",
+    "Мультфильм": "Мультфильмы",
+    "Аниме": "Аниме",
+    "Постеры": "Постеры",
+}
+
+
 def _safe_filename(text: str) -> str:
     cleaned = re.sub(r'[\\/:*?"<>|\r\n]+', "_", (text or "").strip())
     cleaned = re.sub(r"\s+", "_", cleaned).strip("._")
@@ -364,11 +373,15 @@ class GrabberManager:
         get_file_info_fn: Callable[[Any], tuple[str, int, str]],
         human_readable_size_fn: Callable[[int], str],
         upsert_catalog_fn: Callable[..., None],
-        catalog: dict[int, dict[str, Any]] | None = None,
-        verify_channel_ids_fn: Callable[[list[int]], Coroutine[Any, Any, tuple[set[int], set[int]]]] | None = None,
+        catalog: dict[str, dict[str, Any]] | None = None,
+        verify_channel_ids_fn: Callable[[list[str]], Coroutine[Any, Any, tuple[set[str], set[str]]]] | None = None,
         sync_channel_fn: Callable[[], Coroutine[Any, Any, int]] | None = None,
         sync_tail_fn: Callable[[], Coroutine[Any, Any, int]] | None = None,
         await_startup_sync_fn: Callable[[], Coroutine[Any, Any, None]] | None = None,
+        forum_group: int | None = None,
+        forum_id_prefix: str = "g",
+        ensure_topic_fn: Callable[[str], Coroutine[Any, Any, int | None]] | None = None,
+        invalidate_topic_fn: Callable[[str], None] | None = None,
     ) -> None:
         self.bot = bot
         self.user_client = user_client
@@ -380,16 +393,20 @@ class GrabberManager:
         self.imgbb_api_key = imgbb_api_key.strip()
         self.fqdn = fqdn.rstrip("/")
         self.id_prefix = id_prefix
+        self.forum_group = forum_group
+        self.forum_id_prefix = (forum_id_prefix or "g").strip() or "g"
         self.kinopoisk = kinopoisk
         self.send_poster_to_bin = send_poster_to_bin
         self.get_file_info = get_file_info_fn
         self.human_readable_size = human_readable_size_fn
         self.upsert_catalog = upsert_catalog_fn
-        self.catalog: dict[int, dict[str, Any]] = catalog if catalog is not None else {}
+        self.catalog: dict[str, dict[str, Any]] = catalog if catalog is not None else {}
         self.verify_channel_ids = verify_channel_ids_fn
         self.sync_channel = sync_channel_fn
         self.sync_tail = sync_tail_fn
         self.await_startup_sync = await_startup_sync_fn
+        self.ensure_topic = ensure_topic_fn
+        self.invalidate_topic = invalidate_topic_fn
 
         self.current_task: asyncio.Task | None = None
         self.stop_event = asyncio.Event()
@@ -507,6 +524,44 @@ class GrabberManager:
         except Exception as e:
             logger.warning(f"Failed to save {EXPORT_FILE}: {e}")
 
+    def _active_storage(self) -> str:
+        return "forum" if self.forum_group else "bin"
+
+    def _active_chat(self) -> int:
+        return self.forum_group if self.forum_group else self.bin_channel
+
+    def _active_prefix(self) -> str:
+        return self.forum_id_prefix if self.forum_group else self.id_prefix
+
+    def _build_stream_url(self, storage: str, msg_id: int) -> str:
+        if storage == "forum":
+            return f"{self.fqdn}/stream/{self.forum_id_prefix}{int(msg_id)}"
+        return f"{self.fqdn}/stream/{int(msg_id)}"
+
+    def _extract_storage_from_url(self, url: str) -> tuple[str, int] | None:
+        m = re.search(r"/(?:stream|watch)/([^\s/?#]+)", str(url or ""))
+        if not m:
+            return None
+        token = re.sub(r"\.(?:mp4|m4v|mov|webm|mkv)$", "", m.group(1).strip(), flags=re.IGNORECASE)
+        if not token or token.lower().startswith("kp"):
+            return None
+        f_pref = self.forum_id_prefix.lower()
+        b_pref = self.id_prefix.lower()
+        low = token.lower()
+        if f_pref and f_pref != b_pref and low.startswith(f_pref) and token[len(f_pref):].isdigit():
+            return "forum", int(token[len(f_pref):])
+        if b_pref and low.startswith(b_pref) and token[len(b_pref):].isdigit():
+            return "bin", int(token[len(b_pref):])
+        if token.isdigit():
+            return "bin", int(token)
+        return None
+
+    def _extract_storage_key_from_url(self, url: str) -> str | None:
+        parsed = self._extract_storage_from_url(url)
+        if not parsed:
+            return None
+        return f"{parsed[0]}:{parsed[1]}"
+
     def _entry_matches(
         self,
         *,
@@ -536,25 +591,25 @@ class GrabberManager:
                     return True
         return False
 
-    def _find_candidate_msg_ids(
+    def _find_candidate_storage_keys(
         self,
         *,
         query: str = "",
         title: str = "",
         kp_id: int | None = None,
-    ) -> list[int]:
+    ) -> list[str]:
         target_kp = int(kp_id) if kp_id else (parse_kp_id(query) or parse_kp_id(title))
         text_queries = [s for s in (title, query) if s and parse_kp_id(s) is None]
 
-        found: set[int] = set()
-        for mid, item in self.catalog.items():
+        found: set[str] = set()
+        for s_key, item in self.catalog.items():
             if self._entry_matches(
                 entry_title=str(item.get("title") or ""),
                 entry_kp_id=item.get("kp_id"),
                 target_kp=target_kp,
                 queries=text_queries,
             ):
-                found.add(int(mid))
+                found.add(str(s_key))
 
         for rec in self.export_records:
             if self._entry_matches(
@@ -565,9 +620,9 @@ class GrabberManager:
             ):
                 for s in rec.get("seasons") or []:
                     for ep in s.get("episodes") or []:
-                        m = re.search(r"/stream/(\d+)", str(ep.get("url") or ""))
-                        if m:
-                            found.add(int(m.group(1)))
+                        s_key = self._extract_storage_key_from_url(str(ep.get("url") or ""))
+                        if s_key:
+                            found.add(s_key)
 
         return sorted(found)
 
@@ -578,16 +633,16 @@ class GrabberManager:
         title: str = "",
         kp_id: int | None = None,
     ) -> bool:
-        """Check whether a movie/series actually exists right now in BIN_CHANNEL."""
-        candidate_ids = self._find_candidate_msg_ids(query=query, title=title, kp_id=kp_id)
-        if not candidate_ids:
+        """Check whether a movie/series actually exists right now in BIN_CHANNEL or FORUM_GROUP."""
+        candidate_keys = self._find_candidate_storage_keys(query=query, title=title, kp_id=kp_id)
+        if not candidate_keys:
             return False
 
         if self.verify_channel_ids is not None:
-            live_ids, _ = await self.verify_channel_ids(candidate_ids)
-            return bool(live_ids)
+            live_keys, _ = await self.verify_channel_ids(candidate_keys)
+            return bool(live_keys)
 
-        return any(mid in self.catalog for mid in candidate_ids)
+        return any(k in self.catalog for k in candidate_keys)
 
     def get_live_kp_ids(self) -> set[int]:
         return {
@@ -615,9 +670,9 @@ class GrabberManager:
         elif self.sync_tail is not None:
             await self.sync_tail()
 
-    def prune_dead_msg_ids(self, dead_ids: set[int]) -> None:
-        """Remove deleted BIN_CHANNEL message IDs from export_records and grabbed.json."""
-        if not dead_ids:
+    def prune_dead_msg_ids(self, dead_keys: set[str]) -> None:
+        """Remove deleted storage keys from export_records and grabbed.json."""
+        if not dead_keys:
             return
         export_changed = False
         kept_records: list[dict[str, Any]] = []
@@ -629,8 +684,8 @@ class GrabberManager:
             for s in rec.get("seasons") or []:
                 new_eps: list[dict[str, Any]] = []
                 for ep in s.get("episodes") or []:
-                    m = re.search(r"/stream/(\d+)", str(ep.get("url") or ""))
-                    if m and int(m.group(1)) in dead_ids:
+                    s_key = self._extract_storage_key_from_url(str(ep.get("url") or ""))
+                    if s_key and s_key in dead_keys:
                         rec_had_dead = True
                         export_changed = True
                     else:
@@ -657,9 +712,9 @@ class GrabberManager:
         for title_val, kp_val in removed_entries:
             self.unmark_grabbed(title=title_val, kp_id=kp_val)
 
-    def prune_against_catalog(self, catalog: dict[int, dict[str, Any]]) -> None:
-        """Synchronize grabbed.json and grabbed_export.json so deleted BIN_CHANNEL entries are removed."""
-        live_msg_ids = {int(mid) for mid in catalog.keys()}
+    def prune_against_catalog(self, catalog: dict[str, dict[str, Any]]) -> None:
+        """Synchronize grabbed.json and grabbed_export.json so deleted BIN_CHANNEL / FORUM_GROUP entries are removed."""
+        live_storage_keys = {str(k) for k in catalog.keys()}
         live_kp_ids = {
             int(item["kp_id"])
             for item in catalog.values()
@@ -680,10 +735,10 @@ class GrabberManager:
             for s in rec.get("seasons") or []:
                 new_eps: list[dict[str, Any]] = []
                 for ep in s.get("episodes") or []:
-                    m = re.search(r"/stream/(\d+)", str(ep.get("url") or ""))
-                    if m:
+                    s_key = self._extract_storage_key_from_url(str(ep.get("url") or ""))
+                    if s_key:
                         had_any_url = True
-                        if int(m.group(1)) in live_msg_ids:
+                        if s_key in live_storage_keys:
                             new_eps.append(ep)
                         else:
                             export_changed = True
@@ -742,12 +797,12 @@ class GrabberManager:
             self._save_grabbed()
 
     def is_duplicate(self, text: str) -> bool:
-        return bool(self._find_candidate_msg_ids(query=text, title=text))
+        return bool(self._find_candidate_storage_keys(query=text, title=text))
 
     def is_duplicate_kp(self, kp_id: int | None) -> bool:
         if not kp_id:
             return False
-        return bool(self._find_candidate_msg_ids(kp_id=kp_id))
+        return bool(self._find_candidate_storage_keys(kp_id=kp_id))
 
     def mark_grabbed(
         self,
@@ -861,14 +916,18 @@ class GrabberManager:
             return False
 
         seasons_map: dict[int, dict[int, str]] = {}
-        for item in sorted(catalog_items, key=lambda x: int(x.get("id") or 0)):
+        for item in sorted(
+            catalog_items,
+            key=lambda x: (0 if (x.get("storage") or "bin") == "bin" else 1, int(x.get("id") or 0)),
+        ):
             mid = int(item.get("id") or 0)
             if not mid:
                 continue
+            storage = str(item.get("storage") or "bin")
             s_val, e_val = _parse_se_from_text(str(item.get("title") or ""), allow_nxnn=False)
             s_num = s_val or 1
             e_num = e_val or 1
-            seasons_map.setdefault(s_num, {})[e_num] = f"{self.fqdn}/stream/{mid}"
+            seasons_map.setdefault(s_num, {})[e_num] = self._build_stream_url(storage, mid)
 
         if not seasons_map:
             return False
@@ -1424,21 +1483,42 @@ class GrabberManager:
         *,
         kp_id: int | None = None,
         poster_url: str = "",
-    ) -> tuple[int, str]:
+        category: str = "Фильм",
+    ) -> tuple[int, str, str]:
         if not _has_video_media(msg):
             raise RuntimeError("Сообщение не содержит видео/документ для выгрузки.")
+
+        target_storage = self._active_storage()
+        target_chat = self._active_chat()
+        target_prefix = self._active_prefix()
+        topic_name = CATEGORY_TO_TOPIC.get(category, "Фильмы")
+        topic_id: int | None = None
+        if target_storage == "forum" and self.ensure_topic is not None:
+            topic_id = await self.ensure_topic(topic_name)
 
         escaped_title = html.escape(display_title)
         bin_msg = None
 
+        async def _send_via_client(client: TelegramClient, media_obj: Any, tid: int | None) -> Any:
+            kwargs: dict[str, Any] = {"file": media_obj, "caption": f"🎬 {display_title}"}
+            if tid:
+                kwargs["reply_to"] = tid
+            return await self._call_with_flood_wait(lambda: client.send_file(target_chat, **kwargs))
+
         try:
-            bin_msg = await self._call_with_flood_wait(
-                lambda: self.user_client.send_file(
-                    self.bin_channel,
-                    file=msg.media,
-                    caption=f"🎬 {display_title}",
-                )
-            )
+            try:
+                bin_msg = await _send_via_client(self.user_client, msg.media, topic_id)
+            except Exception as send_err:
+                if target_storage == "forum" and topic_id and any(
+                    tok in str(send_err).upper() for tok in ("TOPIC", "REPLY", "MESSAGE_ID_INVALID")
+                ):
+                    if self.invalidate_topic is not None:
+                        self.invalidate_topic(topic_name)
+                    if self.ensure_topic is not None:
+                        topic_id = await self.ensure_topic(topic_name)
+                    bin_msg = await _send_via_client(self.user_client, msg.media, topic_id)
+                else:
+                    raise
         except (
             ChatWriteForbiddenError,
             ChannelPrivateError,
@@ -1446,14 +1526,20 @@ class GrabberManager:
             UserNotParticipantError,
         ) as perm_err:
             logger.info(
-                f"user_client cannot post directly to BIN_CHANNEL ({perm_err}); "
+                f"user_client cannot post directly to {target_storage.upper()} ({perm_err}); "
                 f"relaying via main bot @{self._bot_username}"
             )
-            bin_msg = await self._relay_to_bin_via_bot(msg, display_title)
+            bin_msg = await self._relay_to_bin_via_bot(
+                msg,
+                display_title,
+                target_chat=target_chat,
+                topic_name=topic_name if target_storage == "forum" else None,
+                topic_id=topic_id,
+            )
 
         msg_id = bin_msg.id
-        code_id = f"{self.id_prefix}{msg_id}"
-        stream_url = f"{self.fqdn}/stream/{msg_id}"
+        code_id = f"{target_prefix}{msg_id}"
+        stream_url = self._build_stream_url(target_storage, msg_id)
         _, file_size, _ = self.get_file_info(bin_msg)
         self.upsert_catalog(
             msg_id,
@@ -1461,6 +1547,7 @@ class GrabberManager:
             self.human_readable_size(file_size),
             kp_id=kp_id,
             poster_url=poster_url,
+            storage=target_storage,
         )
 
         caption_lines = [
@@ -1478,7 +1565,7 @@ class GrabberManager:
         try:
             await self._call_with_flood_wait(
                 lambda: self.bot.edit_message(
-                    self.bin_channel,
+                    target_chat,
                     msg_id,
                     bin_caption,
                     parse_mode="html",
@@ -1486,18 +1573,27 @@ class GrabberManager:
                 )
             )
         except Exception as edit_err:
-            logger.warning(f"bot.edit_message failed for {msg_id}, trying bin_msg.edit: {edit_err}")
+            logger.warning(f"bot.edit_message failed for {target_storage}:{msg_id}, trying bin_msg.edit: {edit_err}")
             try:
                 await bin_msg.edit(bin_caption, parse_mode="html", link_preview=False)
             except Exception as inner_err:
-                logger.warning(f"Could not edit BIN_CHANNEL caption for {msg_id}: {inner_err}")
+                logger.warning(f"Could not edit caption for {target_storage}:{msg_id}: {inner_err}")
 
-        return msg_id, stream_url
+        return msg_id, stream_url, code_id
 
-    async def _relay_to_bin_via_bot(self, msg: Any, display_title: str) -> Any:
+    async def _relay_to_bin_via_bot(
+        self,
+        msg: Any,
+        display_title: str,
+        *,
+        target_chat: int | None = None,
+        topic_name: str | None = None,
+        topic_id: int | None = None,
+    ) -> Any:
         if not self._bot_username:
-            raise RuntimeError("Main bot username is unknown; cannot relay media to BIN_CHANNEL.")
+            raise RuntimeError("Main bot username is unknown; cannot relay media to storage.")
 
+        dest_chat = target_chat or self._active_chat()
         async with self._relay_lock:
             loop = asyncio.get_running_loop()
             self._relay_future = loop.create_future()
@@ -1513,14 +1609,23 @@ class GrabberManager:
             finally:
                 self._relay_future = None
 
-        bin_msg = await self._call_with_flood_wait(
-            lambda: self.bot.send_file(
-                self.bin_channel,
-                file=relayed_msg.media,
-                caption=f"🎬 {display_title}",
-            )
-        )
-        return bin_msg
+        kwargs: dict[str, Any] = {"file": relayed_msg.media, "caption": f"🎬 {display_title}"}
+        if topic_id:
+            kwargs["reply_to"] = topic_id
+        try:
+            return await self._call_with_flood_wait(lambda: self.bot.send_file(dest_chat, **kwargs))
+        except Exception as send_err:
+            if topic_name and topic_id and any(
+                tok in str(send_err).upper() for tok in ("TOPIC", "REPLY", "MESSAGE_ID_INVALID")
+            ):
+                if self.invalidate_topic is not None:
+                    self.invalidate_topic(topic_name)
+                if self.ensure_topic is not None:
+                    new_tid = await self.ensure_topic(topic_name)
+                    if new_tid:
+                        kwargs["reply_to"] = new_tid
+                return await self._call_with_flood_wait(lambda: self.bot.send_file(dest_chat, **kwargs))
+            raise
 
     async def _publish_poster_to_channels(
         self,
@@ -1530,9 +1635,9 @@ class GrabberManager:
         kp_id: int | None,
         poster_url: str,
         poster_bytes: bytes | None,
-        first_msg_id: int,
+        first_code_id: str,
     ) -> None:
-        """Send poster photo + kp_id metadata once per title to BIN_CHANNEL (if enabled) and PUBLIC_CHANNEL."""
+        """Send poster photo + kp_id metadata once per title to FORUM_GROUP (Постеры topic) or BIN_CHANNEL, and PUBLIC_CHANNEL."""
         if not poster_url and not poster_bytes:
             return
 
@@ -1548,7 +1653,8 @@ class GrabberManager:
 
         escaped_title = html.escape(title)
         escaped_cat = html.escape(category)
-        code_id = f"{self.id_prefix}{first_msg_id}"
+        code_id = first_code_id
+        target_chat = self._active_chat()
 
         if self.send_poster_to_bin:
             bin_lines = [
@@ -1562,19 +1668,42 @@ class GrabberManager:
             if poster_url:
                 bin_lines.append(f"🔗 <b>Постер:</b> <code>{html.escape(poster_url)}</code>")
 
+            poster_topic_id: int | None = None
+            if self.forum_group and self.ensure_topic is not None:
+                poster_topic_id = await self.ensure_topic("Постеры")
+
             try:
+                send_kwargs: dict[str, Any] = {
+                    "file": _make_photo_input(),
+                    "caption": "\n".join(bin_lines),
+                    "parse_mode": "html",
+                }
+                if poster_topic_id:
+                    send_kwargs["reply_to"] = poster_topic_id
                 await self._call_with_flood_wait(
-                    lambda: self.bot.send_file(
-                        self.bin_channel,
-                        file=_make_photo_input(),
-                        caption="\n".join(bin_lines),
-                        parse_mode="html",
-                    )
+                    lambda: self.bot.send_file(target_chat, **send_kwargs)
                 )
             except Exception as e:
-                logger.warning(f"Failed to send poster to BIN_CHANNEL for '{title}': {e}")
+                if poster_topic_id and any(
+                    tok in str(e).upper() for tok in ("TOPIC", "REPLY", "MESSAGE_ID_INVALID")
+                ):
+                    try:
+                        if self.invalidate_topic is not None:
+                            self.invalidate_topic("Постеры")
+                        if self.ensure_topic is not None:
+                            new_tid = await self.ensure_topic("Постеры")
+                            if new_tid:
+                                send_kwargs["reply_to"] = new_tid
+                        send_kwargs["file"] = _make_photo_input()
+                        await self._call_with_flood_wait(
+                            lambda: self.bot.send_file(target_chat, **send_kwargs)
+                        )
+                    except Exception as inner_e:
+                        logger.warning(f"Failed to send poster to storage for '{title}': {inner_e}")
+                else:
+                    logger.warning(f"Failed to send poster to storage for '{title}': {e}")
 
-        if self.public_channel and self.public_channel != self.bin_channel:
+        if self.public_channel and self.public_channel != target_chat:
             pub_lines = [
                 f"🎬 <b>{escaped_title}</b>",
                 "",
@@ -1648,21 +1777,22 @@ class GrabberManager:
             if (has_fwd or has_season_btn)
             else title
         )
-        first_msg_id, first_url = await self._forward_media_to_bin(
+        first_msg_id, first_url, first_code_id = await self._forward_media_to_bin(
             msg,
             first_display,
             kp_id=kp_id,
             poster_url=poster_url,
+            category=category,
         )
 
-        # Publish poster photo + kp_id to BIN_CHANNEL / PUBLIC_CHANNEL once per title
+        # Publish poster photo + kp_id to FORUM_GROUP (Постеры) / BIN_CHANNEL and PUBLIC_CHANNEL once per title
         await self._publish_poster_to_channels(
             title=title,
             category=category,
             kp_id=kp_id,
             poster_url=poster_url,
             poster_bytes=poster_bytes,
-            first_msg_id=first_msg_id,
+            first_code_id=first_code_id,
         )
 
         seasons_map.setdefault(current_season, []).append({"number": episode_num, "url": first_url})
@@ -1719,11 +1849,12 @@ class GrabberManager:
                     episode_num += 1
 
                 ep_display = f"{title} — {current_season} сезон {episode_num} серия"
-                _, ep_url = await self._forward_media_to_bin(
+                _, ep_url, _ = await self._forward_media_to_bin(
                     msg,
                     ep_display,
                     kp_id=kp_id,
                     poster_url=poster_url,
+                    category=category,
                 )
                 seasons_map.setdefault(current_season, []).append({"number": episode_num, "url": ep_url})
 
@@ -1783,11 +1914,12 @@ class GrabberManager:
             current_season = parsed_s if parsed_s is not None else next_season
             episode_num = parsed_e if parsed_e is not None else 1
             ep_display = f"{title} — {current_season} сезон {episode_num} серия"
-            _, ep_url = await self._forward_media_to_bin(
+            _, ep_url, _ = await self._forward_media_to_bin(
                 msg,
                 ep_display,
                 kp_id=kp_id,
                 poster_url=poster_url,
+                category=category,
             )
             seasons_map.setdefault(current_season, []).append({"number": episode_num, "url": ep_url})
 
@@ -1868,13 +2000,13 @@ class GrabberManager:
             on_demand=on_demand,
         )
 
-    def resolve_kp_msg_id(
+    def resolve_kp_target(
         self,
         kp_id: int,
         season: int | None = None,
         episode: int | None = None,
-    ) -> int | None:
-        """Look up a BIN_CHANNEL msg_id for a given kp_id (and optional season/episode) in export_records."""
+    ) -> tuple[str, int] | None:
+        """Look up (storage, msg_id) for a given kp_id (and optional season/episode) in export_records."""
         target_season = season or 1
         target_episode = episode or 1
         for rec in reversed(self.export_records):
@@ -1904,27 +2036,36 @@ class GrabberManager:
             if not chosen_ep:
                 continue
 
-            url = str(chosen_ep.get("url") or "")
-            m = re.search(r"/stream/(\d+)", url)
-            if m:
-                return int(m.group(1))
+            parsed = self._extract_storage_from_url(str(chosen_ep.get("url") or ""))
+            if parsed:
+                return parsed
         return None
+
+    def resolve_kp_msg_id(
+        self,
+        kp_id: int,
+        season: int | None = None,
+        episode: int | None = None,
+    ) -> int | None:
+        target = self.resolve_kp_target(kp_id, season=season, episode=episode)
+        return target[1] if target else None
 
     async def grab_single_kp_on_demand(
         self,
         kp_id: int,
         season: int | None = None,
         episode: int | None = None,
-    ) -> int | None:
+    ) -> tuple[str, int] | None:
         """
         Safely fetch and store a kp_id on-demand when requested via /stream/kp{id},
         deduplicating concurrent browser/Range probe requests via a single-flight task.
         """
-        existing = self.resolve_kp_msg_id(kp_id, season=season, episode=episode)
+        existing = self.resolve_kp_target(kp_id, season=season, episode=episode)
         if existing:
+            s_key = f"{existing[0]}:{existing[1]}"
             if self.verify_channel_ids is not None:
-                live_ids, _ = await self.verify_channel_ids([existing])
-                if existing in live_ids:
+                live_keys, _ = await self.verify_channel_ids([s_key])
+                if s_key in live_keys:
                     return existing
             else:
                 return existing
@@ -1950,7 +2091,7 @@ class GrabberManager:
             if self._on_demand_tasks.get(kp_id) is task and task.done():
                 self._on_demand_tasks.pop(kp_id, None)
 
-    async def _do_on_demand_kp(self, kp_id: int) -> int | None:
+    async def _do_on_demand_kp(self, kp_id: int) -> tuple[str, int] | None:
         try:
             ok, _ = await self._ensure_ready()
             if not ok:
@@ -1981,7 +2122,7 @@ class GrabberManager:
                 send_report=False,
                 on_demand=True,
             )
-            return self.resolve_kp_msg_id(kp_id)
+            return self.resolve_kp_target(kp_id)
         except BotCheckRequiredError as bc_err:
             await self._notify_bot_check_on_demand(bc_err, context=f"kp{kp_id}")
             return None

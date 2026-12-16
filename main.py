@@ -16,6 +16,7 @@ import re
 import time
 from urllib.parse import quote
 
+import aiohttp
 from aiohttp import web
 from dotenv import load_dotenv
 from telethon import TelegramClient, events, Button
@@ -29,7 +30,9 @@ from telethon.tl.types import (
 )
 
 from grabber import (
+    CATEGORY_TO_TOPIC,
     GrabberManager,
+    _detect_category,
     _extract_document_filename,
     _normalize_key,
     _parse_se_from_text,
@@ -55,8 +58,10 @@ API_ID_RAW = os.environ.get("API_ID")
 API_HASH = os.environ.get("API_HASH")
 BOT_TOKEN = os.environ.get("BOT_TOKEN")
 BIN_CHANNEL_RAW = os.environ.get("BIN_CHANNEL")
+FORUM_GROUP_RAW = os.environ.get("FORUM_GROUP", "").strip()
 PUBLIC_CHANNEL_RAW = os.environ.get("PUBLIC_CHANNEL", "").strip()
 ID_PREFIX = os.environ.get("ID_PREFIX", "br").strip() or "br"
+FORUM_ID_PREFIX = os.environ.get("FORUM_ID_PREFIX", "g").strip() or "g"
 BRAND_FOOTER = os.environ.get("BRAND_FOOTER", "").strip()
 SITE_URL = os.environ.get("SITE_URL", "").strip()
 SESSION_STRING = os.environ.get("SESSION_STRING", "").strip()
@@ -103,6 +108,13 @@ except ValueError:
     logger.error(f"BIN_CHANNEL must be an integer (e.g. -1001234567890), got '{BIN_CHANNEL_RAW}'")
     sys.exit(1)
 
+FORUM_GROUP: int | None = None
+if FORUM_GROUP_RAW:
+    try:
+        FORUM_GROUP = parse_channel_id(FORUM_GROUP_RAW, "FORUM_GROUP")
+    except ValueError:
+        logger.warning(f"Invalid FORUM_GROUP '{FORUM_GROUP_RAW}', ignoring forum storage.")
+
 PUBLIC_CHANNEL = None
 if PUBLIC_CHANNEL_RAW:
     try:
@@ -110,12 +122,22 @@ if PUBLIC_CHANNEL_RAW:
     except ValueError:
         logger.warning(f"Invalid PUBLIC_CHANNEL '{PUBLIC_CHANNEL_RAW}', skipping public channel publishing.")
 
+if FORUM_GROUP and FORUM_ID_PREFIX.lower() == ID_PREFIX.lower():
+    logger.warning(
+        f"FORUM_ID_PREFIX ('{FORUM_ID_PREFIX}') matches ID_PREFIX ('{ID_PREFIX}'); "
+        "changing FORUM_ID_PREFIX to 'g' to prevent link collisions."
+    )
+    FORUM_ID_PREFIX = "g" if ID_PREFIX.lower() != "g" else "f"
+
 logger.info("Configuration Loaded:")
 logger.info(f"  FQDN: {FQDN}")
-logger.info(f"  BIN_CHANNEL: {BIN_CHANNEL}")
+logger.info(f"  BIN_CHANNEL: {BIN_CHANNEL} (legacy prefix={ID_PREFIX})")
+if FORUM_GROUP:
+    logger.info(f"  FORUM_GROUP: {FORUM_GROUP} (new uploads prefix={FORUM_ID_PREFIX})")
 if PUBLIC_CHANNEL:
     logger.info(f"  PUBLIC_CHANNEL: {PUBLIC_CHANNEL}")
 logger.info(f"  ID_PREFIX: {ID_PREFIX}")
+logger.info(f"  FORUM_ID_PREFIX: {FORUM_ID_PREFIX}")
 logger.info(f"  PORT: {PORT}")
 if SOURCE_BOT:
     logger.info(f"  SOURCE_BOT: @{SOURCE_BOT}")
@@ -265,22 +287,79 @@ def extract_clean_title(message, fallback_filename: str) -> str:
 KP_ID_TOKEN_RE = re.compile(r"^kp(\d+)$", re.IGNORECASE)
 KP_TEXT_RE = re.compile(r"\bkp(\d+)\b", re.IGNORECASE)
 
-def parse_message_id(raw_id: str) -> int:
+def make_storage_key(storage: str, msg_id: int) -> str:
+    st = "forum" if storage == "forum" else "bin"
+    return f"{st}:{int(msg_id)}"
+
+def parse_storage_token(raw_id: str) -> tuple[str, int]:
     """
-    Parse numeric message_id from URLs like /stream/200, /stream/200.mp4, or /stream/br200.
+    Parse (storage, message_id) from tokens like:
+      - 501 / 501.mp4 / br501 -> ('bin', 501)
+      - g12 / g12.mp4        -> ('forum', 12)
     """
     value = raw_id.strip()
     value = re.sub(r"\.(?:mp4|m4v|mov|webm|mkv)$", "", value, flags=re.IGNORECASE)
-    prefix = ID_PREFIX.lower()
-    if prefix and value.lower().startswith(prefix):
-        candidate = value[len(prefix):]
-        if candidate.isdigit():
-            return int(candidate)
-    return int(value)
+    low = value.lower()
+    f_pref = FORUM_ID_PREFIX.lower()
+    b_pref = ID_PREFIX.lower()
+    if f_pref and f_pref != b_pref and low.startswith(f_pref):
+        candidate = value[len(f_pref):]
+        if candidate.isdigit() and int(candidate) > 0:
+            return "forum", int(candidate)
+    if b_pref and low.startswith(b_pref):
+        candidate = value[len(b_pref):]
+        if candidate.isdigit() and int(candidate) > 0:
+            return "bin", int(candidate)
+    if value.isdigit() and int(value) > 0:
+        return "bin", int(value)
+    raise ValueError(f"Invalid video ID token: {raw_id}")
+
+def parse_storage_key(key: str | int) -> tuple[str, int]:
+    if isinstance(key, int):
+        return "bin", key
+    s = str(key).strip()
+    if ":" in s:
+        st, mid_s = s.split(":", 1)
+        if st in ("bin", "forum") and mid_s.isdigit():
+            return st, int(mid_s)
+    return parse_storage_token(s)
+
+def get_chat_for_storage(storage: str) -> int:
+    if storage == "forum" and FORUM_GROUP:
+        return FORUM_GROUP
+    return BIN_CHANNEL
+
+def get_prefix_for_storage(storage: str) -> str:
+    return FORUM_ID_PREFIX if storage == "forum" else ID_PREFIX
+
+def build_code_id(storage: str, msg_id: int) -> str:
+    return f"{get_prefix_for_storage(storage)}{int(msg_id)}"
+
+def build_stream_path(storage: str, msg_id: int) -> str:
+    if storage == "forum":
+        return f"/stream/{FORUM_ID_PREFIX}{int(msg_id)}"
+    return f"/stream/{int(msg_id)}"
+
+def build_watch_path(storage: str, msg_id: int) -> str:
+    if storage == "forum":
+        return f"/watch/{FORUM_ID_PREFIX}{int(msg_id)}"
+    return f"/watch/{int(msg_id)}"
+
+def extract_storage_from_url(url: str) -> tuple[str, int] | None:
+    m = re.search(r"/(?:stream|watch)/([^\s/?#]+)", str(url or ""))
+    if not m:
+        return None
+    token = m.group(1).strip()
+    if parse_kp_token(token) is not None:
+        return None
+    try:
+        return parse_storage_token(token)
+    except ValueError:
+        return None
 
 def parse_kp_token(raw_id: str) -> int | None:
     """Extract numeric kp_id from tokens like kp5512084 or kp5512084.mp4."""
-    if ID_PREFIX.lower() == "kp":
+    if ID_PREFIX.lower() == "kp" or FORUM_ID_PREFIX.lower() == "kp":
         return None
     value = re.sub(r"\.(?:mp4|m4v|mov|webm|mkv)$", "", raw_id.strip(), flags=re.IGNORECASE)
     m = KP_ID_TOKEN_RE.match(value)
@@ -289,45 +368,71 @@ def parse_kp_token(raw_id: str) -> int | None:
 DISABLED_FILE = "disabled_ids.json"
 DISABLED_MARKER = "🚫 [DISABLED]"
 
-def load_disabled_ids() -> set[int]:
+def load_disabled_ids() -> set[str]:
+    result: set[str] = set()
     try:
         if os.path.exists(DISABLED_FILE):
             with open(DISABLED_FILE, "r", encoding="utf-8") as f:
-                return {int(x) for x in json.load(f)}
+                raw = json.load(f)
+            if isinstance(raw, list):
+                for x in raw:
+                    try:
+                        st, mid = parse_storage_key(x)
+                        result.add(make_storage_key(st, mid))
+                    except Exception:
+                        continue
     except Exception as e:
         logger.warning(f"Failed to load {DISABLED_FILE}: {e}")
-    return set()
+    return result
 
-def save_disabled_ids(ids: set[int]) -> None:
+def save_disabled_ids(ids: set[str]) -> None:
     try:
         with open(DISABLED_FILE, "w", encoding="utf-8") as f:
             json.dump(sorted(ids), f)
     except Exception as e:
         logger.warning(f"Failed to save {DISABLED_FILE}: {e}")
 
-DISABLED_IDS: set[int] = load_disabled_ids()
+DISABLED_IDS: set[str] = load_disabled_ids()
 
 CATALOG_FILE = "catalog.json"
 
-def load_catalog() -> dict[int, dict]:
+def load_catalog() -> dict[str, dict]:
+    result: dict[str, dict] = {}
     try:
         if os.path.exists(CATALOG_FILE):
             with open(CATALOG_FILE, "r", encoding="utf-8") as f:
                 raw = json.load(f)
-                return {int(k): v for k, v in raw.items()}
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if not isinstance(v, dict):
+                        continue
+                    try:
+                        st, mid = parse_storage_key(k)
+                    except Exception:
+                        raw_mid = v.get("id")
+                        if not raw_mid or not str(raw_mid).isdigit():
+                            continue
+                        st = "forum" if v.get("storage") == "forum" else "bin"
+                        mid = int(raw_mid)
+                    s_key = make_storage_key(st, mid)
+                    entry = dict(v)
+                    entry["id"] = mid
+                    entry["storage"] = st
+                    entry["code"] = entry.get("code") or build_code_id(st, mid)
+                    result[s_key] = entry
     except Exception as e:
         logger.warning(f"Failed to load {CATALOG_FILE}: {e}")
-    return {}
+    return result
 
-def save_catalog(catalog: dict[int, dict]) -> None:
+def save_catalog(catalog: dict[str, dict]) -> None:
     try:
         with open(CATALOG_FILE, "w", encoding="utf-8") as f:
-            json.dump({str(k): v for k, v in sorted(catalog.items())}, f, ensure_ascii=False, indent=2)
+            json.dump(dict(sorted(catalog.items())), f, ensure_ascii=False, indent=2)
     except Exception as e:
         logger.warning(f"Failed to save {CATALOG_FILE}: {e}")
 
-CATALOG: dict[int, dict] = load_catalog()
-KP_STREAM_INDEX: dict[int, int] = {}
+CATALOG: dict[str, dict] = load_catalog()
+KP_STREAM_INDEX: dict[int, str] = {}
 _sync_task: asyncio.Task | None = None
 BOT_USERNAME: str = ""
 BOT_SELF_ID: int | None = None
@@ -335,28 +440,219 @@ INLINE_SELECTION_CACHE: dict[tuple[int, str], dict] = {}
 DELIVERED_INLINE_CACHE: dict[tuple[int, str], float] = {}
 POSTER_TEXT_RE = re.compile(r"🖼\s*Постер:\s*(https?://\S+)", re.IGNORECASE)
 
+# ------------------------------------------------------------------------------
+# Forum Group Topic Management (Auto-creating & caching category topics)
+# ------------------------------------------------------------------------------
+FORUM_TOPICS_FILE = "forum_topics.json"
+DEFAULT_FORUM_TOPICS = ("Фильмы", "Сериалы", "Мультфильмы", "Аниме", "Постеры")
+_forum_topic_lock = asyncio.Lock()
+_forum_topics_scanned = False
+
+def load_forum_topics() -> dict[str, int]:
+    if not FORUM_GROUP:
+        return {}
+    try:
+        if os.path.exists(FORUM_TOPICS_FILE):
+            with open(FORUM_TOPICS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and data.get("chat_id") == FORUM_GROUP:
+                topics = data.get("topics") or {}
+                return {
+                    str(k): int(v)
+                    for k, v in topics.items()
+                    if str(k).strip() and str(v).isdigit()
+                }
+    except Exception as e:
+        logger.warning(f"Failed to load {FORUM_TOPICS_FILE}: {e}")
+    return {}
+
+def save_forum_topics(topics: dict[str, int] | None = None) -> None:
+    if not FORUM_GROUP:
+        return
+    try:
+        payload = {
+            "chat_id": FORUM_GROUP,
+            "topics": topics if topics is not None else FORUM_TOPICS,
+        }
+        with open(FORUM_TOPICS_FILE, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        logger.warning(f"Failed to save {FORUM_TOPICS_FILE}: {e}")
+
+FORUM_TOPICS: dict[str, int] = load_forum_topics()
+
+def invalidate_forum_topic(topic_name: str) -> None:
+    if FORUM_TOPICS.pop(topic_name, None) is not None:
+        save_forum_topics()
+
+async def _create_forum_topic_api(title: str) -> int | None:
+    if not FORUM_GROUP:
+        return None
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/createForumTopic"
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                url,
+                json={"chat_id": FORUM_GROUP, "name": title[:128]},
+                timeout=aiohttp.ClientTimeout(total=15),
+            ) as resp:
+                data = await resp.json(content_type=None)
+                if resp.status == 200 and data.get("ok"):
+                    tid = int((data.get("result") or {}).get("message_thread_id") or 0)
+                    if tid > 0:
+                        logger.info(f"Created forum topic '{title}' (thread_id={tid}) in {FORUM_GROUP}")
+                        return tid
+                logger.warning(f"createForumTopic '{title}' failed ({resp.status}): {data}")
+    except Exception as e:
+        logger.warning(f"createForumTopic '{title}' request error: {e}")
+    return None
+
+async def discover_forum_topics_from_group() -> dict[str, int]:
+    """Scan FORUM_GROUP service messages to discover existing topics and drop deleted ones."""
+    global _forum_topics_scanned
+    if not FORUM_GROUP:
+        return {}
+
+    max_topic_id = max(list(FORUM_TOPICS.values()) + [0])
+    current_start = 1
+    batch_size = 100
+    empty_batches = 0
+    found: dict[str, int] = {}
+    scan_ok = True
+
+    while True:
+        batch_end = current_start + batch_size
+        try:
+            messages = await bot.get_messages(FORUM_GROUP, ids=list(range(current_start, batch_end)))
+        except FloodWaitError as e:
+            await asyncio.sleep(e.seconds + 1)
+            continue
+        except Exception as e:
+            logger.warning(f"Error scanning FORUM_GROUP topics ({current_start}-{batch_end - 1}): {e}")
+            scan_ok = False
+            break
+
+        found_in_batch = False
+        for msg in messages:
+            if not msg:
+                continue
+            found_in_batch = True
+            action = getattr(msg, "action", None)
+            if action is not None and type(action).__name__ == "MessageActionTopicCreate":
+                t_title = (getattr(action, "title", None) or "").strip()
+                if t_title:
+                    found[t_title] = int(msg.id)
+
+        if found_in_batch:
+            empty_batches = 0
+        else:
+            empty_batches += 1
+            if current_start > max_topic_id and empty_batches >= 2:
+                break
+        current_start = batch_end
+        await asyncio.sleep(0.05)
+
+    if scan_ok:
+        FORUM_TOPICS.clear()
+        FORUM_TOPICS.update(found)
+        save_forum_topics()
+        _forum_topics_scanned = True
+    return dict(FORUM_TOPICS)
+
+async def ensure_forum_topic(topic_name: str) -> int | None:
+    """Return thread_id for a category topic in FORUM_GROUP, creating it if missing."""
+    if not FORUM_GROUP:
+        return None
+    normalized = CATEGORY_TO_TOPIC.get(topic_name, topic_name)
+    async with _forum_topic_lock:
+        if not _forum_topics_scanned:
+            await discover_forum_topics_from_group()
+        tid = FORUM_TOPICS.get(normalized)
+        if tid:
+            try:
+                check_msg = await bot.get_messages(FORUM_GROUP, ids=tid)
+                if check_msg is not None:
+                    return tid
+            except Exception:
+                pass
+            FORUM_TOPICS.pop(normalized, None)
+        new_tid = await _create_forum_topic_api(normalized)
+        if new_tid:
+            FORUM_TOPICS[normalized] = new_tid
+            save_forum_topics()
+        return new_tid
+
+async def ensure_all_forum_topics() -> dict[str, int]:
+    """Ensure all standard category topics exist in FORUM_GROUP."""
+    if not FORUM_GROUP:
+        return {}
+    await discover_forum_topics_from_group()
+    for t_name in DEFAULT_FORUM_TOPICS:
+        await ensure_forum_topic(t_name)
+    return dict(FORUM_TOPICS)
+
+async def send_file_to_forum_topic(
+    file_obj,
+    *,
+    caption: str,
+    topic_name: str,
+    parse_mode: str | None = None,
+    link_preview: bool = False,
+):
+    """Send file into FORUM_GROUP inside the specified topic, recreating topic if deleted."""
+    if not FORUM_GROUP:
+        return await bot.send_file(
+            BIN_CHANNEL,
+            file=file_obj,
+            caption=caption,
+            parse_mode=parse_mode,
+            link_preview=link_preview,
+        )
+    tid = await ensure_forum_topic(topic_name)
+    kwargs: dict = {"file": file_obj, "caption": caption, "link_preview": link_preview}
+    if parse_mode:
+        kwargs["parse_mode"] = parse_mode
+    if tid:
+        kwargs["reply_to"] = tid
+    try:
+        return await bot.send_file(FORUM_GROUP, **kwargs)
+    except Exception as send_err:
+        if tid and any(tok in str(send_err).upper() for tok in ("TOPIC", "REPLY", "MESSAGE_ID_INVALID")):
+            invalidate_forum_topic(topic_name)
+            new_tid = await ensure_forum_topic(topic_name)
+            if new_tid:
+                kwargs["reply_to"] = new_tid
+            else:
+                kwargs.pop("reply_to", None)
+            return await bot.send_file(FORUM_GROUP, **kwargs)
+        raise
+
 def upsert_catalog_entry(
     msg_id: int,
     title: str,
     size_str: str,
     kp_id: int | None = None,
     poster_url: str = "",
+    storage: str = "bin",
 ) -> None:
-    prev = CATALOG.get(msg_id) or {}
+    st = "forum" if (storage == "forum" and FORUM_GROUP) else "bin"
+    s_key = make_storage_key(st, msg_id)
+    prev = CATALOG.get(s_key) or {}
     entry: dict = {
-        "id": msg_id,
-        "code": f"{ID_PREFIX}{msg_id}",
+        "id": int(msg_id),
+        "storage": st,
+        "code": build_code_id(st, msg_id),
         "title": title,
         "size": size_str,
     }
     resolved_kp = int(kp_id) if kp_id else prev.get("kp_id")
     if resolved_kp:
         entry["kp_id"] = int(resolved_kp)
-        KP_STREAM_INDEX.setdefault(int(resolved_kp), msg_id)
+        KP_STREAM_INDEX.setdefault(int(resolved_kp), s_key)
     resolved_poster = (poster_url or prev.get("poster") or "").strip()
     if resolved_poster:
         entry["poster"] = resolved_poster
-    CATALOG[msg_id] = entry
+    CATALOG[s_key] = entry
     save_catalog(CATALOG)
 
 kinopoisk_client = KinopoiskClient(KINOPOISK_API_KEY, provider=KINOPOISK_API_PROVIDER)
@@ -378,23 +674,27 @@ grabber = GrabberManager(
     human_readable_size_fn=human_readable_size,
     upsert_catalog_fn=upsert_catalog_entry,
     catalog=CATALOG,
+    forum_group=FORUM_GROUP,
+    forum_id_prefix=FORUM_ID_PREFIX,
+    ensure_topic_fn=ensure_forum_topic,
+    invalidate_topic_fn=invalidate_forum_topic,
 )
 
-def _extract_msg_ids_from_export_record(rec: dict) -> list[int]:
-    ids: list[int] = []
+def _extract_storage_keys_from_export_record(rec: dict) -> list[str]:
+    keys: list[str] = []
     for s in rec.get("seasons") or []:
         for ep in s.get("episodes") or []:
-            m = re.search(r"/stream/(\d+)", str(ep.get("url") or ""))
-            if m:
-                ids.append(int(m.group(1)))
-    return ids
+            s_key = grabber._extract_storage_key_from_url(str(ep.get("url") or ""))
+            if s_key:
+                keys.append(s_key)
+    return keys
 
 def rebuild_kp_stream_index() -> None:
     KP_STREAM_INDEX.clear()
-    for mid, item in sorted(CATALOG.items()):
+    for s_key, item in sorted(CATALOG.items()):
         kid = item.get("kp_id")
         if kid and str(kid).isdigit():
-            KP_STREAM_INDEX.setdefault(int(kid), int(mid))
+            KP_STREAM_INDEX.setdefault(int(kid), s_key)
     for rec in grabber.export_records:
         kid = rec.get("kp_id")
         if not kid or not str(kid).isdigit():
@@ -402,25 +702,31 @@ def rebuild_kp_stream_index() -> None:
         kid_int = int(kid)
         if kid_int in KP_STREAM_INDEX:
             continue
-        mid = grabber.resolve_kp_msg_id(kid_int)
-        if mid and mid in CATALOG:
-            KP_STREAM_INDEX[kid_int] = mid
+        target = grabber.resolve_kp_target(kid_int)
+        if target:
+            s_key = make_storage_key(*target)
+            if s_key in CATALOG:
+                KP_STREAM_INDEX[kid_int] = s_key
 
 rebuild_kp_stream_index()
 
 def build_watch_url(item: dict) -> str:
+    storage = item.get("storage") or "bin"
+    mid = int(item["id"])
+    code = item.get("code") or build_code_id(storage, mid)
+    stream_token = f"{FORUM_ID_PREFIX}{mid}" if storage == "forum" else str(mid)
     if SITE_URL:
         if "{query}" in SITE_URL:
             return SITE_URL.replace("{query}", quote(item["title"]))
         if "{code}" in SITE_URL:
-            return SITE_URL.replace("{code}", quote(item["code"]))
+            return SITE_URL.replace("{code}", quote(code))
         if "{id}" in SITE_URL:
-            return SITE_URL.replace("{id}", str(item["id"]))
+            return SITE_URL.replace("{id}", quote(stream_token))
         sep = "&" if "?" in SITE_URL else "?"
         return f"{SITE_URL.rstrip('/')}{sep}q={quote(item['title'])}"
-    return f"{FQDN}/watch/{item['id']}"
+    return f"{FQDN}{build_watch_path(storage, mid)}"
 
-def _build_catalog_entry_from_msg(msg, file_name: str, file_size: int) -> dict:
+def _build_catalog_entry_from_msg(msg, file_name: str, file_size: int, storage: str = "bin") -> dict:
     clean_title = extract_clean_title(msg, file_name)
     kp_match = KP_TEXT_RE.search(msg.raw_text or "")
     kp_id = int(kp_match.group(1)) if kp_match else None
@@ -428,7 +734,8 @@ def _build_catalog_entry_from_msg(msg, file_name: str, file_size: int) -> dict:
     poster_url = poster_match.group(1).strip() if poster_match else ""
     entry: dict = {
         "id": msg.id,
-        "code": f"{ID_PREFIX}{msg.id}",
+        "storage": storage,
+        "code": build_code_id(storage, msg.id),
         "title": clean_title,
         "size": human_readable_size(file_size),
     }
@@ -438,68 +745,83 @@ def _build_catalog_entry_from_msg(msg, file_name: str, file_size: int) -> dict:
         entry["poster"] = poster_url
     return entry
 
-async def verify_catalog_ids_in_channel(msg_ids: list[int]) -> tuple[set[int], set[int]]:
+async def verify_catalog_ids_in_channel(storage_keys: list[str]) -> tuple[set[str], set[str]]:
     """
-    Verify directly against BIN_CHANNEL which message IDs still exist as valid videos.
+    Verify directly against BIN_CHANNEL and FORUM_GROUP which storage keys still exist as valid videos.
     Automatically prunes deleted message IDs from CATALOG, DISABLED_IDS, grabbed_export.json, and grabbed.json.
     """
-    unique_ids = sorted({int(m) for m in msg_ids if int(m) > 0})
-    if not unique_ids:
-        return set(), set()
+    by_storage: dict[str, set[int]] = {"bin": set(), "forum": set()}
+    for raw_key in storage_keys:
+        try:
+            st, mid = parse_storage_key(raw_key)
+            if mid > 0:
+                by_storage[st].add(mid)
+        except Exception:
+            continue
 
-    live_ids: set[int] = set()
-    dead_ids: set[int] = set()
+    live_keys: set[str] = set()
+    dead_keys: set[str] = set()
     catalog_added = False
     disabled_changed = False
 
-    for idx in range(0, len(unique_ids), 100):
-        chunk = unique_ids[idx : idx + 100]
-        messages = None
-        while True:
-            try:
-                messages = await bot.get_messages(BIN_CHANNEL, ids=chunk)
-                break
-            except FloodWaitError as e:
-                logger.warning(f"FloodWait during channel verification: sleeping {e.seconds}s")
-                await asyncio.sleep(e.seconds + 1)
-            except Exception as e:
-                logger.warning(f"Failed verifying BIN_CHANNEL ids {chunk[:5]}: {e}")
-                messages = None
-                break
-
-        if messages is None:
+    for storage in ("bin", "forum"):
+        unique_ids = sorted(by_storage[storage])
+        if not unique_ids:
             continue
+        if storage == "forum" and not FORUM_GROUP:
+            continue
+        target_chat = get_chat_for_storage(storage)
 
-        for req_id, msg in zip(chunk, messages):
-            if not msg or not msg.media:
-                dead_ids.add(req_id)
-                continue
-            if getattr(msg, "photo", None) and not getattr(msg, "document", None) and not getattr(msg, "video", None):
-                dead_ids.add(req_id)
-                continue
-            file_name, file_size, _ = get_file_info(msg)
-            if not file_size:
-                dead_ids.add(req_id)
+        for idx in range(0, len(unique_ids), 100):
+            chunk = unique_ids[idx : idx + 100]
+            messages = None
+            while True:
+                try:
+                    messages = await bot.get_messages(target_chat, ids=chunk)
+                    break
+                except FloodWaitError as e:
+                    logger.warning(f"FloodWait during {storage} verification: sleeping {e.seconds}s")
+                    await asyncio.sleep(e.seconds + 1)
+                except Exception as e:
+                    logger.warning(f"Failed verifying {storage} ids {chunk[:5]}: {e}")
+                    messages = None
+                    break
+
+            if messages is None:
                 continue
 
-            live_ids.add(msg.id)
-            if DISABLED_MARKER in (msg.raw_text or "") and msg.id not in DISABLED_IDS:
-                DISABLED_IDS.add(msg.id)
-                disabled_changed = True
-            if msg.id not in CATALOG:
-                CATALOG[msg.id] = _build_catalog_entry_from_msg(msg, file_name, file_size)
-                catalog_added = True
+            for req_id, msg in zip(chunk, messages):
+                req_key = make_storage_key(storage, req_id)
+                if not msg or not msg.media:
+                    dead_keys.add(req_key)
+                    continue
+                if getattr(msg, "photo", None) and not getattr(msg, "document", None) and not getattr(msg, "video", None):
+                    dead_keys.add(req_key)
+                    continue
+                file_name, file_size, _ = get_file_info(msg)
+                if not file_size:
+                    dead_keys.add(req_key)
+                    continue
 
-    if dead_ids:
-        for mid in dead_ids:
-            CATALOG.pop(mid, None)
-            if mid in DISABLED_IDS:
-                DISABLED_IDS.discard(mid)
+                live_key = make_storage_key(storage, msg.id)
+                live_keys.add(live_key)
+                if DISABLED_MARKER in (msg.raw_text or "") and live_key not in DISABLED_IDS:
+                    DISABLED_IDS.add(live_key)
+                    disabled_changed = True
+                if live_key not in CATALOG:
+                    CATALOG[live_key] = _build_catalog_entry_from_msg(msg, file_name, file_size, storage=storage)
+                    catalog_added = True
+
+    if dead_keys:
+        for s_key in dead_keys:
+            CATALOG.pop(s_key, None)
+            if s_key in DISABLED_IDS:
+                DISABLED_IDS.discard(s_key)
                 disabled_changed = True
         save_catalog(CATALOG)
         if disabled_changed:
             save_disabled_ids(DISABLED_IDS)
-        grabber.prune_dead_msg_ids(dead_ids)
+        grabber.prune_dead_msg_ids(dead_keys)
         rebuild_kp_stream_index()
     elif catalog_added or disabled_changed:
         if catalog_added:
@@ -508,30 +830,39 @@ async def verify_catalog_ids_in_channel(msg_ids: list[int]) -> tuple[set[int], s
         if disabled_changed:
             save_disabled_ids(DISABLED_IDS)
 
-    return live_ids, dead_ids
+    return live_keys, dead_keys
 
-async def sync_catalog_tail() -> int:
-    """Quickly scan BIN_CHANNEL after the highest known message ID to index manually added posts."""
-    if not CATALOG:
-        return await sync_catalog_from_channel()
+async def _sync_single_storage_tail(storage: str, target_chat: int) -> int:
+    max_known_id = max(
+        [
+            mid
+            for k in CATALOG.keys()
+            for st, mid in [parse_storage_key(k)]
+            if st == storage
+        ]
+        + [0]
+    )
+    if max_known_id == 0:
+        indexed, _, _, _, _ = await _sync_single_storage_full(storage, target_chat)
+        return indexed
 
-    max_known_id = max((int(k) for k in CATALOG.keys()), default=0)
     current_start = max_known_id + 1
     batch_size = 100
     empty_batches = 0
     added = 0
     disabled_changed = False
+    topics_changed = False
 
     while True:
         batch_end = current_start + batch_size
         ids = list(range(current_start, batch_end))
         try:
-            messages = await bot.get_messages(BIN_CHANNEL, ids=ids)
+            messages = await bot.get_messages(target_chat, ids=ids)
         except FloodWaitError as e:
             await asyncio.sleep(e.seconds + 1)
             continue
         except Exception as e:
-            logger.warning(f"Error tail-syncing BIN_CHANNEL {current_start}-{batch_end - 1}: {e}")
+            logger.warning(f"Error tail-syncing {storage} {current_start}-{batch_end - 1}: {e}")
             break
 
         found_in_batch = False
@@ -539,6 +870,13 @@ async def sync_catalog_tail() -> int:
             if not msg:
                 continue
             found_in_batch = True
+            if storage == "forum":
+                action = getattr(msg, "action", None)
+                if action is not None and type(action).__name__ == "MessageActionTopicCreate":
+                    t_title = (getattr(action, "title", None) or "").strip()
+                    if t_title and FORUM_TOPICS.get(t_title) != int(msg.id):
+                        FORUM_TOPICS[t_title] = int(msg.id)
+                        topics_changed = True
             if not msg.media:
                 continue
             if getattr(msg, "photo", None) and not getattr(msg, "document", None) and not getattr(msg, "video", None):
@@ -546,10 +884,11 @@ async def sync_catalog_tail() -> int:
             file_name, file_size, _ = get_file_info(msg)
             if not file_size:
                 continue
-            if DISABLED_MARKER in (msg.raw_text or "") and msg.id not in DISABLED_IDS:
-                DISABLED_IDS.add(msg.id)
+            s_key = make_storage_key(storage, msg.id)
+            if DISABLED_MARKER in (msg.raw_text or "") and s_key not in DISABLED_IDS:
+                DISABLED_IDS.add(s_key)
                 disabled_changed = True
-            CATALOG[msg.id] = _build_catalog_entry_from_msg(msg, file_name, file_size)
+            CATALOG[s_key] = _build_catalog_entry_from_msg(msg, file_name, file_size, storage=storage)
             added += 1
 
         if found_in_batch:
@@ -560,11 +899,24 @@ async def sync_catalog_tail() -> int:
                 break
         current_start = batch_end
 
+    if disabled_changed:
+        save_disabled_ids(DISABLED_IDS)
+    if topics_changed:
+        save_forum_topics()
+    return added
+
+async def sync_catalog_tail() -> int:
+    """Quickly scan BIN_CHANNEL and FORUM_GROUP after the highest known message IDs."""
+    if not CATALOG:
+        return await sync_catalog_from_channel()
+
+    added = await _sync_single_storage_tail("bin", BIN_CHANNEL)
+    if FORUM_GROUP:
+        added += await _sync_single_storage_tail("forum", FORUM_GROUP)
+
     if added:
         save_catalog(CATALOG)
         rebuild_kp_stream_index()
-    if disabled_changed:
-        save_disabled_ids(DISABLED_IDS)
     return added
 
 async def await_startup_sync() -> None:
@@ -574,15 +926,27 @@ async def await_startup_sync() -> None:
         except Exception:
             pass
 
-async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
-    """
-    Index videos from BIN_CHANNEL in batches of 100 IDs (bot-compatible channels.getMessages)
-    and prune deleted entries from CATALOG, grabbed_export.json, and grabbed.json.
-    """
-    logger.info("Syncing video catalog from BIN_CHANNEL...")
+async def _sync_single_storage_full(
+    storage: str,
+    target_chat: int,
+    max_scan_id: int | None = None,
+) -> tuple[int, dict[str, dict], set[str], int, bool]:
+    global _forum_topics_scanned
     max_known_id = max(
-        [int(k) for k in CATALOG.keys()]
-        + [mid for rec in grabber.export_records for mid in _extract_msg_ids_from_export_record(rec)]
+        [
+            mid
+            for k in CATALOG.keys()
+            for st, mid in [parse_storage_key(k)]
+            if st == storage
+        ]
+        + [
+            mid
+            for rec in grabber.export_records
+            for s_key in _extract_storage_keys_from_export_record(rec)
+            for st, mid in [parse_storage_key(s_key)]
+            if st == storage
+        ]
+        + ([max(FORUM_TOPICS.values(), default=0)] if storage == "forum" else [])
         + [0]
     )
     batch_size = 100
@@ -591,8 +955,9 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
     indexed_count = 0
     last_scanned_id = 0
     scan_completed = True
-    fresh_entries: dict[int, dict] = {}
-    fresh_disabled: set[int] = set()
+    fresh_entries: dict[str, dict] = {}
+    fresh_disabled: set[str] = set()
+    fresh_topics: dict[str, int] = {}
 
     while True:
         if max_scan_id and current_start > max_scan_id:
@@ -604,13 +969,13 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
         ids = list(range(current_start, batch_end))
 
         try:
-            messages = await bot.get_messages(BIN_CHANNEL, ids=ids)
+            messages = await bot.get_messages(target_chat, ids=ids)
         except FloodWaitError as e:
-            logger.warning(f"FloodWait during catalog sync: sleeping {e.seconds}s")
+            logger.warning(f"FloodWait during {storage} catalog sync: sleeping {e.seconds}s")
             await asyncio.sleep(e.seconds + 1)
             continue
         except Exception as e:
-            logger.error(f"Error syncing batch {current_start}-{batch_end - 1}: {e}")
+            logger.error(f"Error syncing {storage} batch {current_start}-{batch_end - 1}: {e}")
             scan_completed = False
             break
 
@@ -620,6 +985,12 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
             if not msg:
                 continue
             found_in_batch = True
+            if storage == "forum":
+                action = getattr(msg, "action", None)
+                if action is not None and type(action).__name__ == "MessageActionTopicCreate":
+                    t_title = (getattr(action, "title", None) or "").strip()
+                    if t_title:
+                        fresh_topics[t_title] = int(msg.id)
             if not msg.media:
                 continue
             if getattr(msg, "photo", None) and not getattr(msg, "document", None) and not getattr(msg, "video", None):
@@ -629,10 +1000,11 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
             if not file_size:
                 continue
 
+            s_key = make_storage_key(storage, msg.id)
             if DISABLED_MARKER in (msg.raw_text or ""):
-                fresh_disabled.add(msg.id)
+                fresh_disabled.add(s_key)
 
-            fresh_entries[msg.id] = _build_catalog_entry_from_msg(msg, file_name, file_size)
+            fresh_entries[s_key] = _build_catalog_entry_from_msg(msg, file_name, file_size, storage=storage)
             indexed_count += 1
 
         if found_in_batch:
@@ -646,23 +1018,54 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
         await asyncio.sleep(0.15)
 
     if last_scanned_id > 0:
-        stale_ids = [
-            mid for mid in list(CATALOG.keys())
-            if mid <= last_scanned_id and (max_scan_id is None or mid <= max_scan_id) and mid not in fresh_entries
+        stale_keys = [
+            s_key
+            for s_key in list(CATALOG.keys())
+            for st, mid in [parse_storage_key(s_key)]
+            if st == storage
+            and mid <= last_scanned_id
+            and (max_scan_id is None or mid <= max_scan_id)
+            and s_key not in fresh_entries
         ]
-        for mid in stale_ids:
-            CATALOG.pop(mid, None)
-            DISABLED_IDS.discard(mid)
+        for s_key in stale_keys:
+            CATALOG.pop(s_key, None)
+            DISABLED_IDS.discard(s_key)
     CATALOG.update(fresh_entries)
     DISABLED_IDS.update(fresh_disabled)
 
+    if storage == "forum" and scan_completed and max_scan_id is None:
+        FORUM_TOPICS.clear()
+        FORUM_TOPICS.update(fresh_topics)
+        save_forum_topics()
+        _forum_topics_scanned = True
+
+    return indexed_count, fresh_entries, fresh_disabled, last_scanned_id, scan_completed
+
+async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
+    """
+    Index videos from BIN_CHANNEL (and FORUM_GROUP if configured) in batches of 100 IDs
+    and prune deleted entries from CATALOG, grabbed_export.json, and grabbed.json.
+    """
+    logger.info("Syncing video catalog from BIN_CHANNEL" + (" & FORUM_GROUP" if FORUM_GROUP else "") + "...")
+    total_indexed = 0
+    all_completed = True
+
+    bin_count, _, _, _, bin_ok = await _sync_single_storage_full("bin", BIN_CHANNEL, max_scan_id=max_scan_id)
+    total_indexed += bin_count
+    all_completed = all_completed and bin_ok
+
+    if FORUM_GROUP:
+        forum_count, _, _, _, forum_ok = await _sync_single_storage_full("forum", FORUM_GROUP, max_scan_id=max_scan_id)
+        total_indexed += forum_count
+        all_completed = all_completed and forum_ok
+
     save_catalog(CATALOG)
     save_disabled_ids(DISABLED_IDS)
-    if max_scan_id is None and scan_completed:
+    if max_scan_id is None and all_completed:
         grabber.prune_against_catalog(CATALOG)
     rebuild_kp_stream_index()
     logger.info(f"Catalog sync complete: {len(CATALOG)} videos indexed.")
-    return indexed_count
+    return total_indexed
 
 grabber.verify_channel_ids = verify_catalog_ids_in_channel
 grabber.sync_channel = sync_catalog_from_channel
@@ -678,42 +1081,44 @@ def _parse_query_int(request, *keys: str) -> int | None:
             return int(val)
     return None
 
-def _lookup_cached_kp_msg_id(
+def _lookup_cached_kp_target(
     kp_id: int,
     *,
     season: int | None = None,
     episode: int | None = None,
-) -> int | None:
-    msg_id = grabber.resolve_kp_msg_id(kp_id, season=season, episode=episode)
-    if msg_id:
-        return msg_id
+) -> tuple[str, int] | None:
+    target = grabber.resolve_kp_target(kp_id, season=season, episode=episode)
+    if target:
+        return target
 
-    matched_items = [
-        (int(mid), item)
-        for mid, item in sorted(CATALOG.items())
-        if item.get("kp_id") == kp_id
-    ]
+    matched_items: list[tuple[str, int, dict]] = []
+    for s_key, item in sorted(CATALOG.items()):
+        if item.get("kp_id") == kp_id:
+            st, mid = parse_storage_key(s_key)
+            matched_items.append((st, mid, item))
+
     if season is not None or episode is not None:
         target_s = season or 1
         target_e = episode or 1
         ep_re = re.compile(rf"\b{target_s}\s*сезон\s*{target_e}\s*серия\b", re.IGNORECASE)
-        for mid, item in matched_items:
+        for st, mid, item in matched_items:
             if ep_re.search(str(item.get("title") or "")):
-                return mid
+                return st, mid
         if target_s == 1 and target_e == 1 and len(matched_items) == 1:
-            return matched_items[0][0]
+            return matched_items[0][0], matched_items[0][1]
         return None
 
     if kp_id in KP_STREAM_INDEX:
-        return KP_STREAM_INDEX[kp_id]
+        return parse_storage_key(KP_STREAM_INDEX[kp_id])
     if matched_items:
-        return matched_items[0][0]
+        return matched_items[0][0], matched_items[0][1]
     return None
 
-async def resolve_stream_target(raw_id: str, request=None) -> tuple[int, int | None]:
+async def resolve_stream_target(raw_id: str, request=None) -> tuple[str, int, int | None]:
     """
-    Resolve /stream/{raw_id} or /watch/{raw_id} into (bin_msg_id, kp_id).
-    Supports numeric IDs (501), prefixed IDs (br501), filenames (501.mp4),
+    Resolve /stream/{raw_id} or /watch/{raw_id} into (storage, msg_id, kp_id).
+    Supports legacy numeric/prefixed IDs (501, br501 -> 'bin'),
+    forum group prefixed IDs (g12 -> 'forum'),
     and Kinopoisk IDs (kp5512084, kp5512084.mp4, with optional ?s=1&e=2).
     """
     kp_id = parse_kp_token(raw_id)
@@ -721,39 +1126,43 @@ async def resolve_stream_target(raw_id: str, request=None) -> tuple[int, int | N
         season = _parse_query_int(request, "s", "season")
         episode = _parse_query_int(request, "e", "episode")
 
-        msg_id = _lookup_cached_kp_msg_id(kp_id, season=season, episode=episode)
-        if msg_id:
-            live_ids, _ = await verify_catalog_ids_in_channel([msg_id])
-            if msg_id in live_ids:
-                return msg_id, kp_id
-            msg_id = _lookup_cached_kp_msg_id(kp_id, season=season, episode=episode)
-            if msg_id:
-                live_ids, _ = await verify_catalog_ids_in_channel([msg_id])
-                if msg_id in live_ids:
-                    return msg_id, kp_id
+        target = _lookup_cached_kp_target(kp_id, season=season, episode=episode)
+        if target:
+            t_key = make_storage_key(*target)
+            live_keys, _ = await verify_catalog_ids_in_channel([t_key])
+            if t_key in live_keys:
+                return target[0], target[1], kp_id
+            target = _lookup_cached_kp_target(kp_id, season=season, episode=episode)
+            if target:
+                t_key = make_storage_key(*target)
+                live_keys, _ = await verify_catalog_ids_in_channel([t_key])
+                if t_key in live_keys:
+                    return target[0], target[1], kp_id
 
         if _sync_task is not None and not _sync_task.done():
             try:
                 await asyncio.wait_for(asyncio.shield(_sync_task), timeout=10.0)
             except Exception:
                 pass
-            msg_id = _lookup_cached_kp_msg_id(kp_id, season=season, episode=episode)
-            if msg_id:
-                live_ids, _ = await verify_catalog_ids_in_channel([msg_id])
-                if msg_id in live_ids:
-                    return msg_id, kp_id
+            target = _lookup_cached_kp_target(kp_id, season=season, episode=episode)
+            if target:
+                t_key = make_storage_key(*target)
+                live_keys, _ = await verify_catalog_ids_in_channel([t_key])
+                if t_key in live_keys:
+                    return target[0], target[1], kp_id
 
-        msg_id = await grabber.grab_single_kp_on_demand(kp_id, season=season, episode=episode)
-        if msg_id:
-            KP_STREAM_INDEX.setdefault(kp_id, msg_id)
-            return msg_id, kp_id
+        target = await grabber.grab_single_kp_on_demand(kp_id, season=season, episode=episode)
+        if target:
+            KP_STREAM_INDEX.setdefault(kp_id, make_storage_key(*target))
+            return target[0], target[1], kp_id
 
         raise LookupError(f"Kinopoisk video kp{kp_id} not found")
 
-    return parse_message_id(raw_id), None
+    storage, msg_id = parse_storage_token(raw_id)
+    return storage, msg_id, None
 
-async def resolve_command_target_id(event) -> int | None:
-    """Extract target message_id from command argument (ID, brID, kpID, URL) or replied message."""
+async def resolve_command_target(event) -> tuple[str, int] | None:
+    """Extract target (storage, msg_id) from command argument (ID, gID, brID, kpID, URL) or replied message."""
     raw = (event.raw_text or "").strip()
     parts = raw.split(maxsplit=1)
     if len(parts) > 1:
@@ -762,9 +1171,9 @@ async def resolve_command_target_id(event) -> int | None:
         token = url_match.group(1) if url_match else arg.split()[0]
         kp_id = parse_kp_token(token)
         if kp_id is not None:
-            return _lookup_cached_kp_msg_id(kp_id)
+            return _lookup_cached_kp_target(kp_id)
         try:
-            return parse_message_id(token)
+            return parse_storage_token(token)
         except ValueError:
             return None
 
@@ -775,14 +1184,17 @@ async def resolve_command_target_id(event) -> int | None:
             if url_match:
                 kp_id = parse_kp_token(url_match.group(1))
                 if kp_id is not None:
-                    return _lookup_cached_kp_msg_id(kp_id)
+                    return _lookup_cached_kp_target(kp_id)
                 try:
-                    return parse_message_id(url_match.group(1))
+                    return parse_storage_token(url_match.group(1))
                 except ValueError:
                     pass
+            f_match = re.search(rf"\b{re.escape(FORUM_ID_PREFIX)}(\d+)\b", reply_msg.raw_text, re.IGNORECASE)
+            if f_match:
+                return "forum", int(f_match.group(1))
             code_match = re.search(rf"\b{re.escape(ID_PREFIX)}(\d+)\b", reply_msg.raw_text, re.IGNORECASE)
             if code_match:
-                return int(code_match.group(1))
+                return "bin", int(code_match.group(1))
     return None
 
 # ------------------------------------------------------------------------------
@@ -804,27 +1216,31 @@ def _build_inline_thumb(poster_url: str) -> InputWebDocument | None:
         mime = "image/jpeg"
     return InputWebDocument(url=url, size=0, mime_type=mime, attributes=[])
 
-def _find_export_record(kp_id: int | None, msg_id: int | None = None) -> dict | None:
+def _find_export_record(
+    kp_id: int | None,
+    msg_id: int | None = None,
+    storage: str = "bin",
+) -> dict | None:
     if kp_id:
         for rec in reversed(grabber.export_records):
             if rec.get("kp_id") == kp_id:
                 return rec
     if msg_id:
-        needle = f"/stream/{msg_id}"
+        target_key = make_storage_key(storage, msg_id)
         for rec in reversed(grabber.export_records):
             for s in rec.get("seasons") or []:
                 for ep in s.get("episodes") or []:
-                    url = str(ep.get("url") or "")
-                    if url.endswith(needle) or f"{needle}/" in url:
+                    if grabber._extract_storage_key_from_url(str(ep.get("url") or "")) == target_key:
                         return rec
     return None
 
 def _enrich_item_meta(item: dict) -> dict:
     msg_id = int(item["id"])
+    storage = item.get("storage") or "bin"
     kp_id = item.get("kp_id")
     kp_id_int = int(kp_id) if kp_id and str(kp_id).isdigit() else None
 
-    export_rec = _find_export_record(kp_id_int, msg_id=msg_id)
+    export_rec = _find_export_record(kp_id_int, msg_id=msg_id, storage=storage)
     if export_rec and not kp_id_int and export_rec.get("kp_id"):
         kp_id_int = int(export_rec["kp_id"])
 
@@ -844,6 +1260,7 @@ def _enrich_item_meta(item: dict) -> dict:
     seasons = (export_rec or {}).get("seasons") or []
     return {
         **item,
+        "storage": storage,
         "kp_id": kp_id_int,
         "poster": poster_url,
         "category": category,
@@ -853,56 +1270,57 @@ def _enrich_item_meta(item: dict) -> dict:
         "series_title": (export_rec or {}).get("title") or item.get("title", ""),
     }
 
-def _get_series_episodes(kp_id: int) -> list[tuple[int, int, int]]:
-    """Return sorted list of (season, episode, msg_id) for a kp_id."""
+def _get_series_episodes(kp_id: int) -> list[tuple[int, int, str, int]]:
+    """Return sorted list of (season, episode, storage, msg_id) for a kp_id."""
     rec = _find_export_record(kp_id)
-    episodes_list: list[tuple[int, int, int]] = []
+    episodes_list: list[tuple[int, int, str, int]] = []
     if rec:
         for s in rec.get("seasons") or []:
             s_num = int(s.get("season") or 1)
             for ep in s.get("episodes") or []:
                 e_num = int(ep.get("number") or 1)
-                m = re.search(r"/stream/(\d+)", str(ep.get("url") or ""))
-                if m:
-                    mid = int(m.group(1))
-                    if mid not in DISABLED_IDS:
-                        episodes_list.append((s_num, e_num, mid))
+                parsed = grabber._extract_storage_from_url(str(ep.get("url") or ""))
+                if parsed:
+                    st, mid = parsed
+                    if make_storage_key(st, mid) not in DISABLED_IDS:
+                        episodes_list.append((s_num, e_num, st, mid))
     if not episodes_list:
         ep_re = re.compile(r"(\d+)\s*сезон\s*(\d+)\s*серия", re.IGNORECASE)
-        for mid, item in sorted(CATALOG.items()):
-            if mid in DISABLED_IDS or item.get("kp_id") != kp_id:
+        for s_key, item in sorted(CATALOG.items()):
+            if s_key in DISABLED_IDS or item.get("kp_id") != kp_id:
                 continue
+            st, mid = parse_storage_key(s_key)
             m = ep_re.search(str(item.get("title") or ""))
             if m:
-                episodes_list.append((int(m.group(1)), int(m.group(2)), int(mid)))
+                episodes_list.append((int(m.group(1)), int(m.group(2)), st, mid))
             else:
-                episodes_list.append((1, 1, int(mid)))
-    episodes_list.sort(key=lambda t: (t[0], t[1], t[2]))
+                episodes_list.append((1, 1, st, mid))
+    episodes_list.sort(key=lambda t: (t[0], t[1], 0 if t[2] == "bin" else 1, t[3]))
     return episodes_list
 
-def _build_video_buttons(msg_id: int, kp_id: int | None, item_meta: dict) -> list[list]:
+def _build_video_buttons(storage: str, msg_id: int, kp_id: int | None, item_meta: dict) -> list[list]:
     buttons: list[list] = []
     if kp_id:
         ep_list = _get_series_episodes(kp_id)
         if len(ep_list) > 1:
             cur_idx = 0
-            for i, (_, _, mid) in enumerate(ep_list):
-                if mid == msg_id:
+            for i, (_, _, st, mid) in enumerate(ep_list):
+                if st == storage and mid == msg_id:
                     cur_idx = i
                     break
-            cur_s, cur_e, _ = ep_list[cur_idx]
+            cur_s, cur_e, _, _ = ep_list[cur_idx]
             nav_row = []
             if cur_idx > 0:
-                ps, pe, _ = ep_list[cur_idx - 1]
+                ps, pe, _, _ = ep_list[cur_idx - 1]
                 nav_row.append(Button.inline("⬅️ Назад", f"ep:{kp_id}:{ps}:{pe}".encode("utf-8")))
             nav_row.append(Button.inline(f"{cur_s}с · {cur_e}с", b"noop"))
             if cur_idx + 1 < len(ep_list):
-                ns, ne, _ = ep_list[cur_idx + 1]
+                ns, ne, _, _ = ep_list[cur_idx + 1]
                 nav_row.append(Button.inline("Вперёд ➡️", f"ep:{kp_id}:{ns}:{ne}".encode("utf-8")))
             buttons.append(nav_row)
 
             seasons_first: dict[int, int] = {}
-            for s_num, e_num, _ in ep_list:
+            for s_num, e_num, _, _ in ep_list:
                 seasons_first.setdefault(s_num, e_num)
             if len(seasons_first) > 1:
                 season_btns = []
@@ -912,28 +1330,45 @@ def _build_video_buttons(msg_id: int, kp_id: int | None, item_meta: dict) -> lis
                 for i in range(0, len(season_btns), 4):
                     buttons.append(season_btns[i:i + 4])
 
-    watch_url = build_watch_url({"id": msg_id, "code": f"{ID_PREFIX}{msg_id}", "title": item_meta.get("title", "")})
+    watch_url = build_watch_url(
+        {
+            "id": msg_id,
+            "storage": storage,
+            "code": build_code_id(storage, msg_id),
+            "title": item_meta.get("title", ""),
+        }
+    )
     buttons.append([Button.url("🎬 Смотреть онлайн", watch_url)])
     return buttons
 
 async def send_video_to_chat(
     chat_id: int,
+    storage: str,
     msg_id: int,
     *,
     kp_id: int | None = None,
     edit_event=None,
 ) -> bool:
-    if msg_id in DISABLED_IDS:
+    s_key = make_storage_key(storage, msg_id)
+    if s_key in DISABLED_IDS:
         if edit_event:
             await edit_event.answer("🚫 Это видео отключено.", alert=True)
         else:
             await bot.send_message(chat_id, "🚫 Это видео отключено.")
         return False
 
+    if storage == "forum" and not FORUM_GROUP:
+        if edit_event:
+            await edit_event.answer("⚠️ Хранилище FORUM_GROUP не настроено.", alert=True)
+        else:
+            await bot.send_message(chat_id, "⚠️ Хранилище FORUM_GROUP не настроено.")
+        return False
+
+    target_chat = get_chat_for_storage(storage)
     try:
-        bin_msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
+        bin_msg = await bot.get_messages(target_chat, ids=msg_id)
     except Exception as e:
-        logger.warning(f"Failed to fetch BIN_CHANNEL message {msg_id}: {e}")
+        logger.warning(f"Failed to fetch {storage} message {msg_id}: {e}")
         return False
 
     if not bin_msg or not bin_msg.media or DISABLED_MARKER in (bin_msg.raw_text or ""):
@@ -943,12 +1378,13 @@ async def send_video_to_chat(
             await bot.send_message(chat_id, "⚠️ Видео не найдено в хранилище.")
         return False
 
-    raw_item = CATALOG.get(msg_id)
+    raw_item = CATALOG.get(s_key)
     if not raw_item:
         file_name, file_size, _ = get_file_info(bin_msg)
         raw_item = {
             "id": msg_id,
-            "code": f"{ID_PREFIX}{msg_id}",
+            "storage": storage,
+            "code": build_code_id(storage, msg_id),
             "title": extract_clean_title(bin_msg, file_name),
             "size": human_readable_size(file_size),
             "kp_id": kp_id,
@@ -975,7 +1411,7 @@ async def send_video_to_chat(
         lines.append(html.escape(BRAND_FOOTER))
 
     caption = "\n".join(lines)
-    buttons = _build_video_buttons(msg_id, resolved_kp, meta)
+    buttons = _build_video_buttons(storage, msg_id, resolved_kp, meta)
 
     if edit_event is not None:
         try:
@@ -990,7 +1426,7 @@ async def send_video_to_chat(
         except MessageNotModifiedError:
             return True
         except Exception as e:
-            logger.debug(f"Callback edit(file=...) fallback to send_file for {msg_id}: {e}")
+            logger.debug(f"Callback edit(file=...) fallback to send_file for {s_key}: {e}")
 
     await bot.send_file(
         chat_id,
@@ -1024,17 +1460,19 @@ def _mark_inline_delivered(user_id: int, target_key: str) -> bool:
     return True
 
 async def _deliver_kp_on_demand_to_chat(chat_id: int, kp_id: int) -> None:
-    existing = _lookup_cached_kp_msg_id(kp_id)
+    existing = _lookup_cached_kp_target(kp_id)
     if existing:
-        live_ids, _ = await verify_catalog_ids_in_channel([existing])
-        if existing in live_ids:
-            await send_video_to_chat(chat_id, existing, kp_id=kp_id)
+        s_key = make_storage_key(*existing)
+        live_keys, _ = await verify_catalog_ids_in_channel([s_key])
+        if s_key in live_keys:
+            await send_video_to_chat(chat_id, existing[0], existing[1], kp_id=kp_id)
             return
-        existing = _lookup_cached_kp_msg_id(kp_id)
+        existing = _lookup_cached_kp_target(kp_id)
         if existing:
-            live_ids, _ = await verify_catalog_ids_in_channel([existing])
-            if existing in live_ids:
-                await send_video_to_chat(chat_id, existing, kp_id=kp_id)
+            s_key = make_storage_key(*existing)
+            live_keys, _ = await verify_catalog_ids_in_channel([s_key])
+            if s_key in live_keys:
+                await send_video_to_chat(chat_id, existing[0], existing[1], kp_id=kp_id)
                 return
     if grabber.is_running():
         await bot.send_message(
@@ -1050,14 +1488,15 @@ async def _deliver_kp_on_demand_to_chat(chat_id: int, kp_id: int) -> None:
         f"⏳ <i>Загружаю kp{kp_id}...</i>",
         parse_mode="html",
     )
-    msg_id = await grabber.grab_single_kp_on_demand(kp_id)
+    target = await grabber.grab_single_kp_on_demand(kp_id)
     try:
         await wait_msg.delete()
     except Exception:
         pass
-    if msg_id:
-        KP_STREAM_INDEX.setdefault(kp_id, msg_id)
-        await send_video_to_chat(chat_id, msg_id, kp_id=kp_id)
+    if target:
+        storage, msg_id = target
+        KP_STREAM_INDEX.setdefault(kp_id, make_storage_key(storage, msg_id))
+        await send_video_to_chat(chat_id, storage, msg_id, kp_id=kp_id)
     else:
         await bot.send_message(
             chat_id,
@@ -1068,18 +1507,22 @@ async def _deliver_kp_on_demand_to_chat(chat_id: int, kp_id: int) -> None:
 def _group_catalog_for_search(query: str) -> list[dict]:
     items = [
         _enrich_item_meta(item)
-        for item in CATALOG.values()
-        if item.get("id") not in DISABLED_IDS
+        for s_key, item in CATALOG.items()
+        if s_key not in DISABLED_IDS
     ]
     wants_episode = bool(
         re.search(r"\b(?:сезон|серия)\b", query)
-        or re.match(rf"^(?:{re.escape(ID_PREFIX)})?\d+$", query)
+        or re.match(rf"^(?:{re.escape(FORUM_ID_PREFIX)}|{re.escape(ID_PREFIX)})?\d+$", query, re.IGNORECASE)
     )
     if not wants_episode:
         grouped: dict[int | str, dict] = {}
-        for item in sorted(items, key=lambda x: x["id"]):
+        for item in sorted(
+            items,
+            key=lambda x: (0 if (x.get("storage") or "bin") == "bin" else 1, int(x["id"])),
+        ):
             kid = item.get("kp_id")
-            key: int | str = f"kp:{kid}" if kid else f"id:{item['id']}"
+            st = item.get("storage") or "bin"
+            key: int | str = f"kp:{kid}" if kid else f"id:{st}:{item['id']}"
             if key not in grouped:
                 # Prefer clean series title in grouped view when multiple seasons exist
                 if kid and len(item.get("seasons") or []) >= 1 and item.get("series_title"):
@@ -1087,8 +1530,11 @@ def _group_catalog_for_search(query: str) -> list[dict]:
                 grouped[key] = item
         items = list(grouped.values())
 
+    def _recency_key(x: dict) -> tuple[int, int]:
+        return (1 if (x.get("storage") or "bin") == "forum" else 0, int(x["id"]))
+
     if not query:
-        items.sort(key=lambda x: x["id"], reverse=True)
+        items.sort(key=_recency_key, reverse=True)
         return items
 
     tokens = query.split()
@@ -1103,7 +1549,7 @@ def _group_catalog_for_search(query: str) -> list[dict]:
         if all(t in haystack for t in tokens):
             matched.append(item)
 
-    matched.sort(key=lambda x: x["id"], reverse=True)
+    matched.sort(key=_recency_key, reverse=True)
     return matched
 
 @bot.on(events.InlineQuery)
@@ -1162,6 +1608,7 @@ async def handle_inline_query(event):
 
                 INLINE_SELECTION_CACHE[(event.sender_id, res_id)] = {
                     "peer_type": peer_name,
+                    "storage": None,
                     "msg_id": None,
                     "kp_id": kp_meta.kp_id,
                     "ts": time.monotonic(),
@@ -1181,6 +1628,7 @@ async def handle_inline_query(event):
 
         for item in matched:
             msg_id = int(item["id"])
+            storage = item.get("storage") or "bin"
             kp_id = item.get("kp_id")
             poster_url = item.get("poster", "")
             watch_url = build_watch_url(item)
@@ -1202,7 +1650,7 @@ async def handle_inline_query(event):
             desc_parts.append(item["code"])
             desc_line = " · ".join(str(p) for p in desc_parts if p)
 
-            res_id = f"vid_{msg_id}"
+            res_id = f"vid_{storage}_{msg_id}"
             thumb = _build_inline_thumb(poster_url)
 
             if is_same_bot_pm:
@@ -1227,7 +1675,7 @@ async def handle_inline_query(event):
                     card_text += f"\n\n{html.escape(BRAND_FOOTER)}"
                 if BOT_USERNAME:
                     card_buttons = [[
-                        Button.url("▶️ Смотреть в боте", f"https://t.me/{BOT_USERNAME}?start=v_{msg_id}"),
+                        Button.url("▶️ Смотреть в боте", f"https://t.me/{BOT_USERNAME}?start=v_{storage}_{msg_id}"),
                         Button.url("🌐 Онлайн", watch_url),
                     ]]
                 else:
@@ -1236,6 +1684,7 @@ async def handle_inline_query(event):
 
             INLINE_SELECTION_CACHE[(event.sender_id, res_id)] = {
                 "peer_type": peer_name,
+                "storage": storage,
                 "msg_id": msg_id,
                 "kp_id": kp_id,
                 "ts": time.monotonic(),
@@ -1272,11 +1721,13 @@ async def handle_inline_send(event):
         if not ctx or "SameBotPM" not in str(ctx.get("peer_type", "")):
             return
 
-        if res_id.startswith("vid_"):
-            msg_id = int(res_id[4:])
+        vid_m = re.match(r"^vid_(?:(bin|forum)_)?(\d+)$", res_id)
+        if vid_m:
+            storage = vid_m.group(1) or "bin"
+            msg_id = int(vid_m.group(2))
             kp_id = ctx.get("kp_id")
-            if _mark_inline_delivered(user_id, f"vid:{msg_id}"):
-                await send_video_to_chat(user_id, msg_id, kp_id=kp_id)
+            if _mark_inline_delivered(user_id, f"vid:{storage}:{msg_id}"):
+                await send_video_to_chat(user_id, storage, msg_id, kp_id=kp_id)
         elif res_id.startswith("kp_"):
             kp_id = int(res_id[3:])
             if _mark_inline_delivered(user_id, f"kp:{kp_id}"):
@@ -1305,33 +1756,35 @@ async def handle_callbacks(event):
         kp_id = int(ep_match.group(1))
         season = int(ep_match.group(2))
         episode = int(ep_match.group(3))
-        msg_id = _lookup_cached_kp_msg_id(kp_id, season=season, episode=episode)
-        if not msg_id:
+        target = _lookup_cached_kp_target(kp_id, season=season, episode=episode)
+        if not target:
             await event.answer("Серия не найдена.", alert=True)
             return
         await event.answer(f"Сезон {season}, серия {episode}")
-        await send_video_to_chat(event.chat_id, msg_id, kp_id=kp_id, edit_event=event)
+        await send_video_to_chat(event.chat_id, target[0], target[1], kp_id=kp_id, edit_event=event)
         return
 
-    pick_match = re.match(r"^pick:(\d+)$", data)
+    pick_match = re.match(r"^pick:(?:(bin|forum):)?(\d+)$", data)
     if pick_match:
-        msg_id = int(pick_match.group(1))
+        storage = pick_match.group(1) or "bin"
+        msg_id = int(pick_match.group(2))
         await event.answer()
-        await send_video_to_chat(event.chat_id, msg_id)
+        await send_video_to_chat(event.chat_id, storage, msg_id)
         return
 
 @bot.on(events.NewMessage(pattern=r"^/start(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_start(event):
-    """Welcome handler + deep-link video delivery (/start v_501 or /start kp_5512084)."""
+    """Welcome handler + deep-link video delivery (/start v_501, /start v_forum_12, or /start kp_5512084)."""
     raw = (event.raw_text or "").strip()
     parts = raw.split(maxsplit=1)
     payload = parts[1].strip() if len(parts) > 1 else ""
 
     if event.is_private and payload:
-        v_match = re.match(r"^v_(\d+)$", payload)
+        v_match = re.match(r"^v_(?:(bin|forum)_)?(\d+)$", payload)
         if v_match:
-            msg_id = int(v_match.group(1))
-            await send_video_to_chat(event.chat_id, msg_id)
+            storage = v_match.group(1) or "bin"
+            msg_id = int(v_match.group(2))
+            await send_video_to_chat(event.chat_id, storage, msg_id)
             return
         kp_match = re.match(r"^kp_?(\d+)$", payload, re.IGNORECASE)
         if kp_match:
@@ -1364,14 +1817,15 @@ async def handle_start(event):
         "• `/resume` — продолжить импорт после прохождения проверки на бота\n"
         "• `/export` — скачать один общий файл со всеми выгруженными фильмами\n"
         "• `/stop_grab` (или `/stop`) — безопасно остановить текущий импорт\n"
-        "• `/disable 499` (или `br499`, ссылка, ответ на сообщение) — отключить ссылку плеера\n"
-        "• `/enable 499` — снова включить ссылку\n"
+        "• `/topics` — проверить и создать темы категорий в `FORUM_GROUP`\n"
+        "• `/disable 499` (или `g12`, `br499`, ссылка, ответ на сообщение) — отключить ссылку плеера\n"
+        "• `/enable 499` (или `g12`) — снова включить ссылку\n"
         "• `/disabled` — список отключённых ссылок\n"
-        "• `/sync` — проиндексировать все видео из `BIN_CHANNEL` для инлайн-поиска\n"
+        "• `/sync` — проиндексировать все видео из `BIN_CHANNEL` и `FORUM_GROUP` для инлайн-поиска\n"
         "• `/enrich` (или `/enrich dry`) — автоматически привязать старые видео в канале к Кинопоиску (без смены ссылок)\n"
         "• `/set_kp <id> <kpID> [all]` — вручную привязать видео (или все серии с тем же названием) к KP ID\n"
         "• `/fix_seasons [название или kpID]` — исправить номера сезонов и серий у уже загруженных видео\n"
-        "• `/regrab <название или kpID>` — удалить старые серии из канала и перезагрузить сериал заново\n"
+        "• `/regrab <название или kpID>` — удалить старые серии из хранилищ и перезагрузить сериал заново\n"
         "• `/health` — проверить состояние бота"
     )
     await event.respond(welcome_text)
@@ -1383,45 +1837,85 @@ async def handle_health_command(event):
         return
     await event.respond("🟢 Service is running and connected to Telegram.")
 
+@bot.on(events.NewMessage(pattern=r"^/topics(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_topics_command(event):
+    """Ensure and display category topics in FORUM_GROUP."""
+    if not is_owner(event):
+        return
+    if not FORUM_GROUP:
+        await event.respond(
+            "ℹ️ Переменная окружения <code>FORUM_GROUP</code> не задана.\n"
+            "Сейчас все новые видео загружаются в <code>BIN_CHANNEL</code>.\n\n"
+            "Чтобы включить темы по категориям:\n"
+            "1. Создайте супергруппу в Telegram и включите в ней «Темы» (Topics).\n"
+            "2. Добавьте бота администратором с правом «Управление темами».\n"
+            "3. Укажите ID группы в переменной <code>FORUM_GROUP</code> (и при желании <code>FORUM_ID_PREFIX=g</code>).",
+            parse_mode="html",
+        )
+        return
+
+    status = await event.respond("🔄 <i>Проверяю и создаю темы в FORUM_GROUP...</i>", parse_mode="html")
+    topics = await ensure_all_forum_topics()
+    lines = [
+        f"🗂 <b>Темы в группе <code>{FORUM_GROUP}</code></b> (префикс ссылок: <code>{html.escape(FORUM_ID_PREFIX)}</code>)",
+        "",
+    ]
+    for name in DEFAULT_FORUM_TOPICS:
+        tid = topics.get(name)
+        if tid:
+            lines.append(f"✅ <b>{html.escape(name)}</b> → thread <code>{tid}</code>")
+        else:
+            lines.append(f"❌ <b>{html.escape(name)}</b> — не удалось создать (проверьте права бота «Управление темами»)")
+    extra = [k for k in topics.keys() if k not in DEFAULT_FORUM_TOPICS]
+    if extra:
+        lines.append("")
+        lines.append("<b>Другие темы в группе:</b> " + ", ".join(f"<code>{html.escape(k)}</code>" for k in extra))
+    await status.edit("\n".join(lines), parse_mode="html")
+
 @bot.on(events.NewMessage(pattern=r"^/disable(?:\s|$)"))
 async def handle_disable(event):
-    """Deactivate a stream link without deleting the video from BIN_CHANNEL."""
+    """Deactivate a stream link without deleting the video from storage."""
     if not is_owner(event):
         return
 
-    msg_id = await resolve_command_target_id(event)
-    if not msg_id:
+    target = await resolve_command_target(event)
+    if not target:
         await event.respond(
-            "⚠️ Укажите ID или ссылку, например:\n`/disable 499` или `/disable br499` (либо ответьте этой командой на сообщение бота).",
+            f"⚠️ Укажите ID или ссылку, например:\n`/disable 499`, `/disable {FORUM_ID_PREFIX}12` или `/disable br499` (либо ответьте этой командой на сообщение бота).",
             parse_mode="md"
         )
         return
 
-    DISABLED_IDS.add(msg_id)
+    storage, msg_id = target
+    s_key = make_storage_key(storage, msg_id)
+    DISABLED_IDS.add(s_key)
     save_disabled_ids(DISABLED_IDS)
 
-    # Also mark in BIN_CHANNEL caption as persistent backup
-    try:
-        bin_msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
-        if bin_msg:
-            current_text = bin_msg.raw_text or ""
-            if DISABLED_MARKER not in current_text:
-                new_caption = f"{DISABLED_MARKER}\n\n{current_text}".strip()
-                await bin_msg.edit(new_caption, link_preview=False)
-    except Exception as e:
-        logger.warning(f"Could not mark message {msg_id} as disabled in BIN_CHANNEL: {e}")
+    if storage != "forum" or FORUM_GROUP:
+        target_chat = get_chat_for_storage(storage)
+        try:
+            bin_msg = await bot.get_messages(target_chat, ids=msg_id)
+            if bin_msg:
+                current_text = bin_msg.raw_text or ""
+                if DISABLED_MARKER not in current_text:
+                    new_caption = f"{DISABLED_MARKER}\n\n{current_text}".strip()
+                    await bin_msg.edit(new_caption, link_preview=False)
+        except Exception as e:
+            logger.warning(f"Could not mark message {s_key} as disabled: {e}")
 
-    code_id = f"{ID_PREFIX}{msg_id}"
+    code_id = build_code_id(storage, msg_id)
+    stream_url = f"{FQDN}{build_stream_path(storage, msg_id)}"
+    enable_arg = code_id if storage == "forum" else str(msg_id)
     await event.respond(
         f"🚫 <b>Ссылка отключена!</b>\n\n"
         f"🆔 <b>ID:</b> <code>{html.escape(code_id)}</code>\n"
-        f"🔗 <b>URL:</b> <code>{html.escape(FQDN)}/stream/{msg_id}</code>\n\n"
+        f"🔗 <b>URL:</b> <code>{html.escape(stream_url)}</code>\n\n"
         f"Плеер больше не сможет воспроизводить это видео.\n"
-        f"Чтобы включить обратно: <code>/enable {msg_id}</code>",
+        f"Чтобы включить обратно: <code>/enable {html.escape(enable_arg)}</code>",
         parse_mode="html",
         link_preview=False
     )
-    logger.info(f"Disabled stream {code_id} ({msg_id})")
+    logger.info(f"Disabled stream {code_id} ({s_key})")
 
 @bot.on(events.NewMessage(pattern=r"^/enable(?:\s|$)"))
 async def handle_enable(event):
@@ -1429,34 +1923,39 @@ async def handle_enable(event):
     if not is_owner(event):
         return
 
-    msg_id = await resolve_command_target_id(event)
-    if not msg_id:
+    target = await resolve_command_target(event)
+    if not target:
         await event.respond(
-            "⚠️ Укажите ID или ссылку, например:\n`/enable 499` или `/enable br499`.",
+            f"⚠️ Укажите ID или ссылку, например:\n`/enable 499`, `/enable {FORUM_ID_PREFIX}12` или `/enable br499`.",
             parse_mode="md"
         )
         return
 
-    DISABLED_IDS.discard(msg_id)
+    storage, msg_id = target
+    s_key = make_storage_key(storage, msg_id)
+    DISABLED_IDS.discard(s_key)
     save_disabled_ids(DISABLED_IDS)
 
-    try:
-        bin_msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
-        if bin_msg and bin_msg.raw_text and DISABLED_MARKER in bin_msg.raw_text:
-            cleaned_caption = bin_msg.raw_text.replace(DISABLED_MARKER, "").lstrip("\n ").strip()
-            await bin_msg.edit(cleaned_caption or f"🆔 {ID_PREFIX}{msg_id}", link_preview=False)
-    except Exception as e:
-        logger.warning(f"Could not unmark message {msg_id} in BIN_CHANNEL: {e}")
+    code_id = build_code_id(storage, msg_id)
+    if storage != "forum" or FORUM_GROUP:
+        target_chat = get_chat_for_storage(storage)
+        try:
+            bin_msg = await bot.get_messages(target_chat, ids=msg_id)
+            if bin_msg and bin_msg.raw_text and DISABLED_MARKER in bin_msg.raw_text:
+                cleaned_caption = bin_msg.raw_text.replace(DISABLED_MARKER, "").lstrip("\n ").strip()
+                await bin_msg.edit(cleaned_caption or f"🆔 {code_id}", link_preview=False)
+        except Exception as e:
+            logger.warning(f"Could not unmark message {s_key}: {e}")
 
-    code_id = f"{ID_PREFIX}{msg_id}"
+    stream_url = f"{FQDN}{build_stream_path(storage, msg_id)}"
     await event.respond(
         f"✅ <b>Ссылка снова активна!</b>\n\n"
         f"🆔 <b>ID:</b> <code>{html.escape(code_id)}</code>\n"
-        f"🔗 <b>URL:</b> <code>{html.escape(FQDN)}/stream/{msg_id}</code>",
+        f"🔗 <b>URL:</b> <code>{html.escape(stream_url)}</code>",
         parse_mode="html",
         link_preview=False
     )
-    logger.info(f"Re-enabled stream {code_id} ({msg_id})")
+    logger.info(f"Re-enabled stream {code_id} ({s_key})")
 
 @bot.on(events.NewMessage(pattern=r"^/disabled$"))
 async def handle_disabled_list(event):
@@ -1468,7 +1967,11 @@ async def handle_disabled_list(event):
         await event.respond("✅ Отключённых ссылок сейчас нет.")
         return
 
-    items = [f"• <code>{html.escape(ID_PREFIX)}{mid}</code> (<code>{mid}</code>)" for mid in sorted(DISABLED_IDS)]
+    items = []
+    for s_key in sorted(DISABLED_IDS):
+        st, mid = parse_storage_key(s_key)
+        code = build_code_id(st, mid)
+        items.append(f"• <code>{html.escape(code)}</code> (<code>{st}:{mid}</code>)")
     await event.respond(
         "🚫 <b>Отключённые ссылки:</b>\n\n" + "\n".join(items[:50]) +
         (f"\n\n…и ещё {len(items) - 50}" if len(items) > 50 else ""),
@@ -1477,7 +1980,7 @@ async def handle_disabled_list(event):
 
 @bot.on(events.NewMessage(pattern=r"^/sync(?:\s|$)"))
 async def handle_sync_command(event):
-    """Re-index videos from BIN_CHANNEL into catalog.json for inline search."""
+    """Re-index videos from BIN_CHANNEL and FORUM_GROUP into catalog.json for inline search."""
     if not is_owner(event):
         return
 
@@ -1486,7 +1989,8 @@ async def handle_sync_command(event):
     if len(parts) > 1 and parts[1].strip().isdigit():
         max_scan_id = int(parts[1].strip())
 
-    status = await event.respond("🔄 <i>Индексирую видео из BIN_CHANNEL для поиска...</i>", parse_mode="html")
+    where = "BIN_CHANNEL и FORUM_GROUP" if FORUM_GROUP else "BIN_CHANNEL"
+    status = await event.respond(f"🔄 <i>Индексирую видео из {where} для поиска...</i>", parse_mode="html")
     count = await sync_catalog_from_channel(max_scan_id=max_scan_id)
     await status.edit(
         f"✅ <b>Индекс поиска обновлён!</b>\n\n"
@@ -1511,12 +2015,13 @@ def _build_bin_caption(
     msg_id: int,
     display_title: str,
     *,
+    storage: str = "bin",
     kp_id: int | None = None,
     poster_url: str = "",
     disabled: bool = False,
 ) -> str:
-    code_id = f"{ID_PREFIX}{msg_id}"
-    stream_url = f"{FQDN}/stream/{msg_id}"
+    code_id = build_code_id(storage, msg_id)
+    stream_url = f"{FQDN}{build_stream_path(storage, msg_id)}"
     lines: list[str] = []
     if disabled:
         lines.append(DISABLED_MARKER)
@@ -1534,131 +2039,140 @@ def _build_bin_caption(
 
 async def fix_seasons_in_channel(filter_text: str = "") -> dict:
     """
-    Scan BIN_CHANNEL video messages, check attached filenames for real S/E numbers,
+    Scan BIN_CHANNEL and FORUM_GROUP video messages, check attached filenames for real S/E numbers,
     and update mislabeled captions + catalog.json + grabbed_export.json in place.
     """
     filter_kp = parse_kp_id(filter_text) if filter_text else None
     filter_key = _series_match_key(filter_text) if (filter_text and not filter_kp) else ""
 
-    batch_size = 100
-    current_start = 1
-    empty_batches = 0
     scanned = 0
     fixed = 0
     rebuilt_exports = 0
     touched_groups: dict[str, tuple[int | None, str]] = {}
     series_stats: dict[str, dict] = {}
 
-    while True:
-        batch_end = current_start + batch_size
-        ids = list(range(current_start, batch_end))
-        try:
-            messages = await bot.get_messages(BIN_CHANNEL, ids=ids)
-        except FloodWaitError as e:
-            await asyncio.sleep(e.seconds + 1)
-            continue
-        except Exception as e:
-            logger.error(f"Error scanning BIN_CHANNEL in fix_seasons ({current_start}-{batch_end - 1}): {e}")
-            break
+    storages_to_scan: list[tuple[str, int]] = [("bin", BIN_CHANNEL)]
+    if FORUM_GROUP:
+        storages_to_scan.append(("forum", FORUM_GROUP))
 
-        found_in_batch = False
-        for msg in messages:
-            if not msg:
+    for storage, target_chat in storages_to_scan:
+        batch_size = 100
+        current_start = 1
+        empty_batches = 0
+
+        while True:
+            batch_end = current_start + batch_size
+            ids = list(range(current_start, batch_end))
+            try:
+                messages = await bot.get_messages(target_chat, ids=ids)
+            except FloodWaitError as e:
+                await asyncio.sleep(e.seconds + 1)
                 continue
-            found_in_batch = True
-            if not msg.media:
-                continue
-            if getattr(msg, "photo", None) and not getattr(msg, "document", None) and not getattr(msg, "video", None):
-                continue
-
-            file_name, file_size, _ = get_file_info(msg)
-            if not file_size:
-                continue
-
-            raw_text = msg.raw_text or ""
-            clean_title = extract_clean_title(msg, file_name)
-            kp_match = KP_TEXT_RE.search(raw_text)
-            kp_id = int(kp_match.group(1)) if kp_match else None
-            poster_match = POSTER_TEXT_RE.search(raw_text)
-            poster_url = poster_match.group(1).strip() if poster_match else ""
-            is_disabled = DISABLED_MARKER in raw_text or msg.id in DISABLED_IDS
-
-            series_base = _series_base_title(clean_title)
-            s_key = f"kp:{kp_id}" if kp_id else f"t:{_series_match_key(series_base)}"
-
-            if filter_kp and kp_id != filter_kp:
-                continue
-            if filter_key and filter_key not in _series_match_key(series_base):
-                continue
-
-            scanned += 1
-            cap_s, cap_e = _parse_se_from_text(clean_title, allow_nxnn=False)
-            doc_fname = _extract_document_filename(msg) or file_name
-            fn_s, fn_e = _parse_se_from_text(doc_fname, allow_nxnn=True)
-
-            final_s, final_e = cap_s, cap_e
-            if fn_s is not None and fn_e is not None and (fn_s != cap_s or fn_e != cap_e):
-                new_title = f"{series_base} — {fn_s} сезон {fn_e} серия"
-                new_caption = _build_bin_caption(
-                    msg.id,
-                    new_title,
-                    kp_id=kp_id,
-                    poster_url=poster_url,
-                    disabled=is_disabled,
-                )
-                try:
-                    await bot.edit_message(
-                        BIN_CHANNEL,
-                        msg.id,
-                        new_caption,
-                        parse_mode="html",
-                        link_preview=False,
-                    )
-                    final_s, final_e = fn_s, fn_e
-                    clean_title = new_title
-                    fixed += 1
-                    touched_groups[s_key] = (kp_id, series_base)
-                    await asyncio.sleep(0.15)
-                except FloodWaitError as e:
-                    await asyncio.sleep(e.seconds + 1)
-                except Exception as edit_err:
-                    logger.warning(f"fix_seasons edit failed for msg {msg.id}: {edit_err}")
-
-            entry = {
-                "id": msg.id,
-                "code": f"{ID_PREFIX}{msg.id}",
-                "title": clean_title,
-                "size": human_readable_size(file_size),
-            }
-            if kp_id:
-                entry["kp_id"] = kp_id
-            if poster_url:
-                entry["poster"] = poster_url
-            CATALOG[msg.id] = entry
-
-            if final_s is not None and final_e is not None:
-                st = series_stats.setdefault(
-                    s_key,
-                    {
-                        "kp_id": kp_id,
-                        "title": series_base,
-                        "seasons": set(),
-                        "max_s1_ep": 0,
-                        "s1_count": 0,
-                    },
-                )
-                st["seasons"].add(final_s)
-                if final_s == 1:
-                    st["s1_count"] += 1
-                    st["max_s1_ep"] = max(st["max_s1_ep"], final_e)
-
-        if found_in_batch:
-            empty_batches = 0
-        else:
-            empty_batches += 1
-            if empty_batches >= 3:
+            except Exception as e:
+                logger.error(f"Error scanning {storage} in fix_seasons ({current_start}-{batch_end - 1}): {e}")
                 break
-        current_start = batch_end
+
+            found_in_batch = False
+            for msg in messages:
+                if not msg:
+                    continue
+                found_in_batch = True
+                if not msg.media:
+                    continue
+                if getattr(msg, "photo", None) and not getattr(msg, "document", None) and not getattr(msg, "video", None):
+                    continue
+
+                file_name, file_size, _ = get_file_info(msg)
+                if not file_size:
+                    continue
+
+                raw_text = msg.raw_text or ""
+                clean_title = extract_clean_title(msg, file_name)
+                kp_match = KP_TEXT_RE.search(raw_text)
+                kp_id = int(kp_match.group(1)) if kp_match else None
+                poster_match = POSTER_TEXT_RE.search(raw_text)
+                poster_url = poster_match.group(1).strip() if poster_match else ""
+                s_key_cat = make_storage_key(storage, msg.id)
+                is_disabled = DISABLED_MARKER in raw_text or s_key_cat in DISABLED_IDS
+
+                series_base = _series_base_title(clean_title)
+                s_key = f"kp:{kp_id}" if kp_id else f"t:{_series_match_key(series_base)}"
+
+                if filter_kp and kp_id != filter_kp:
+                    continue
+                if filter_key and filter_key not in _series_match_key(series_base):
+                    continue
+
+                scanned += 1
+                cap_s, cap_e = _parse_se_from_text(clean_title, allow_nxnn=False)
+                doc_fname = _extract_document_filename(msg) or file_name
+                fn_s, fn_e = _parse_se_from_text(doc_fname, allow_nxnn=True)
+
+                final_s, final_e = cap_s, cap_e
+                if fn_s is not None and fn_e is not None and (fn_s != cap_s or fn_e != cap_e):
+                    new_title = f"{series_base} — {fn_s} сезон {fn_e} серия"
+                    new_caption = _build_bin_caption(
+                        msg.id,
+                        new_title,
+                        storage=storage,
+                        kp_id=kp_id,
+                        poster_url=poster_url,
+                        disabled=is_disabled,
+                    )
+                    try:
+                        await bot.edit_message(
+                            target_chat,
+                            msg.id,
+                            new_caption,
+                            parse_mode="html",
+                            link_preview=False,
+                        )
+                        final_s, final_e = fn_s, fn_e
+                        clean_title = new_title
+                        fixed += 1
+                        touched_groups[s_key] = (kp_id, series_base)
+                        await asyncio.sleep(0.15)
+                    except FloodWaitError as e:
+                        await asyncio.sleep(e.seconds + 1)
+                    except Exception as edit_err:
+                        logger.warning(f"fix_seasons edit failed for {s_key_cat}: {edit_err}")
+
+                entry = {
+                    "id": msg.id,
+                    "storage": storage,
+                    "code": build_code_id(storage, msg.id),
+                    "title": clean_title,
+                    "size": human_readable_size(file_size),
+                }
+                if kp_id:
+                    entry["kp_id"] = kp_id
+                if poster_url:
+                    entry["poster"] = poster_url
+                CATALOG[s_key_cat] = entry
+
+                if final_s is not None and final_e is not None:
+                    st = series_stats.setdefault(
+                        s_key,
+                        {
+                            "kp_id": kp_id,
+                            "title": series_base,
+                            "seasons": set(),
+                            "max_s1_ep": 0,
+                            "s1_count": 0,
+                        },
+                    )
+                    st["seasons"].add(final_s)
+                    if final_s == 1:
+                        st["s1_count"] += 1
+                        st["max_s1_ep"] = max(st["max_s1_ep"], final_e)
+
+            if found_in_batch:
+                empty_batches = 0
+            else:
+                empty_batches += 1
+                if empty_batches >= 3:
+                    break
+            current_start = batch_end
 
     save_catalog(CATALOG)
     rebuild_kp_stream_index()
@@ -1815,23 +2329,29 @@ def _is_confident_kp_match(clean_query: str, expected_year: int | None, kp_meta)
     return False
 
 
-async def _apply_kp_to_message(
+async def _apply_kp_to_target(
+    storage: str,
     msg_id: int,
     kp_id: int,
     kp_meta=None,
     *,
     overwrite_existing: bool = False,
 ) -> tuple[bool, str]:
-    """Edit an existing BIN_CHANNEL post in-place to attach kp_id & poster without changing msg_id."""
+    """Edit an existing BIN_CHANNEL or FORUM_GROUP post in-place to attach kp_id & poster without changing msg_id."""
+    if storage == "forum" and not FORUM_GROUP:
+        return False, "forum_not_configured"
+    target_chat = get_chat_for_storage(storage)
+    s_key = make_storage_key(storage, msg_id)
+
     msg = None
     while True:
         try:
-            msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
+            msg = await bot.get_messages(target_chat, ids=msg_id)
             break
         except FloodWaitError as e:
             await asyncio.sleep(e.seconds + 1)
         except Exception as e:
-            logger.warning(f"Failed fetching BIN_CHANNEL msg {msg_id} for kp binding: {e}")
+            logger.warning(f"Failed fetching {s_key} for kp binding: {e}")
             return False, "fetch_error"
 
     if not msg or not msg.media:
@@ -1846,8 +2366,8 @@ async def _apply_kp_to_message(
     existing_kp_m = KP_TEXT_RE.search(raw_text)
     if existing_kp_m and not overwrite_existing:
         existing_kp = int(existing_kp_m.group(1))
-        if msg_id in CATALOG and not CATALOG[msg_id].get("kp_id"):
-            CATALOG[msg_id]["kp_id"] = existing_kp
+        if s_key in CATALOG and not CATALOG[s_key].get("kp_id"):
+            CATALOG[s_key]["kp_id"] = existing_kp
         return False, "already_has_kp"
 
     current_title = extract_clean_title(msg, file_name)
@@ -1857,11 +2377,12 @@ async def _apply_kp_to_message(
     existing_poster_m = POSTER_TEXT_RE.search(raw_text)
     existing_poster = existing_poster_m.group(1).strip() if existing_poster_m else ""
     poster_url = (kp_meta.poster_url if kp_meta and kp_meta.poster_url else "") or existing_poster
-    is_disabled = (DISABLED_MARKER in raw_text) or (msg_id in DISABLED_IDS)
+    is_disabled = (DISABLED_MARKER in raw_text) or (s_key in DISABLED_IDS)
 
     new_caption = _build_bin_caption(
         msg_id,
         current_title,
+        storage=storage,
         kp_id=kp_id,
         poster_url=poster_url,
         disabled=is_disabled,
@@ -1870,7 +2391,7 @@ async def _apply_kp_to_message(
     while True:
         try:
             await bot.edit_message(
-                BIN_CHANNEL,
+                target_chat,
                 msg_id,
                 new_caption,
                 parse_mode="html",
@@ -1882,30 +2403,31 @@ async def _apply_kp_to_message(
         except FloodWaitError as e:
             await asyncio.sleep(e.seconds + 1)
         except Exception as e:
-            logger.warning(f"Failed editing BIN_CHANNEL msg {msg_id} with kp{kp_id}: {e}")
+            logger.warning(f"Failed editing {s_key} with kp{kp_id}: {e}")
             return False, f"edit_error: {e}"
 
-    entry = CATALOG.get(msg_id) or {
+    entry = CATALOG.get(s_key) or {
         "id": msg_id,
-        "code": f"{ID_PREFIX}{msg_id}",
+        "storage": storage,
+        "code": build_code_id(storage, msg_id),
         "title": current_title,
         "size": human_readable_size(file_size),
     }
+    entry["storage"] = storage
+    entry["code"] = build_code_id(storage, msg_id)
     entry["title"] = current_title
     entry["kp_id"] = int(kp_id)
     if poster_url:
         entry["poster"] = poster_url
-    CATALOG[msg_id] = entry
-    KP_STREAM_INDEX.setdefault(int(kp_id), msg_id)
+    CATALOG[s_key] = entry
+    KP_STREAM_INDEX.setdefault(int(kp_id), s_key)
 
-    needle = f"/stream/{msg_id}"
     export_changed = False
     for rec in grabber.export_records:
         matched_rec = False
         for s in rec.get("seasons") or []:
             for ep in s.get("episodes") or []:
-                u = str(ep.get("url") or "")
-                if u.endswith(needle) or f"{needle}/" in u:
+                if grabber._extract_storage_key_from_url(str(ep.get("url") or "")) == s_key:
                     matched_rec = True
                     break
             if matched_rec:
@@ -1932,20 +2454,21 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
             await sync_catalog_tail()
 
         missing_items = [
-            (int(mid), item)
-            for mid, item in sorted(CATALOG.items())
+            (s_key, item)
+            for s_key, item in sorted(CATALOG.items())
             if not item.get("kp_id")
         ]
         if not missing_items:
             await bot.send_message(
                 chat_id,
-                "✅ Все видео в <code>BIN_CHANNEL</code> уже привязаны к Кинопоиску (<code>kp_id</code> есть у всех).",
+                "✅ Все видео в каталоге уже привязаны к Кинопоиску (<code>kp_id</code> есть у всех).",
                 parse_mode="html",
             )
             return
 
         groups: dict[str, dict] = {}
-        for mid, item in missing_items:
+        for s_key, item in missing_items:
+            st, mid = parse_storage_key(s_key)
             title = str(item.get("title") or "")
             raw_base = _series_base_title(title)
             clean_q, ext_year = _prepare_enrich_query(raw_base)
@@ -1953,15 +2476,15 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
             grp = groups.setdefault(
                 g_key,
                 {
-                    "raw_base": raw_base or f"br{mid}",
+                    "raw_base": raw_base or build_code_id(st, mid),
                     "clean_query": clean_q,
                     "year": ext_year,
-                    "msg_ids": [],
+                    "targets": [],
                 },
             )
-            grp["msg_ids"].append(mid)
+            grp["targets"].append((st, mid))
 
-        mode_label = "предпросмотр (без изменений)" if dry_run else "обновление подписей в BIN_CHANNEL"
+        mode_label = "предпросмотр (без изменений)" if dry_run else "обновление подписей в хранилище"
         await bot.send_message(
             chat_id,
             f"🔎 <b>Запускаю /enrich</b> ({mode_label})\n\n"
@@ -1985,14 +2508,16 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
             clean_q = grp["clean_query"]
             ext_year = grp["year"]
             raw_base = grp["raw_base"]
-            mids: list[int] = grp["msg_ids"]
-            first_mid = mids[0]
-            count_suffix = f" ({len(mids)} сер.)" if len(mids) > 1 else ""
+            targets: list[tuple[str, int]] = grp["targets"]
+            first_st, first_mid = targets[0]
+            first_code = build_code_id(first_st, first_mid)
+            set_kp_arg = first_code if first_st == "forum" else str(first_mid)
+            count_suffix = f" ({len(targets)} сер.)" if len(targets) > 1 else ""
 
             if not clean_q:
                 unmatched_lines.append(
-                    f"• {ID_PREFIX}{first_mid}{count_suffix} «{raw_base}» — нечистое/общее название → /set_kp {first_mid} kp<ID>"
-                    + (" all" if len(mids) > 1 else "")
+                    f"• {first_code}{count_suffix} «{raw_base}» — нечистое/общее название → /set_kp {set_kp_arg} kp<ID>"
+                    + (" all" if len(targets) > 1 else "")
                 )
                 continue
 
@@ -2005,31 +2530,31 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
                     if kp_meta
                     else ""
                 )
-                cmd_hint = f"/set_kp {first_mid} kp{kp_meta.kp_id}" if kp_meta else f"/set_kp {first_mid} kp<ID>"
-                if len(mids) > 1:
+                cmd_hint = f"/set_kp {set_kp_arg} kp{kp_meta.kp_id}" if kp_meta else f"/set_kp {set_kp_arg} kp<ID>"
+                if len(targets) > 1:
                     cmd_hint += " all"
                 unmatched_lines.append(
-                    f"• {ID_PREFIX}{first_mid}{count_suffix} «{raw_base}»{hint} → {cmd_hint}"
+                    f"• {first_code}{count_suffix} «{raw_base}»{hint} → {cmd_hint}"
                 )
                 continue
 
             matched_groups += 1
             if dry_run:
                 matched_lines.append(
-                    f"• {ID_PREFIX}{first_mid}{count_suffix} «{raw_base}» → {kp_meta.display_title()} (kp{kp_meta.kp_id})"
+                    f"• {first_code}{count_suffix} «{raw_base}» → {kp_meta.display_title()} (kp{kp_meta.kp_id})"
                 )
             else:
                 grp_updated = 0
-                for mid in mids:
+                for st, mid in targets:
                     if _enrich_stop_event.is_set():
                         break
-                    ok, _ = await _apply_kp_to_message(mid, kp_meta.kp_id, kp_meta)
+                    ok, _ = await _apply_kp_to_target(st, mid, kp_meta.kp_id, kp_meta)
                     if ok:
                         updated_msgs += 1
                         grp_updated += 1
                     await asyncio.sleep(0.25)
                 matched_lines.append(
-                    f"• {ID_PREFIX}{first_mid}{count_suffix} «{raw_base}» → kp{kp_meta.kp_id} ({kp_meta.display_title()}) [обновлено: {grp_updated}]"
+                    f"• {first_code}{count_suffix} «{raw_base}» → kp{kp_meta.kp_id} ({kp_meta.display_title()}) [обновлено: {grp_updated}]"
                 )
 
             if idx % 15 == 0 and idx < total_groups:
@@ -2051,7 +2576,7 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
             f"🎬 Совпало тайтлов: <code>{matched_groups}/{total_groups}</code>",
         ]
         if not dry_run:
-            summary_lines.append(f"✏️ Обновлено сообщений в канале: <code>{updated_msgs}</code>")
+            summary_lines.append(f"✏️ Обновлено сообщений: <code>{updated_msgs}</code>")
         summary_lines.append(f"⚠️ Не удалось уверенно сопоставить: <code>{len(unmatched_lines)}</code>")
 
         if dry_run and matched_lines:
@@ -2062,7 +2587,7 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
             if len(matched_lines) > 10:
                 summary_lines.append(f"…и ещё {len(matched_lines) - 10} (см. файл ниже)")
             summary_lines.append("")
-            summary_lines.append("Чтобы применить изменения в канале, отправьте <code>/enrich</code>")
+            summary_lines.append("Чтобы применить изменения, отправьте <code>/enrich</code>")
 
         if unmatched_lines:
             summary_lines.append("")
@@ -2100,7 +2625,7 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
 
 @bot.on(events.NewMessage(pattern=r"^/enrich(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_enrich(event):
-    """In-place match and attach Kinopoisk IDs & posters to existing BIN_CHANNEL videos without changing msg IDs."""
+    """In-place match and attach Kinopoisk IDs & posters to existing channel/forum videos without changing msg IDs."""
     if not is_owner(event):
         return
 
@@ -2138,7 +2663,7 @@ async def handle_stop_enrich(event):
 
 @bot.on(events.NewMessage(pattern=r"^/set_kp(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_set_kp(event):
-    """Manually bind a BIN_CHANNEL video (or all matching-title episodes with 'all') to a kpID in place."""
+    """Manually bind a BIN_CHANNEL / FORUM_GROUP video (or all matching-title episodes with 'all') to a kpID in place."""
     if not is_owner(event):
         return
 
@@ -2151,15 +2676,15 @@ async def handle_set_kp(event):
         apply_all = True
         tokens = tokens[:-1]
 
-    msg_id: int | None = None
+    target: tuple[str, int] | None = None
     kp_id: int | None = None
 
     if len(tokens) >= 2:
         try:
             url_m = re.search(r"/(?:stream|watch)/([^\s/?#]+)", tokens[0])
-            msg_id = parse_message_id(url_m.group(1) if url_m else tokens[0])
+            target = parse_storage_token(url_m.group(1) if url_m else tokens[0])
         except ValueError:
-            msg_id = None
+            target = None
         kp_id = parse_kp_id(tokens[1])
     elif len(tokens) == 1 and event.is_reply:
         kp_id = parse_kp_id(tokens[0])
@@ -2168,32 +2693,39 @@ async def handle_set_kp(event):
             url_m = re.search(r"/(?:stream|watch)/([^\s/?#]+)", reply_msg.raw_text)
             if url_m:
                 try:
-                    msg_id = parse_message_id(url_m.group(1))
+                    target = parse_storage_token(url_m.group(1))
                 except ValueError:
-                    msg_id = None
-            if msg_id is None:
+                    target = None
+            if target is None:
+                f_m = re.search(rf"\b{re.escape(FORUM_ID_PREFIX)}(\d+)\b", reply_msg.raw_text, re.IGNORECASE)
+                if f_m:
+                    target = ("forum", int(f_m.group(1)))
+            if target is None:
                 code_m = re.search(rf"\b{re.escape(ID_PREFIX)}(\d+)\b", reply_msg.raw_text, re.IGNORECASE)
                 if code_m:
-                    msg_id = int(code_m.group(1))
+                    target = ("bin", int(code_m.group(1)))
 
-    if not msg_id or not kp_id:
+    if not target or not kp_id:
         await event.respond(
             "⚠️ Использование:\n"
             "• <code>/set_kp 412 kp1007472</code>\n"
+            f"• <code>/set_kp {html.escape(FORUM_ID_PREFIX)}12 kp1007472</code>\n"
             "• <code>/set_kp br412 412246 all</code> (для всех серий с тем же названием)\n"
             "• или ответом на сообщение бота: <code>/set_kp kp1007472</code>",
             parse_mode="html",
         )
         return
 
+    storage, msg_id = target
     kp_meta = await kinopoisk_client.get_by_id(kp_id) if kinopoisk_client.is_configured() else None
 
-    target_ids = [msg_id]
+    target_list: list[tuple[str, int]] = [(storage, msg_id)]
     if apply_all:
-        base_item = CATALOG.get(msg_id)
+        s_key = make_storage_key(storage, msg_id)
+        base_item = CATALOG.get(s_key)
         if not base_item:
             try:
-                bmsg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
+                bmsg = await bot.get_messages(get_chat_for_storage(storage), ids=msg_id)
                 if bmsg:
                     fname, _, _ = get_file_info(bmsg)
                     base_title = extract_clean_title(bmsg, fname)
@@ -2205,23 +2737,23 @@ async def handle_set_kp(event):
             base_title = str(base_item.get("title") or "")
         base_key = _series_match_key(base_title)
         if base_key:
-            for mid, item in sorted(CATALOG.items()):
-                if _series_match_key(str(item.get("title") or "")) == base_key and mid not in target_ids:
-                    target_ids.append(int(mid))
+            for c_key, item in sorted(CATALOG.items()):
+                c_st, c_mid = parse_storage_key(c_key)
+                if _series_match_key(str(item.get("title") or "")) == base_key and (c_st, c_mid) not in target_list:
+                    target_list.append((c_st, c_mid))
 
     updated = 0
-    last_title = ""
-    for mid in target_ids:
-        ok, info = await _apply_kp_to_message(mid, kp_id, kp_meta, overwrite_existing=True)
+    for st, mid in target_list:
+        ok, _ = await _apply_kp_to_target(st, mid, kp_id, kp_meta, overwrite_existing=True)
         if ok:
             updated += 1
-            last_title = info
-        if len(target_ids) > 1:
+        if len(target_list) > 1:
             await asyncio.sleep(0.2)
 
+    code_id = build_code_id(storage, msg_id)
     if updated == 0:
         await event.respond(
-            f"❌ Не удалось обновить <code>{html.escape(ID_PREFIX)}{msg_id}</code> (сообщение не найдено в BIN_CHANNEL или не является видео).",
+            f"❌ Не удалось обновить <code>{html.escape(code_id)}</code> (сообщение не найдено в хранилище или не является видео).",
             parse_mode="html",
         )
         return
@@ -2230,12 +2762,13 @@ async def handle_set_kp(event):
     rebuild_kp_stream_index()
 
     kp_title = kp_meta.display_title() if kp_meta else f"kp{kp_id}"
+    stream_url = f"{FQDN}{build_stream_path(storage, msg_id)}"
     await event.respond(
         f"✅ <b>Привязано к Кинопоиску!</b>\n\n"
         f"🎬 <b>Тайтл:</b> {html.escape(kp_title)}\n"
         f"🎞 <b>KP ID:</b> <code>kp{kp_id}</code>\n"
-        f"✏️ <b>Обновлено постов в канале:</b> <code>{updated}</code>\n"
-        f"🔗 Ссылка <code>{html.escape(FQDN)}/stream/{msg_id}</code> сохранена без изменений.",
+        f"✏️ <b>Обновлено постов:</b> <code>{updated}</code>\n"
+        f"🔗 Ссылка <code>{html.escape(stream_url)}</code> сохранена без изменений.",
         parse_mode="html",
         link_preview=False,
     )
@@ -2243,7 +2776,7 @@ async def handle_set_kp(event):
 
 @bot.on(events.NewMessage(pattern=r"^/regrab(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_regrab(event):
-    """Delete broken episodes of a specific series/movie from BIN_CHANNEL and re-grab it cleanly."""
+    """Delete broken episodes of a specific series/movie from BIN_CHANNEL & FORUM_GROUP and re-grab it cleanly."""
     if not is_owner(event):
         return
 
@@ -2278,79 +2811,93 @@ async def handle_regrab(event):
                 break
 
     matched_title = query
-    ids_to_delete: set[int] = set()
+    ids_to_delete: dict[str, set[int]] = {"bin": set(), "forum": set()}
 
     # Collect from CATALOG first
-    for mid, item in list(CATALOG.items()):
+    for s_key, item in list(CATALOG.items()):
         item_kp = item.get("kp_id")
         item_key = _series_match_key(item.get("title", ""))
         if (target_kp and item_kp and int(item_kp) == target_kp) or (
             target_key and item_key and item_key == target_key
         ):
-            ids_to_delete.add(int(mid))
+            st, mid = parse_storage_key(s_key)
+            ids_to_delete[st].add(mid)
             if item.get("title"):
                 matched_title = _series_base_title(str(item["title"]))
 
-    # Also scan BIN_CHANNEL to catch recent uploads & poster posts not yet synced
-    batch_size = 100
-    current_start = 1
-    empty_batches = 0
-    while True:
-        batch_end = current_start + batch_size
-        try:
-            messages = await bot.get_messages(BIN_CHANNEL, ids=list(range(current_start, batch_end)))
-        except FloodWaitError as e:
-            await asyncio.sleep(e.seconds + 1)
-            continue
-        except Exception as e:
-            logger.error(f"Error scanning BIN_CHANNEL in /regrab ({current_start}-{batch_end - 1}): {e}")
-            break
+    # Also scan BIN_CHANNEL and FORUM_GROUP to catch recent uploads & poster posts not yet synced
+    storages_to_scan: list[tuple[str, int]] = [("bin", BIN_CHANNEL)]
+    if FORUM_GROUP:
+        storages_to_scan.append(("forum", FORUM_GROUP))
 
-        found_in_batch = False
-        for msg in messages:
-            if not msg:
+    for storage, target_chat in storages_to_scan:
+        batch_size = 100
+        current_start = 1
+        empty_batches = 0
+        while True:
+            batch_end = current_start + batch_size
+            try:
+                messages = await bot.get_messages(target_chat, ids=list(range(current_start, batch_end)))
+            except FloodWaitError as e:
+                await asyncio.sleep(e.seconds + 1)
                 continue
-            found_in_batch = True
-            raw_msg_text = msg.raw_text or ""
-            kp_m = KP_TEXT_RE.search(raw_msg_text)
-            msg_kp = int(kp_m.group(1)) if kp_m else None
-            msg_title = extract_clean_title(msg, "")
-            poster_title = ""
-            if not msg_title or msg_title == "Видео":
-                poster_line_m = re.search(r"🖼\s*Постер:\s*(?!https?://)(.+)", raw_msg_text)
-                if poster_line_m:
-                    poster_title = poster_line_m.group(1).strip()
-            msg_key = _series_match_key(poster_title or msg_title)
-            if (target_kp and msg_kp == target_kp) or (target_key and msg_key and msg_key == target_key):
-                ids_to_delete.add(int(msg.id))
-                if msg_title and msg_title != "Видео":
-                    matched_title = _series_base_title(msg_title)
-
-        if found_in_batch:
-            empty_batches = 0
-        else:
-            empty_batches += 1
-            if empty_batches >= 3:
+            except Exception as e:
+                logger.error(f"Error scanning {storage} in /regrab ({current_start}-{batch_end - 1}): {e}")
                 break
-        current_start = batch_end
+
+            found_in_batch = False
+            for msg in messages:
+                if not msg:
+                    continue
+                found_in_batch = True
+                action = getattr(msg, "action", None)
+                if action is not None:
+                    continue
+                raw_msg_text = msg.raw_text or ""
+                kp_m = KP_TEXT_RE.search(raw_msg_text)
+                msg_kp = int(kp_m.group(1)) if kp_m else None
+                msg_title = extract_clean_title(msg, "")
+                poster_title = ""
+                if not msg_title or msg_title == "Видео":
+                    poster_line_m = re.search(r"🖼\s*Постер:\s*(?!https?://)(.+)", raw_msg_text)
+                    if poster_line_m:
+                        poster_title = poster_line_m.group(1).strip()
+                msg_key = _series_match_key(poster_title or msg_title)
+                if (target_kp and msg_kp == target_kp) or (target_key and msg_key and msg_key == target_key):
+                    ids_to_delete[storage].add(int(msg.id))
+                    if msg_title and msg_title != "Видео":
+                        matched_title = _series_base_title(msg_title)
+
+            if found_in_batch:
+                empty_batches = 0
+            else:
+                empty_batches += 1
+                if empty_batches >= 3:
+                    break
+            current_start = batch_end
 
     deleted_count = 0
-    sorted_ids = sorted(ids_to_delete)
-    for idx in range(0, len(sorted_ids), 100):
-        chunk = sorted_ids[idx : idx + 100]
-        try:
-            await bot.delete_messages(BIN_CHANNEL, chunk)
-            deleted_count += len(chunk)
-        except FloodWaitError as e:
-            await asyncio.sleep(e.seconds + 1)
-            await bot.delete_messages(BIN_CHANNEL, chunk)
-            deleted_count += len(chunk)
-        except Exception as del_err:
-            logger.warning(f"Failed deleting BIN_CHANNEL chunk {chunk[:5]}: {del_err}")
+    for storage, msg_set in ids_to_delete.items():
+        if storage == "forum" and not FORUM_GROUP:
+            continue
+        target_chat = get_chat_for_storage(storage)
+        sorted_ids = sorted(msg_set)
+        for idx in range(0, len(sorted_ids), 100):
+            chunk = sorted_ids[idx : idx + 100]
+            try:
+                await bot.delete_messages(target_chat, chunk)
+                deleted_count += len(chunk)
+            except FloodWaitError as e:
+                await asyncio.sleep(e.seconds + 1)
+                await bot.delete_messages(target_chat, chunk)
+                deleted_count += len(chunk)
+            except Exception as del_err:
+                logger.warning(f"Failed deleting {storage} chunk {chunk[:5]}: {del_err}")
+        for mid in sorted_ids:
+            s_key = make_storage_key(storage, mid)
+            CATALOG.pop(s_key, None)
+            DISABLED_IDS.discard(s_key)
 
-    for mid in sorted_ids:
-        CATALOG.pop(mid, None)
-        DISABLED_IDS.discard(mid)
     save_catalog(CATALOG)
     save_disabled_ids(DISABLED_IDS)
     rebuild_kp_stream_index()
@@ -2362,7 +2909,7 @@ async def handle_regrab(event):
     if grabber.is_running():
         await status.edit(
             f"🧹 <b>Очистка выполнена!</b>\n\n"
-            f"🗑 Удалено старых сообщений из BIN_CHANNEL: <code>{deleted_count}</code>\n"
+            f"🗑 Удалено старых сообщений: <code>{deleted_count}</code>\n"
             f"♻️ Запись сброшена из истории выгрузок.\n\n"
             f"Сейчас идёт другой импорт, поэтому перезагрузка не запущена автоматически.\n"
             f"Когда он закончится (или после /stop), отправьте:\n"
@@ -2373,7 +2920,7 @@ async def handle_regrab(event):
 
     ok, start_msg = await grabber.start_grab_list([regrab_query])
     await status.edit(
-        f"🧹 Удалено старых сообщений из BIN_CHANNEL: <code>{deleted_count}</code>\n\n{start_msg}",
+        f"🧹 Удалено старых сообщений: <code>{deleted_count}</code>\n\n{start_msg}",
         parse_mode="html",
     )
 
@@ -2527,13 +3074,17 @@ async def handle_media(event):
     # 1. User selected an inline result inside our bot's DM -> deliver the actual video!
     if event.is_private and BOT_SELF_ID and getattr(message, "via_bot_id", None) == BOT_SELF_ID:
         raw_txt = message.raw_text or ""
-        code_match = re.search(rf"\b{re.escape(ID_PREFIX)}(\d+)\b", raw_txt, re.IGNORECASE)
-        if code_match:
-            msg_id = int(code_match.group(1))
+        f_match = re.search(rf"\b{re.escape(FORUM_ID_PREFIX)}(\d+)\b", raw_txt, re.IGNORECASE)
+        b_match = re.search(rf"\b{re.escape(ID_PREFIX)}(\d+)\b", raw_txt, re.IGNORECASE)
+        if f_match or b_match:
+            if f_match and (not b_match or FORUM_ID_PREFIX.lower() != ID_PREFIX.lower()):
+                storage, msg_id = "forum", int(f_match.group(1))
+            else:
+                storage, msg_id = "bin", int(b_match.group(1))
             kp_m = KP_TEXT_RE.search(raw_txt)
             kp_id = int(kp_m.group(1)) if kp_m else None
-            if _mark_inline_delivered(event.sender_id, f"vid:{msg_id}"):
-                await send_video_to_chat(event.chat_id, msg_id, kp_id=kp_id)
+            if _mark_inline_delivered(event.sender_id, f"vid:{storage}:{msg_id}"):
+                await send_video_to_chat(event.chat_id, storage, msg_id, kp_id=kp_id)
             return
         kp_m = KP_TEXT_RE.search(raw_txt)
         if kp_m:
@@ -2554,11 +3105,17 @@ async def handle_media(event):
 
         matched = _group_catalog_for_search(query_text.lower())
         if len(matched) == 1:
-            await send_video_to_chat(event.chat_id, int(matched[0]["id"]), kp_id=matched[0].get("kp_id"))
+            m0 = matched[0]
+            await send_video_to_chat(
+                event.chat_id,
+                m0.get("storage") or "bin",
+                int(m0["id"]),
+                kp_id=m0.get("kp_id"),
+            )
             return
         if matched:
             pick_buttons = [
-                [Button.inline(f"🎬 {m['title'][:45]}", f"pick:{m['id']}".encode("utf-8"))]
+                [Button.inline(f"🎬 {m['title'][:45]}", f"pick:{m.get('storage') or 'bin'}:{m['id']}".encode("utf-8"))]
                 for m in matched[:5]
             ]
             pick_buttons.append([Button.switch_inline("🔍 Показать в инлайн-режиме", query=query_text, same_peer=True)])
@@ -2596,41 +3153,82 @@ async def handle_media(event):
     try:
         orig_name, _, _ = get_file_info(message)
         clean_title = extract_clean_title(message, orig_name)
+        raw_caption = message.raw_text or ""
+        kp_match = KP_TEXT_RE.search(raw_caption)
+        manual_kp_id = int(kp_match.group(1)) if kp_match else None
 
-        # Send media to BIN_CHANNEL (reuses Telegram media without re-downloading)
-        bin_msg = await bot.send_file(
-            BIN_CHANNEL,
-            file=message.media,
-            caption=f"🎬 {clean_title}"
-        )
+        target_storage = "forum" if FORUM_GROUP else "bin"
+        target_chat = get_chat_for_storage(target_storage)
+        poster_url = ""
+        category = "Фильм"
+        topic_name = ""
+
+        if target_storage == "forum":
+            kp_meta = (
+                await kinopoisk_client.get_by_id(manual_kp_id)
+                if (manual_kp_id and kinopoisk_client.is_configured())
+                else None
+            )
+            if kp_meta:
+                category = kp_meta.category
+                poster_url = kp_meta.poster_url
+                if clean_title.lower() in _ENRICH_GENERIC_TITLES:
+                    clean_title = kp_meta.display_title()
+            else:
+                se_s, se_e = _parse_se_from_text(f"{clean_title} {orig_name}", allow_nxnn=True)
+                category = _detect_category(
+                    clean_title,
+                    raw_caption,
+                    has_multiple_episodes=(se_s is not None or se_e is not None),
+                )
+            topic_name = CATEGORY_TO_TOPIC.get(category, "Фильмы")
+            bin_msg = await send_file_to_forum_topic(
+                message.media,
+                caption=f"🎬 {clean_title}",
+                topic_name=topic_name,
+            )
+        else:
+            bin_msg = await bot.send_file(
+                BIN_CHANNEL,
+                file=message.media,
+                caption=f"🎬 {clean_title}"
+            )
 
         file_name, file_size, mime_type = get_file_info(bin_msg)
-        code_id = f"{ID_PREFIX}{bin_msg.id}"
-        stream_url = f"{FQDN}/stream/{bin_msg.id}"
+        code_id = build_code_id(target_storage, bin_msg.id)
+        stream_url = f"{FQDN}{build_stream_path(target_storage, bin_msg.id)}"
         formatted_size = human_readable_size(file_size)
-        kp_match = KP_TEXT_RE.search(message.raw_text or "")
-        manual_kp_id = int(kp_match.group(1)) if kp_match else None
-        upsert_catalog_entry(bin_msg.id, clean_title, formatted_size, kp_id=manual_kp_id)
+        upsert_catalog_entry(
+            bin_msg.id,
+            clean_title,
+            formatted_size,
+            kp_id=manual_kp_id,
+            poster_url=poster_url,
+            storage=target_storage,
+        )
 
         escaped_title = html.escape(clean_title)
         escaped_code = html.escape(code_id)
         escaped_url = html.escape(stream_url)
         escaped_size = html.escape(formatted_size)
 
-        # Update caption in BIN_CHANNEL with assigned ID and short stream URL
-        bin_caption = (
-            f"🎬 <b>{escaped_title}</b>\n\n"
-            f"🆔 <code>{escaped_code}</code>\n"
-            f"🔗 <code>{escaped_url}</code>"
+        # Update caption in storage chat with assigned ID and short stream URL
+        bin_caption = _build_bin_caption(
+            bin_msg.id,
+            clean_title,
+            storage=target_storage,
+            kp_id=manual_kp_id,
+            poster_url=poster_url,
+            disabled=False,
         )
         try:
             await bin_msg.edit(bin_caption, parse_mode="html", link_preview=False)
         except Exception as edit_err:
-            logger.warning(f"Could not update caption in BIN_CHANNEL for {bin_msg.id}: {edit_err}")
+            logger.warning(f"Could not update caption in {target_storage} for {bin_msg.id}: {edit_err}")
 
         # Optionally publish clean viewer post to PUBLIC_CHANNEL
         public_status = ""
-        if PUBLIC_CHANNEL and PUBLIC_CHANNEL != BIN_CHANNEL:
+        if PUBLIC_CHANNEL and PUBLIC_CHANNEL != target_chat:
             try:
                 public_caption = f"🎬 <b>{escaped_title}</b>\n\n🆔 <code>{escaped_code}</code>"
                 if BRAND_FOOTER:
@@ -2646,9 +3244,11 @@ async def handle_media(event):
                 logger.warning(f"Failed to publish to PUBLIC_CHANNEL {PUBLIC_CHANNEL}: {pub_err}")
                 public_status = f"\n⚠️ Не удалось опубликовать в PUBLIC_CHANNEL: <code>{html.escape(str(pub_err))}</code>"
 
+        topic_line = f"\n🗂 <b>Тема:</b> <code>{html.escape(topic_name)}</code>" if topic_name else ""
         response_text = (
             f"✅ <b>Видео готово!</b>\n\n"
-            f"🎬 <b>Название:</b> {escaped_title}\n"
+            f"🎬 <b>Название:</b> {escaped_title}"
+            f"{topic_line}\n"
             f"🆔 <b>ID:</b> <code>{escaped_code}</code>\n"
             f"📦 <b>Размер:</b> <code>{escaped_size}</code>\n"
             f"🔗 <b>Ссылка:</b> <code>{escaped_url}</code>"
@@ -2676,6 +3276,7 @@ async def handle_index(request):
         "status": "online",
         "fqdn": FQDN,
         "bin_channel": BIN_CHANNEL,
+        "forum_group": FORUM_GROUP,
         "docs": "Send a video to the Telegram bot to generate stream URLs."
     })
 
@@ -2713,30 +3314,35 @@ async def handle_stream(request):
     }
 
     try:
-        msg_id, _ = await resolve_stream_target(request.match_info["message_id"], request)
+        storage, msg_id, _ = await resolve_stream_target(request.match_info["message_id"], request)
     except LookupError as nf:
         return web.Response(status=404, headers=common_cors, text=str(nf))
     except (ValueError, KeyError):
         return web.Response(status=400, headers=common_cors, text="Invalid message ID")
 
-    if msg_id in DISABLED_IDS:
+    if storage == "forum" and not FORUM_GROUP:
+        return web.Response(status=404, headers=common_cors, text="Forum storage is not configured")
+
+    s_key = make_storage_key(storage, msg_id)
+    if s_key in DISABLED_IDS:
         return web.Response(
             status=403,
             headers={**common_cors, "Cache-Control": "no-cache, no-store, must-revalidate"},
             text="Stream link is disabled"
         )
 
+    target_chat = get_chat_for_storage(storage)
     try:
-        msg = await bot.get_messages(BIN_CHANNEL, ids=msg_id)
+        msg = await bot.get_messages(target_chat, ids=msg_id)
     except Exception as e:
-        logger.error(f"Failed to fetch message {msg_id} from channel: {e}")
+        logger.error(f"Failed to fetch message {s_key} from storage: {e}")
         return web.Response(status=502, headers=common_cors, text="Telegram Gateway Error")
 
     if not msg or not msg.media:
         return web.Response(status=404, headers=common_cors, text="Video message not found or deleted")
 
     if DISABLED_MARKER in (msg.raw_text or ""):
-        DISABLED_IDS.add(msg_id)
+        DISABLED_IDS.add(s_key)
         save_disabled_ids(DISABLED_IDS)
         return web.Response(
             status=403,
@@ -2749,7 +3355,7 @@ async def handle_stream(request):
     if not file_size:
         return web.Response(status=400, headers=common_cors, text="File size unknown or zero")
 
-    etag = f'"{msg_id}-{file_size}"'
+    etag = f'"{storage}-{msg_id}-{file_size}"'
     range_header = request.headers.get("Range")
     if_range_header = request.headers.get("If-Range")
 
@@ -2879,19 +3485,24 @@ async def handle_stream(request):
 async def handle_watch(request):
     """Lightweight HTML5 player page for Telegram Inline / browser viewing."""
     try:
-        msg_id, kp_id = await resolve_stream_target(request.match_info["message_id"], request)
+        storage, msg_id, kp_id = await resolve_stream_target(request.match_info["message_id"], request)
     except LookupError:
         return web.Response(status=404, content_type="text/html", charset="utf-8", text="<h2>Видео не найдено или недоступно</h2>")
     except (ValueError, KeyError):
         return web.Response(status=400, text="Invalid video ID")
 
-    if msg_id in DISABLED_IDS:
+    if storage == "forum" and not FORUM_GROUP:
+        return web.Response(status=404, content_type="text/html", charset="utf-8", text="<h2>Хранилище FORUM_GROUP не настроено</h2>")
+
+    s_key = make_storage_key(storage, msg_id)
+    if s_key in DISABLED_IDS:
         return web.Response(status=403, content_type="text/html", charset="utf-8", text="<h2>Видео отключено</h2>")
 
-    item = CATALOG.get(msg_id)
-    title = item["title"] if item else (f"Video kp{kp_id}" if kp_id else f"Video {ID_PREFIX}{msg_id}")
-    stream_url = f"/stream/{msg_id}"
-    meta_text = f"ID: {ID_PREFIX}{msg_id}" + (f" · kp{kp_id}" if kp_id else "")
+    item = CATALOG.get(s_key)
+    code_id = build_code_id(storage, msg_id)
+    title = item["title"] if item else (f"Video kp{kp_id}" if kp_id else f"Video {code_id}")
+    stream_url = build_stream_path(storage, msg_id)
+    meta_text = f"ID: {code_id}" + (f" · kp{kp_id}" if kp_id else "")
 
     page_html = f"""<!doctype html>
 <html lang="ru">
@@ -2979,6 +3590,13 @@ async def main():
         except Exception as ue:
             logger.warning(f"Failed to connect user_client: {ue}")
 
+    if FORUM_GROUP:
+        try:
+            topics_map = await ensure_all_forum_topics()
+            logger.info(f"FORUM_GROUP topics ready: {topics_map}")
+        except Exception as te:
+            logger.warning(f"Failed ensuring FORUM_GROUP topics at startup: {te}")
+
     global _sync_task
     _sync_task = asyncio.create_task(sync_catalog_from_channel())
 
@@ -2988,7 +3606,10 @@ async def main():
     site = web.TCPSite(runner, "0.0.0.0", PORT)
     await site.start()
     logger.info(f"aiohttp Web Server running on port {PORT}")
-    logger.info(f"Stream URL formats: {FQDN}/stream/{{message_id}} | {FQDN}/stream/kp{{kp_id}}")
+    logger.info(
+        f"Stream URL formats: {FQDN}/stream/{{message_id}} | "
+        f"{FQDN}/stream/{FORUM_ID_PREFIX}{{message_id}} | {FQDN}/stream/kp{{kp_id}}"
+    )
 
     # Keep running until interrupted
     try:
