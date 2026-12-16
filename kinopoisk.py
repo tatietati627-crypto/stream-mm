@@ -309,7 +309,7 @@ class KinopoiskClient:
                         break
         return None
 
-    async def search_by_keyword(self, query: str) -> KinopoiskMedia | None:
+    async def search_by_keyword(self, query: str, *, year: int | None = None) -> KinopoiskMedia | None:
         if not self.is_configured():
             return None
 
@@ -322,7 +322,7 @@ class KinopoiskClient:
                 if status == 200 and isinstance(data, dict):
                     self._resolved_provider = "unofficial"
                     films = data.get("films") or []
-                    picked = self._pick_best_match(films, query, is_unofficial=True)
+                    picked = self._pick_best_match(films, query, is_unofficial=True, year=year)
                     if picked:
                         # Enrich with full /api/v2.2/films/{id} for full poster & type accuracy
                         full = await self.get_by_id(picked.kp_id)
@@ -337,7 +337,7 @@ class KinopoiskClient:
                     if status == 200 and isinstance(data, dict):
                         self._resolved_provider = "poiskkino"
                         docs = data.get("docs") or []
-                        picked = self._pick_best_match(docs, query, is_unofficial=False)
+                        picked = self._pick_best_match(docs, query, is_unofficial=False, year=year)
                         if picked:
                             self._cache_put(picked)
                         return picked
@@ -351,6 +351,7 @@ class KinopoiskClient:
         query: str,
         *,
         is_unofficial: bool,
+        year: int | None = None,
     ) -> KinopoiskMedia | None:
         if not raw_items:
             return None
@@ -377,8 +378,13 @@ class KinopoiskClient:
                 score += 50
             if item.title.lower() == query_low or item.original_title.lower() == query_low:
                 score += 40
-            elif query_low in item.title.lower():
+            elif query_low in item.title.lower() or query_low in item.original_title.lower():
                 score += 15
+            if year and item.year:
+                if item.year == year:
+                    score += 60
+                elif abs(item.year - year) == 1:
+                    score += 20
             if item.poster_url:
                 score += 10
             score -= idx  # Preserve API relevance order on ties
