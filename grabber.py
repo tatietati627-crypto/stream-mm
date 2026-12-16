@@ -387,6 +387,7 @@ class GrabberManager:
         forum_id_prefix: str = "g",
         ensure_topic_fn: Callable[[str], Coroutine[Any, Any, int | None]] | None = None,
         invalidate_topic_fn: Callable[[str], None] | None = None,
+        on_media_upserted_fn: Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None = None,
     ) -> None:
         self.bot = bot
         self.user_client = user_client
@@ -412,6 +413,7 @@ class GrabberManager:
         self.await_startup_sync = await_startup_sync_fn
         self.ensure_topic = ensure_topic_fn
         self.invalidate_topic = invalidate_topic_fn
+        self.on_media_upserted = on_media_upserted_fn
 
         self.current_task: asyncio.Task | None = None
         self.stop_event = asyncio.Event()
@@ -2162,6 +2164,11 @@ class GrabberManager:
             kp_id=kp_id,
         )
         self._append_to_export_file(record)
+        if self.on_media_upserted is not None:
+            try:
+                await self.on_media_upserted(record)
+            except Exception as cb_err:
+                logger.warning(f"on_media_upserted callback error: {cb_err}")
         if send_report:
             await self._send_admin_report(record)
         return {"status": "ok", "record": record}

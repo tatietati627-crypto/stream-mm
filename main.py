@@ -12,10 +12,13 @@ import json
 import html
 import logging
 import asyncio
+import hmac
+import ipaddress
 import re
 import time
+from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import aiohttp
 from aiohttp import web
@@ -77,6 +80,10 @@ ADMIN_ID_RAW = os.getenv("ADMIN_ID", "").strip()
 KINOPOISK_API_KEY = os.getenv("KINOPOISK_API_KEY", "").strip()
 KINOPOISK_API_PROVIDER = os.getenv("KINOPOISK_API_PROVIDER", "auto").strip()
 SEND_POSTER_TO_BIN = os.getenv("SEND_POSTER_TO_BIN", "true").strip().lower() not in ("0", "false", "no")
+API_SECRET = os.getenv("API_SECRET", "").strip()
+SITE_WEBHOOK_URL = os.getenv("SITE_WEBHOOK_URL", "").strip()
+SITE_WEBHOOK_SECRET = os.getenv("SITE_WEBHOOK_SECRET", "").strip()
+WEBHOOK_INCLUDE_UNBOUND = os.getenv("WEBHOOK_INCLUDE_UNBOUND", "false").strip().lower() in ("1", "true", "yes")
 
 # Basic Validation
 missing_vars = []
@@ -671,6 +678,7 @@ def upsert_catalog_entry(
     resolved_poster = (poster_url or prev.get("poster") or "").strip()
     if resolved_poster:
         entry["poster"] = resolved_poster
+    entry["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     CATALOG[s_key] = entry
     save_catalog(CATALOG)
 
@@ -727,6 +735,374 @@ def rebuild_kp_stream_index() -> None:
             if s_key in CATALOG:
                 KP_STREAM_INDEX[kid_int] = s_key
 
+def build_stream_token(storage: str, msg_id: int) -> str:
+    return f"{FORUM_ID_PREFIX}{int(msg_id)}" if storage == "forum" else str(int(msg_id))
+
+def _utc_now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+def _is_safe_webhook_url(raw_url: str) -> tuple[bool, str]:
+    url = (raw_url or "").strip()
+    if not url:
+        return False, "URL не задан"
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return False, "Некорректный URL"
+    if parsed.scheme not in ("http", "https"):
+        return False, "Разрешены только http:// или https://"
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False, "Не указан домен"
+    if host in ("localhost", "localhost.localdomain") or host.endswith((".local", ".internal", ".localhost")):
+        return False, "Локальные домены запрещены"
+    try:
+        ip_obj = ipaddress.ip_address(host)
+        if (
+            ip_obj.is_private
+            or ip_obj.is_loopback
+            or ip_obj.is_link_local
+            or ip_obj.is_reserved
+            or ip_obj.is_multicast
+            or ip_obj.is_unspecified
+        ):
+            return False, "Приватные и локальные IP запрещены"
+    except ValueError:
+        pass
+    return True, url
+
+def _verify_api_bearer(request) -> web.Response | None:
+    if not API_SECRET:
+        return web.json_response(
+            {"error": "API_SECRET is not configured on the server"},
+            status=503,
+        )
+    auth_hdr = (request.headers.get("Authorization") or "").strip()
+    if not auth_hdr.lower().startswith("bearer "):
+        return web.json_response({"error": "Unauthorized"}, status=401)
+    token = auth_hdr[7:].strip()
+    if not token or not hmac.compare_digest(token.encode("utf-8"), API_SECRET.encode("utf-8")):
+        return web.json_response({"error": "Unauthorized"}, status=401)
+    return None
+
+def _split_title_year_for_site(raw_title: str, known_year: int | None = None) -> tuple[str, int | None]:
+    base = _series_base_title(str(raw_title or "")).strip()
+    if not base:
+        return "", known_year
+    year_val = int(known_year) if known_year else None
+    ym = re.search(r"\s*\((\d{4})(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", base)
+    if ym:
+        y_cand = int(ym.group(1))
+        if 1900 <= y_cand <= 2035 and year_val is None:
+            year_val = y_cand
+        stripped = base[: ym.start()].strip()
+        if stripped:
+            base = stripped
+    return base, year_val
+
+def _build_site_catalog_items(
+    *,
+    include_unbound: bool = False,
+    kp_id_filter: int | None = None,
+    stream_id_filter: str | None = None,
+    bot_id_filter: str | None = None,
+    type_filter: str | None = None,
+    since_iso: str | None = None,
+) -> list[dict[str, Any]]:
+    export_by_kp: dict[int, dict[str, Any]] = {}
+    for rec in grabber.export_records:
+        rk = rec.get("kp_id")
+        if rk and str(rk).isdigit():
+            export_by_kp[int(rk)] = rec
+
+    grouped: dict[str, dict[str, Any]] = {}
+    for s_key, entry in sorted(
+        CATALOG.items(),
+        key=lambda kv: (0 if parse_storage_key(kv[0])[0] == "bin" else 1, parse_storage_key(kv[0])[1]),
+    ):
+        if s_key in DISABLED_IDS:
+            continue
+        st, mid = parse_storage_key(s_key)
+        raw_kp = entry.get("kp_id")
+        kp_val = int(raw_kp) if (raw_kp and str(raw_kp).isdigit()) else None
+
+        if kp_val is None and not include_unbound:
+            continue
+
+        stream_tok = build_stream_token(st, mid)
+        raw_entry_title = str(entry.get("title") or "")
+
+        if kp_val is not None:
+            g_key = f"kp:{kp_val}"
+            bot_id = f"kp_{kp_val}"
+        else:
+            raw_base = _series_base_title(raw_entry_title)
+            clean_q, _ = _prepare_enrich_query(raw_base)
+            if clean_q:
+                g_key = f"title:{_normalize_key(clean_q)}"
+            else:
+                g_key = f"skey:{s_key}"
+            bot_id = str(entry.get("code") or build_code_id(st, mid))
+
+        grp = grouped.get(g_key)
+        if grp is None:
+            grp = {
+                "bot_id": bot_id,
+                "kp_id": kp_val,
+                "entries": [],
+            }
+            grouped[g_key] = grp
+        grp["entries"].append((st, mid, stream_tok, entry))
+
+    items: list[dict[str, Any]] = []
+    now_iso = _utc_now_iso()
+    norm_stream_filter = (stream_id_filter or "").strip().lower()
+    norm_bot_filter = (bot_id_filter or "").strip().lower()
+    norm_type_filter = (type_filter or "").strip().lower()
+
+    for grp in grouped.values():
+        kp_val = grp["kp_id"]
+        bot_id = grp["bot_id"]
+        if kp_id_filter is not None and kp_val != kp_id_filter:
+            continue
+        if bot_id_filter and bot_id.lower() != norm_bot_filter:
+            continue
+
+        entries = grp["entries"]
+        if norm_stream_filter:
+            if not any(tok.lower() == norm_stream_filter for _, _, tok, _ in entries):
+                continue
+
+        kp_meta = kinopoisk_client._cache_get(kp_val) if kp_val else None
+        exp_rec = export_by_kp.get(kp_val) if kp_val else None
+
+        latest_updated = ""
+        poster_val = ""
+        fallback_raw_title = ""
+        for _, _, _, e in entries:
+            u_at = str(e.get("updated_at") or "")
+            if u_at > latest_updated:
+                latest_updated = u_at
+            if not poster_val and e.get("poster"):
+                poster_val = str(e["poster"]).strip()
+            if not fallback_raw_title and e.get("title"):
+                fallback_raw_title = str(e["title"]).strip()
+
+        if kp_meta and kp_meta.poster_url and not poster_val:
+            poster_val = kp_meta.poster_url.strip()
+        if not poster_val and exp_rec and exp_rec.get("poster"):
+            poster_val = str(exp_rec["poster"]).strip()
+
+        known_year = (
+            (kp_meta.year if kp_meta and kp_meta.year else None)
+            or (int(exp_rec["year"]) if exp_rec and exp_rec.get("year") else None)
+        )
+        source_title = (
+            (kp_meta.title if kp_meta and kp_meta.title else "")
+            or (str(exp_rec.get("title") or "") if exp_rec else "")
+            or fallback_raw_title
+            or bot_id
+        )
+        clean_title, year_val = _split_title_year_for_site(source_title, known_year=known_year)
+
+        seasons_map: dict[int, dict[int, dict[str, Any]]] = {}
+        has_explicit_se = False
+        for st, mid, stream_tok, e in entries:
+            e_title = str(e.get("title") or "")
+            s_val, e_val = _parse_se_from_text(e_title, allow_nxnn=True)
+            if s_val is not None or e_val is not None:
+                has_explicit_se = True
+            s_num = s_val or 1
+            bucket = seasons_map.setdefault(s_num, {})
+            if e_val is not None:
+                ep_num = e_val
+            else:
+                ep_num = 1
+                while ep_num in bucket:
+                    ep_num += 1
+            bucket[ep_num] = {
+                "number": int(ep_num),
+                "stream_id": stream_tok,
+                "url": f"{FQDN}{build_stream_path(st, mid)}",
+                "title": None,
+            }
+
+        seasons_list = [
+            {
+                "season": int(s_num),
+                "episodes": [ep for _, ep in sorted(eps.items())],
+            }
+            for s_num, eps in sorted(seasons_map.items())
+        ]
+        total_eps = sum(len(s["episodes"]) for s in seasons_list)
+
+        media_type = (
+            (kp_meta.category if kp_meta and kp_meta.category else "")
+            or (str(exp_rec.get("type") or "") if exp_rec else "")
+            or _detect_category(clean_title, "", has_multiple_episodes=(has_explicit_se or total_eps > 1))
+        )
+        if media_type == "Фильм" and (len(seasons_list) > 1 or total_eps > 1):
+            media_type = "Сериал"
+
+        if norm_type_filter and media_type.lower() != norm_type_filter:
+            continue
+
+        updated_at = latest_updated or now_iso
+        if since_iso and updated_at < since_iso:
+            continue
+
+        desc_val = (kp_meta.description.strip() if kp_meta and kp_meta.description else "") or None
+        genres_val = list(kp_meta.genres) if (kp_meta and kp_meta.genres) else []
+
+        items.append(
+            {
+                "bot_id": bot_id,
+                "kp_id": kp_val,
+                "title": clean_title,
+                "year": year_val,
+                "type": media_type,
+                "poster": poster_val or None,
+                "description": desc_val,
+                "genres": genres_val,
+                "updated_at": updated_at,
+                "seasons": seasons_list,
+            }
+        )
+
+    items.sort(key=lambda it: (it.get("updated_at") or "", str(it.get("bot_id") or "")), reverse=True)
+    return items
+
+def _build_site_item_from_grabber_record(rec: dict[str, Any], kp_meta=None) -> dict[str, Any]:
+    raw_kp = rec.get("kp_id")
+    kp_val = int(raw_kp) if (raw_kp and str(raw_kp).isdigit()) else None
+    if kp_val:
+        found = _build_site_catalog_items(include_unbound=True, kp_id_filter=kp_val)
+        if found:
+            return found[0]
+
+    known_year = (kp_meta.year if kp_meta and kp_meta.year else None) or rec.get("year")
+    clean_title, year_val = _split_title_year_for_site(
+        (kp_meta.title if kp_meta and kp_meta.title else "") or str(rec.get("title") or ""),
+        known_year=known_year,
+    )
+    seasons_out: list[dict[str, Any]] = []
+    first_tok = ""
+    for s in rec.get("seasons") or []:
+        eps_out: list[dict[str, Any]] = []
+        for ep in s.get("episodes") or []:
+            ep_url = str(ep.get("url") or "")
+            parsed = extract_storage_from_url(ep_url)
+            tok = build_stream_token(*parsed) if parsed else str(ep.get("number") or "")
+            if not first_tok and parsed:
+                first_tok = build_code_id(*parsed)
+            eps_out.append(
+                {
+                    "number": int(ep.get("number") or 1),
+                    "stream_id": tok,
+                    "url": ep_url,
+                    "title": None,
+                }
+            )
+        if eps_out:
+            seasons_out.append({"season": int(s.get("season") or 1), "episodes": eps_out})
+
+    return {
+        "bot_id": f"kp_{kp_val}" if kp_val else (first_tok or f"title_{_normalize_key(clean_title)}"),
+        "kp_id": kp_val,
+        "title": clean_title,
+        "year": year_val,
+        "type": (kp_meta.category if kp_meta and kp_meta.category else "") or str(rec.get("type") or "Фильм"),
+        "poster": (kp_meta.poster_url if kp_meta and kp_meta.poster_url else "") or (str(rec.get("poster") or "") or None),
+        "description": (kp_meta.description.strip() if kp_meta and kp_meta.description else "") or None,
+        "genres": list(kp_meta.genres) if (kp_meta and kp_meta.genres) else [],
+        "updated_at": _utc_now_iso(),
+        "seasons": seasons_out,
+    }
+
+async def _post_site_webhook_payload(payload: dict[str, Any]) -> tuple[bool, str]:
+    ok_url, safe_url_or_err = _is_safe_webhook_url(SITE_WEBHOOK_URL)
+    if not ok_url:
+        return False, safe_url_or_err
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    secret = SITE_WEBHOOK_SECRET or API_SECRET
+    if secret:
+        headers["Authorization"] = f"Bearer {secret}"
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                safe_url_or_err,
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=15),
+            ) as resp:
+                if 200 <= resp.status < 300:
+                    return True, f"HTTP {resp.status}"
+                body_preview = (await resp.text())[:160]
+                logger.warning(f"Site webhook returned {resp.status}: {body_preview}")
+                return False, f"HTTP {resp.status}"
+    except Exception as e:
+        logger.warning(f"Site webhook delivery failed: {e}")
+        return False, str(e)
+
+async def _push_site_item_for_kp(kp_id: int) -> None:
+    if not SITE_WEBHOOK_URL:
+        return
+    kp_meta = kinopoisk_client._cache_get(kp_id)
+    if (kp_meta is None or not kp_meta.genres) and kinopoisk_client.is_configured():
+        try:
+            kp_meta = await kinopoisk_client.get_by_id(kp_id)
+        except Exception:
+            pass
+    found = _build_site_catalog_items(include_unbound=True, kp_id_filter=int(kp_id))
+    if not found:
+        return
+    await _post_site_webhook_payload({"event": "media.upserted", "item": found[0]})
+
+def _schedule_site_webhook(coro) -> None:
+    if not SITE_WEBHOOK_URL:
+        try:
+            coro.close()
+        except Exception:
+            pass
+        return
+    ok_url, _ = _is_safe_webhook_url(SITE_WEBHOOK_URL)
+    if not ok_url:
+        try:
+            coro.close()
+        except Exception:
+            pass
+        return
+    try:
+        asyncio.create_task(coro)
+    except RuntimeError:
+        try:
+            coro.close()
+        except Exception:
+            pass
+
+async def _on_grabber_media_upserted(rec: dict[str, Any]) -> None:
+    if not SITE_WEBHOOK_URL:
+        return
+    raw_kp = rec.get("kp_id")
+    kp_val = int(raw_kp) if (raw_kp and str(raw_kp).isdigit()) else None
+    if kp_val is None and not WEBHOOK_INCLUDE_UNBOUND:
+        return
+    kp_meta = None
+    if kp_val:
+        kp_meta = kinopoisk_client._cache_get(kp_val)
+        if (kp_meta is None or not kp_meta.genres) and kinopoisk_client.is_configured():
+            try:
+                kp_meta = await kinopoisk_client.get_by_id(kp_val)
+            except Exception:
+                pass
+    site_item = _build_site_item_from_grabber_record(rec, kp_meta=kp_meta)
+    await _post_site_webhook_payload({"event": "media.upserted", "item": site_item})
+
+grabber.on_media_upserted = _on_grabber_media_upserted
+
 rebuild_kp_stream_index()
 
 def build_watch_url(item: dict) -> str:
@@ -751,12 +1127,21 @@ def _build_catalog_entry_from_msg(msg, file_name: str, file_size: int, storage: 
     kp_id = int(kp_match.group(1)) if kp_match else None
     poster_match = POSTER_TEXT_RE.search(msg.raw_text or "")
     poster_url = poster_match.group(1).strip() if poster_match else ""
+    msg_dt = getattr(msg, "edit_date", None) or getattr(msg, "date", None)
+    if msg_dt is not None:
+        try:
+            updated_iso = msg_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except Exception:
+            updated_iso = _utc_now_iso()
+    else:
+        updated_iso = _utc_now_iso()
     entry: dict = {
         "id": msg.id,
         "storage": storage,
         "code": build_code_id(storage, msg.id),
         "title": clean_title,
         "size": human_readable_size(file_size),
+        "updated_at": updated_iso,
     }
     if kp_id:
         entry["kp_id"] = kp_id
@@ -1845,9 +2230,76 @@ async def handle_start(event):
         "• `/set_kp <id> <kpID> [all]` — вручную привязать видео (или все серии с тем же названием) к KP ID\n"
         "• `/fix_seasons [название или kpID]` — исправить номера сезонов и серий у уже загруженных видео\n"
         "• `/regrab <название или kpID>` — удалить старые серии из хранилищ и перезагрузить сериал заново\n"
+        "• `/sync_site [dry]` — принудительно отправить весь каталог (с KP ID) на сайт по Webhook\n"
         "• `/health` — проверить состояние бота"
     )
     await event.respond(welcome_text)
+
+@bot.on(events.NewMessage(pattern=r"^/sync_site(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_sync_site(event):
+    """Push all bound catalog items in batches to SITE_WEBHOOK_URL."""
+    if not is_owner(event):
+        return
+    if not SITE_WEBHOOK_URL:
+        await event.respond(
+            "ℹ️ Переменная <code>SITE_WEBHOOK_URL</code> не задана.\n"
+            "Укажите URL эндпоинта сайта (например <code>https://your-site.com/api/sync-from-bot</code>) и <code>SITE_WEBHOOK_SECRET</code>.",
+            parse_mode="html",
+        )
+        return
+    ok_url, reason = _is_safe_webhook_url(SITE_WEBHOOK_URL)
+    if not ok_url:
+        await event.respond(
+            f"❌ Небезопасный или некорректный <code>SITE_WEBHOOK_URL</code>: <code>{html.escape(reason)}</code>",
+            parse_mode="html",
+        )
+        return
+
+    raw_text = (event.raw_text or "").strip()
+    arg = re.sub(r"^/sync_site(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip().lower()
+    dry_run = arg in ("dry", "preview", "test")
+    include_unbound = WEBHOOK_INCLUDE_UNBOUND or arg == "all"
+
+    await await_startup_sync()
+    items = _build_site_catalog_items(include_unbound=include_unbound)
+    if not items:
+        await event.respond("⚠️ Нет готовых карточек с <code>kp_id</code> для отправки на сайт.", parse_mode="html")
+        return
+
+    if dry_run:
+        await event.respond(
+            f"👁 <b>Предпросмотр /sync_site:</b>\n"
+            f"• Готово карточек к отправке: <code>{len(items)}</code>\n"
+            f"• Webhook URL: <code>{html.escape(SITE_WEBHOOK_URL)}</code>",
+            parse_mode="html",
+            link_preview=False,
+        )
+        return
+
+    status = await event.respond(
+        f"📤 <i>Отправляю <code>{len(items)}</code> карточек на сайт...</i>",
+        parse_mode="html",
+    )
+    sent_items = 0
+    failed_batches = 0
+    last_err = ""
+    batch_size = 50
+    for i in range(0, len(items), batch_size):
+        chunk = items[i : i + batch_size]
+        ok, msg = await _post_site_webhook_payload({"event": "media.upserted", "items": chunk})
+        if ok:
+            sent_items += len(chunk)
+        else:
+            failed_batches += 1
+            last_err = msg
+        await asyncio.sleep(0.2)
+
+    err_line = f"\n⚠️ Ошибок пакетов: <code>{failed_batches}</code> (<code>{html.escape(last_err)}</code>)" if failed_batches else ""
+    await status.edit(
+        f"✅ <b>Синхронизация с сайтом завершена!</b>\n\n"
+        f"• Отправлено карточек: <code>{sent_items}/{len(items)}</code>{err_line}",
+        parse_mode="html",
+    )
 
 @bot.on(events.NewMessage(pattern=r"^/health"))
 async def handle_health_command(event):
@@ -1924,6 +2376,19 @@ async def handle_disable(event):
 
     code_id = build_code_id(storage, msg_id)
     stream_url = f"{FQDN}{build_stream_path(storage, msg_id)}"
+    stream_tok = build_stream_token(storage, msg_id)
+    cat_entry = CATALOG.get(s_key) or {}
+    dis_kp = int(cat_entry["kp_id"]) if (cat_entry.get("kp_id") and str(cat_entry["kp_id"]).isdigit()) else None
+    _schedule_site_webhook(
+        _post_site_webhook_payload(
+            {
+                "event": "episode.deleted",
+                "bot_id": f"kp_{dis_kp}" if dis_kp else code_id,
+                "kp_id": dis_kp,
+                "stream_ids": [stream_tok],
+            }
+        )
+    )
     enable_arg = code_id if storage == "forum" else str(msg_id)
     await event.respond(
         f"🚫 <b>Ссылка отключена!</b>\n\n"
@@ -1965,6 +2430,11 @@ async def handle_enable(event):
                 await bin_msg.edit(cleaned_caption or f"🆔 {code_id}", link_preview=False)
         except Exception as e:
             logger.warning(f"Could not unmark message {s_key}: {e}")
+
+    cat_entry = CATALOG.get(s_key) or {}
+    en_kp = int(cat_entry["kp_id"]) if (cat_entry.get("kp_id") and str(cat_entry["kp_id"]).isdigit()) else None
+    if en_kp:
+        _schedule_site_webhook(_push_site_item_for_kp(en_kp))
 
     stream_url = f"{FQDN}{build_stream_path(storage, msg_id)}"
     await event.respond(
@@ -2204,6 +2674,7 @@ async def fix_seasons_in_channel(filter_text: str = "") -> dict:
 
     save_catalog(CATALOG)
     rebuild_kp_stream_index()
+    _schedule_site_webhook(_push_site_item_for_kp(int(kp_id)))
 
     for s_key, (kp_id, series_base) in touched_groups.items():
         items_for_group = [
@@ -2214,6 +2685,8 @@ async def fix_seasons_in_channel(filter_text: str = "") -> dict:
         ]
         if grabber.rebuild_export_seasons_from_catalog(items_for_group, kp_id=kp_id, title=series_base):
             rebuilt_exports += 1
+        if kp_id:
+            _schedule_site_webhook(_push_site_item_for_kp(int(kp_id)))
 
     suspect_series: list[dict] = []
     for st in series_stats.values():
@@ -2497,6 +2970,7 @@ async def _apply_kp_to_target(
     entry["code"] = build_code_id(storage, msg_id)
     entry["title"] = current_title
     entry["kp_id"] = int(kp_id)
+    entry["updated_at"] = _utc_now_iso()
     if poster_url:
         entry["poster"] = poster_url
     CATALOG[s_key] = entry
@@ -2920,6 +3394,12 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
         if not dry_run and updated_msgs > 0:
             save_catalog(CATALOG)
             rebuild_kp_stream_index()
+            if SITE_WEBHOOK_URL and newly_resolved_kp:
+                pushed_kps: set[int] = set()
+                for n_kp_val, _ in newly_resolved_kp.values():
+                    if n_kp_val and int(n_kp_val) not in pushed_kps:
+                        pushed_kps.add(int(n_kp_val))
+                        _schedule_site_webhook(_push_site_item_for_kp(int(n_kp_val)))
 
         stopped_note = " (остановлено пользователем)" if _enrich_stop_event.is_set() else ""
         total_checked_units = total_groups + len(neighbor_matched_buckets)
@@ -3089,6 +3569,8 @@ async def handle_set_kp(event):
             return
         save_catalog(CATALOG)
         rebuild_kp_stream_index()
+        for kp_done in kp_meta_cache:
+            _schedule_site_webhook(_push_site_item_for_kp(int(kp_done)))
         await event.respond(
             f"✅ <b>Массовая привязка `/set_kp` завершена!</b>\n\n"
             f"• Обработано строк: <code>{ok_lines}</code>\n"
@@ -3330,6 +3812,24 @@ async def handle_regrab(event):
             s_key = make_storage_key(storage, mid)
             CATALOG.pop(s_key, None)
             DISABLED_IDS.discard(s_key)
+
+    deleted_stream_tokens: list[str] = []
+    for storage, msg_set in ids_to_delete.items():
+        if storage == "forum" and not FORUM_GROUP:
+            continue
+        for mid in msg_set:
+            deleted_stream_tokens.append(build_stream_token(storage, mid))
+    if deleted_stream_tokens:
+        _schedule_site_webhook(
+            _post_site_webhook_payload(
+                {
+                    "event": "media.deleted",
+                    "bot_id": f"kp_{target_kp}" if target_kp else None,
+                    "kp_id": target_kp,
+                    "stream_ids": deleted_stream_tokens,
+                }
+            )
+        )
 
     save_catalog(CATALOG)
     save_disabled_ids(DISABLED_IDS)
@@ -3688,6 +4188,41 @@ async def handle_media(event):
             f"{public_status}"
         )
 
+        if manual_kp_id:
+            _schedule_site_webhook(_push_site_item_for_kp(int(manual_kp_id)))
+        elif WEBHOOK_INCLUDE_UNBOUND and SITE_WEBHOOK_URL:
+            _schedule_site_webhook(
+                _post_site_webhook_payload(
+                    {
+                        "event": "media.upserted",
+                        "item": {
+                            "bot_id": code_id,
+                            "kp_id": None,
+                            "title": _split_title_year_for_site(clean_title)[0] or clean_title,
+                            "year": _split_title_year_for_site(clean_title)[1],
+                            "type": _detect_category(clean_title, "", has_multiple_episodes=False),
+                            "poster": poster_url or None,
+                            "description": None,
+                            "genres": [],
+                            "updated_at": _utc_now_iso(),
+                            "seasons": [
+                                {
+                                    "season": 1,
+                                    "episodes": [
+                                        {
+                                            "number": 1,
+                                            "stream_id": build_stream_token(target_storage, bin_msg.id),
+                                            "url": stream_url,
+                                            "title": None,
+                                        }
+                                    ],
+                                }
+                            ],
+                        },
+                    }
+                )
+            )
+
         await status_msg.edit(
             response_text,
             parse_mode="html",
@@ -3968,6 +4503,96 @@ async def handle_watch(request):
         text=page_html,
     )
 
+async def handle_api_catalog(request):
+    """Protected Pull endpoint returning catalog items for website synchronization."""
+    auth_err = _verify_api_bearer(request)
+    if auth_err is not None:
+        return auth_err
+
+    try:
+        await asyncio.wait_for(await_startup_sync(), timeout=15.0)
+    except Exception:
+        pass
+
+    q = request.query
+    include_unbound = (q.get("include_unbound") or "").strip().lower() in ("1", "true", "yes")
+    kp_raw = (q.get("kp_id") or "").strip()
+    kp_filter = parse_kp_id(kp_raw) if kp_raw else None
+    stream_filter = (q.get("stream_id") or "").strip() or None
+    bot_id_filter = (q.get("bot_id") or "").strip() or None
+    type_filter = (q.get("type") or "").strip() or None
+    since_iso = (q.get("since") or "").strip() or None
+
+    try:
+        limit = int((q.get("limit") or "100").strip())
+    except ValueError:
+        return web.json_response({"error": "Invalid limit parameter"}, status=400)
+    try:
+        offset = int((q.get("offset") or "0").strip())
+    except ValueError:
+        return web.json_response({"error": "Invalid offset parameter"}, status=400)
+
+    limit = max(1, min(limit, 500))
+    offset = max(0, offset)
+
+    all_items = _build_site_catalog_items(
+        include_unbound=include_unbound,
+        kp_id_filter=kp_filter,
+        stream_id_filter=stream_filter,
+        bot_id_filter=bot_id_filter,
+        type_filter=type_filter,
+        since_iso=since_iso,
+    )
+    total = len(all_items)
+    sliced = all_items[offset : offset + limit]
+    return web.json_response(
+        {
+            "items": sliced,
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": (offset + limit) < total,
+            "generated_at": _utc_now_iso(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+async def handle_api_title(request):
+    """Protected Pull endpoint returning a single title by kp_id, bot_id, or stream_id."""
+    auth_err = _verify_api_bearer(request)
+    if auth_err is not None:
+        return auth_err
+
+    try:
+        await asyncio.wait_for(await_startup_sync(), timeout=15.0)
+    except Exception:
+        pass
+
+    raw_ident = (request.match_info.get("id") or "").strip()
+    if not raw_ident or len(raw_ident) > 64:
+        return web.json_response({"error": "Invalid identifier"}, status=400)
+
+    kp_cand = parse_kp_id(raw_ident)
+    matched: list[dict[str, Any]] = []
+    if kp_cand:
+        matched = _build_site_catalog_items(include_unbound=True, kp_id_filter=kp_cand)
+    if not matched and raw_ident.lower().startswith("kp_"):
+        kp_suffix = parse_kp_id(raw_ident[3:])
+        if kp_suffix:
+            matched = _build_site_catalog_items(include_unbound=True, kp_id_filter=kp_suffix)
+    if not matched:
+        matched = _build_site_catalog_items(include_unbound=True, bot_id_filter=raw_ident)
+    if not matched:
+        matched = _build_site_catalog_items(include_unbound=True, stream_id_filter=raw_ident)
+
+    if not matched:
+        return web.json_response({"error": "Not found"}, status=404)
+
+    return web.json_response(
+        {"item": matched[0]},
+        headers={"Cache-Control": "no-store"},
+    )
+
 # ------------------------------------------------------------------------------
 # App Initialization & Unified Event Loop Run
 # ------------------------------------------------------------------------------
@@ -3977,6 +4602,8 @@ def create_app():
     app.router.add_get("/", handle_index)
     app.router.add_get("/health", handle_health)
     app.router.add_get("/watch/{message_id}", handle_watch)
+    app.router.add_get("/api/catalog", handle_api_catalog)
+    app.router.add_get("/api/title/{id}", handle_api_title)
     
     # Stream routes (add_get automatically handles HEAD requests in aiohttp)
     app.router.add_get("/stream/{message_id}", handle_stream)

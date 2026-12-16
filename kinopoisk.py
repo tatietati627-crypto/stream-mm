@@ -12,7 +12,7 @@ import json
 import logging
 import os
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import aiohttp
@@ -39,6 +39,7 @@ class KinopoiskMedia:
     poster_url: str
     rating_kp: float | None
     description: str
+    genres: list[str] = field(default_factory=list)
 
     def display_title(self) -> str:
         if self.year and f"({self.year})" not in self.title:
@@ -127,7 +128,17 @@ class KinopoiskClient:
         if not raw:
             return None
         try:
-            return KinopoiskMedia(**raw)
+            return KinopoiskMedia(
+                kp_id=int(raw["kp_id"]),
+                title=str(raw.get("title") or ""),
+                original_title=str(raw.get("original_title") or ""),
+                year=raw.get("year"),
+                category=str(raw.get("category") or "Фильм"),
+                poster_url=str(raw.get("poster_url") or ""),
+                rating_kp=raw.get("rating_kp"),
+                description=str(raw.get("description") or ""),
+                genres=list(raw.get("genres") or []),
+            )
         except Exception:
             return None
 
@@ -187,11 +198,16 @@ class KinopoiskClient:
         rating = _safe_float(raw.get("ratingKinopoisk") or raw.get("rating"))
         desc = (raw.get("description") or raw.get("shortDescription") or "").strip()
 
-        genres = [
-            str(g.get("genre", "")).lower()
-            for g in (raw.get("genres") or [])
-            if isinstance(g, dict)
-        ]
+        genres_clean: list[str] = []
+        genres: list[str] = []
+        for g in (raw.get("genres") or []):
+            if isinstance(g, dict):
+                g_val = str(g.get("genre", "")).strip()
+                if g_val:
+                    genres.append(g_val.lower())
+                    cap = g_val[:1].upper() + g_val[1:]
+                    if cap not in genres_clean:
+                        genres_clean.append(cap)
         genre_str = " ".join(genres)
         raw_type = str(raw.get("type") or "").upper()
         is_serial = bool(raw.get("serial")) or raw_type in ("TV_SERIES", "MINI_SERIES", "TV_SHOW")
@@ -214,6 +230,7 @@ class KinopoiskClient:
             poster_url=poster,
             rating_kp=rating,
             description=desc,
+            genres=genres_clean,
         )
 
     def _parse_poiskkino_item(self, raw: dict[str, Any]) -> KinopoiskMedia | None:
@@ -238,11 +255,16 @@ class KinopoiskClient:
         rating = _safe_float(rating_obj.get("kp")) if isinstance(rating_obj, dict) else None
         desc = (raw.get("description") or raw.get("shortDescription") or "").strip()
 
-        genres = [
-            str(g.get("name", "")).lower()
-            for g in (raw.get("genres") or [])
-            if isinstance(g, dict)
-        ]
+        genres_clean: list[str] = []
+        genres: list[str] = []
+        for g in (raw.get("genres") or []):
+            if isinstance(g, dict):
+                g_val = str(g.get("name", "")).strip()
+                if g_val:
+                    genres.append(g_val.lower())
+                    cap = g_val[:1].upper() + g_val[1:]
+                    if cap not in genres_clean:
+                        genres_clean.append(cap)
         genre_str = " ".join(genres)
         raw_type = str(raw.get("type") or "").lower()
         is_series = bool(raw.get("isSeries"))
@@ -265,6 +287,7 @@ class KinopoiskClient:
             poster_url=poster,
             rating_kp=rating,
             description=desc,
+            genres=genres_clean,
         )
 
     def _is_excluded_doc_or_short(self, raw: dict[str, Any]) -> bool:

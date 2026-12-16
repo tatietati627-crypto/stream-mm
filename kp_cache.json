@@ -1,0 +1,30 @@
+{
+  "602373": {
+    "kp_id": 602373,
+    "title": "Голодные игры: И вспыхнет пламя",
+    "original_title": "",
+    "year": 2013,
+    "category": "Фильм",
+    "poster_url": "https://kinopoiskapiunofficial.tech/images/posters/kp/602373.jpg",
+    "rating_kp": null,
+    "description": "События фильма разворачиваются после победы...",
+    "genres": [
+      "Фантастика",
+      "Боевик"
+    ]
+  },
+  "412342": {
+    "kp_id": 412342,
+    "title": "Менталист",
+    "original_title": "The Mentalist",
+    "year": 2008,
+    "category": "Сериал",
+    "poster_url": "https://img/mentalist.jpg",
+    "rating_kp": 8.1,
+    "description": "Патрик Джейн...",
+    "genres": [
+      "Детектив",
+      "Триллер"
+    ]
+  }
+}

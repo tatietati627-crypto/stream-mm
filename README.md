@@ -42,6 +42,10 @@
 | `KINOPOISK_API_KEY` | `str` | API-токен Кинопоиска (`kinopoiskapiunofficial.tech` или `poiskkino.dev`) | `xxxx-xxxx-...` |
 | `KINOPOISK_API_PROVIDER` | `str` | Провайдер API (`auto`, `unofficial` или `poiskkino`) | `auto` |
 | `SEND_POSTER_TO_BIN` | `bool` | Отправлять ли постер с `kp_id` в хранилище (`true`/`false`) | `true` |
+| `API_SECRET` | `str` | Секретный Bearer-токен для защищённых роутов `/api/catalog` и `/api/title/{id}` | `секретный-токен` |
+| `SITE_WEBHOOK_URL` | `str` | Опционально: URL эндпоинта сайта для мгновенного Push-вебхука (`POST`) | `https://mysite.com/api/sync-from-bot` |
+| `SITE_WEBHOOK_SECRET` | `str` | Bearer-токен для авторизации запросов вебхука (если не задан — используется `API_SECRET`) | `секретный-токен` |
+| `WEBHOOK_INCLUDE_UNBOUND` | `bool` | Отправлять ли в вебхук видео без `kp_id` (по умолчанию `false` — только с `kp_id`) | `false` |
 
 > ⚠️ **ВАЖНО:** Добавьте бота в `BIN_CHANNEL` (право публикации сообщений), а если используете `FORUM_GROUP` — включите в супергруппе **Темы (Topics)** и выдайте боту права администратора, включая **Управление темами (Manage Topics)**. Для массового граббинга через user-аккаунт (`USER_SESSION_STRING`) также добавьте user-аккаунт участником в `FORUM_GROUP`.
 
@@ -55,9 +59,18 @@
 - `/grab_all <запрос>` — инлайн-импорт до 10 подходящих результатов по одному поисковому запросу.
 - `/grab_status` — текущий прогресс активной очереди и статистика каталога.
 - `/topics` — проверить и при необходимости пересоздать все темы категорий в `FORUM_GROUP` (`Фильмы`, `Сериалы`, `Мультфильмы`, `Аниме`, `Постеры`).
-- `/enrich [dry]` и `/stop_enrich` — автоподбор `kp_id` и метаданных для старых записей без Кинопоиска; `/set_kp <id> <kpID> [all]` — привязать `kp_id` вручную.
+- `/enrich [dry]` и `/stop_enrich` — автоподбор `kp_id` и метаданных для старых записей без Кинопоиска; `/set_kp <id> <kpID> [all]` — привязать `kp_id` вручную (поддерживает диапазоны `387-394`, `g10-g18` и многострочный список).
+- `/sync_site [dry]` — принудительно отправить весь готовый каталог (`kp_id`) на сайт через `SITE_WEBHOOK_URL`.
 - `/export` — скачать один общий файл (`grabbed_export.json` и общий `.txt` шаблон) со всеми выгруженными фильмами.
 - `/stop_grab` (или `/stop`) — безопасная остановка текущей очереди импорта (сразу присылает общий файл по уже выгруженным фильмам).
+
+---
+
+## 🔗 API синхронизации сайта (Pull + Push)
+
+- `GET /api/catalog` (заголовок `Authorization: Bearer <API_SECRET>`) — отдаёт каталог с пагинацией (`?limit=100&offset=0`), фильтрами (`kp_id`, `stream_id`, `bot_id`, `type`, `since`, `include_unbound=1`), строковыми `bot_id` (`"kp_602373"`), `stream_id` (`"786"`, `"g12"`), `genres`, `description`, `poster`, `year` и `seasons`.
+- `GET /api/title/{id}` (заголовок `Authorization: Bearer <API_SECRET>`) — поиск одной карточки по `kp_id`, `bot_id` или строковому `stream_id` (`786`, `g12`).
+- **Push Webhook (`SITE_WEBHOOK_URL`):** бот автоматически отправляет `{"event": "media.upserted", "item": ...}` при новом импорте/загрузке/привязке через `/enrich` или `/set_kp` и `{"event": "episode.deleted" | "media.deleted", ...}` при `/disable` и `/regrab`.
 
 ---
 
