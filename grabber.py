@@ -242,10 +242,10 @@ def _parse_se_from_text(text: str, *, allow_nxnn: bool = False) -> tuple[int | N
     if not text:
         return None, None
     cleaned = re.sub(r"[_]+", " ", text)
-    m = re.search(r"\b(\d{1,2})\s*сезон(?:[,\s\-—:]+|\s+)(\d{1,4})\s*сери[яий]\b", cleaned, re.IGNORECASE)
+    m = re.search(r"\b(\d{1,2})\s*сезон(?:[,\s\-—:|]+|\s+)(\d{1,4})\s*сери[яий]\b", cleaned, re.IGNORECASE)
     if m:
         return int(m.group(1)), int(m.group(2))
-    m = re.search(r"\b(\d{1,4})\s*сери[яий](?:[,\s\-—:]+|\s+)(\d{1,2})\s*сезон\b", cleaned, re.IGNORECASE)
+    m = re.search(r"\b(\d{1,4})\s*сери[яий](?:[,\s\-—:|]+|\s+)(\d{1,2})\s*сезон\b", cleaned, re.IGNORECASE)
     if m:
         return int(m.group(2)), int(m.group(1))
     m = re.search(r"\bS(\d{1,2})[\s.\-_x]*E(\d{1,3})\b", cleaned, re.IGNORECASE)

@@ -14,6 +14,7 @@ import logging
 import asyncio
 import re
 import time
+from typing import Any
 from urllib.parse import quote
 
 import aiohttp
@@ -249,9 +250,22 @@ def build_content_disposition(file_name: str) -> str:
     return f"inline; filename=\"{ascii_filename}\"; filename*=UTF-8''{encoded_utf8}"
 
 PROMO_LINE_RE = re.compile(
-    r"(?:@[A-Za-z0-9_]{3,}|https?://|t\.me/|\b[A-Za-z0-9-]+\.(?:tv|xyz|ru|com|net|org|me|club|site|online|top|pro|cc|io|su|ua|kz|by)\b)",
+    r"(?:@[A-Za-z0-9_]{3,}|https?://\S+|t\.me/\S+|\b[A-Za-z0-9-]+\.(?:tv|xyz|ru|com|net|org|me|club|site|online|top|pro|cc|io|su|ua|kz|by)(?:/\S*)?)",
     re.IGNORECASE,
 )
+_PROMO_SPAM_ONLY_RE = re.compile(
+    r"^(?:подпи[сш]\w*|наш\s+канал|наш\s+бот|бот\s+для|только\s+у\s+нас|больше\s+(?:фильм|видео|сериал)\w*|скача[тл]\w*\s*(?:тут|здесь)?|смотр[еи]\w*\s*(?:тут|здесь|онлайн|у\s+нас)?|реклама|по\s+всем\s+вопросам).*$",
+    re.IGNORECASE,
+)
+
+
+def _strip_inline_promo(text: str) -> str:
+    cleaned = PROMO_LINE_RE.sub(" ", text or "")
+    cleaned = re.sub(r"^[🎬🍿📺🎥🔗👉📌🆔🔥★▶]+\s*", "", cleaned)
+    cleaned = re.sub(r"\s*[|/•·]+\s*$", "", cleaned)
+    cleaned = re.sub(r"^\s*[|/•·]+\s*", "", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
 
 def extract_clean_title(message, fallback_filename: str) -> str:
     """
@@ -270,9 +284,14 @@ def extract_clean_title(message, fallback_filename: str) -> str:
         if stripped.lower().startswith("uploaded by user"):
             continue
         if PROMO_LINE_RE.search(stripped):
-            continue
-        # Remove leading standalone decorative emojis if present
-        stripped = re.sub(r"^[🎬🍿📺🎥🔗👉📌🆔]+\s*", "", stripped).strip()
+            stripped = _strip_inline_promo(stripped)
+            if not stripped or _PROMO_SPAM_ONLY_RE.match(stripped):
+                continue
+            if not re.search(r"[A-Za-zА-Яа-яЁё0-9]{2,}", stripped):
+                continue
+        else:
+            # Remove leading standalone decorative emojis if present
+            stripped = re.sub(r"^[🎬🍿📺🎥🔗👉📌🆔🔥★▶]+\s*", "", stripped).strip()
         if stripped:
             clean_lines.append(stripped)
 
@@ -2001,7 +2020,16 @@ async def handle_sync_command(event):
 
 
 def _series_base_title(title: str) -> str:
-    return re.sub(r"\s*[—–-]\s*\d+\s*сезон.*$", "", (title or "").strip(), flags=re.IGNORECASE).strip()
+    text = (title or "").strip()
+    text = re.sub(r"\s*[—–\-|]\s*\d+\s*сезон.*$", "", text, flags=re.IGNORECASE).strip()
+    text = re.sub(r"\s*[—–\-|]\s*\d+\s*сери[яий].*$", "", text, flags=re.IGNORECASE).strip()
+    text = re.sub(
+        r"\s+(?:\d{1,2}\s*сезон\s*(?:[|,\-–—]\s*)?\d{1,4}\s*сери[яий]|\d{1,4}\s*сери[яий]\s*(?:[|,\-–—]\s*)?\d{1,2}\s*сезон)\b.*$",
+        "",
+        text,
+        flags=re.IGNORECASE,
+    ).strip()
+    return text
 
 
 def _series_match_key(title: str) -> str:
@@ -2247,19 +2275,52 @@ _enrich_stop_event = asyncio.Event()
 
 _ENRICH_GENERIC_TITLES = {
     "видео", "video", "movie", "film", "фильм", "мульт", "мультфильм",
-    "сериал", "clip", "клип", "unnamed", "untitled",
+    "сериал", "серия", "сезон", "clip", "клип", "unnamed", "untitled", "document", "документ",
 }
 _ENRICH_NOISE_RE = re.compile(
     r"\b(?:2160p|1080p|720p|480p|360p|4k|uhd|fhd|hd|web-?dl|webrip|bdrip|hdrip|"
     r"dvdrip|hdtv|remux|bluray|blu-?ray|hevc|h\.?264|h\.?265|x264|x265|aac|ac3|"
-    r"dts|rus|eng|dub|sub|multi|ost|trailer|трейлер)\b",
+    r"dts|rus|eng|dub|sub|multi|ost|trailer|трейлер|lostfilm|hdrezka|rhs|"
+    r"red\s+head\s+sound|newstudio|baibako|alexfilm|jaskier|anilibria|anidub|shiza|"
+    r"tvshows|кубик\s+в\s+кубе|студийная\s+банда|дубляж|дублированный|многоголосый|"
+    r"озвучка|субтитры|полная\s+версия|режиссерская|расширенная)\b",
     re.IGNORECASE,
 )
+_ENRICH_SEASON_RE = re.compile(
+    r"(?:"
+    r"\b\d{1,2}\s*(?:[-–]\s*\d{1,2}\s*)?сезон\w*(?:\s*[|,/\-–—:]\s*\d{1,4}\s*сери\w*)?|"
+    r"\bсезон\w*\s*\d{1,2}\b|"
+    r"\b\d{1,4}\s*(?:[-–]\s*\d{1,4}\s*)?сери\w*(?:\s*[|,/\-–—:]\s*\d{1,2}\s*сезон\w*)?|"
+    r"\bсери[яи]\s*\d{1,4}\b|"
+    r"\bs\d{1,2}(?:[\s._\-x]*e\d{1,3}(?:[-–]\d{1,3})?)?\b|"
+    r"\be\d{1,3}\b|"
+    r"\b\d{1,2}x\d{2,3}\b"
+    r")",
+    re.IGNORECASE,
+)
+_ENRICH_PAREN_TAG_RE = re.compile(
+    r"\((?:сериал|фильм|мультфильм|аниме|hd|rus|eng|dub|sub|18\+|16\+|12\+|6\+|0\+|сезон\s*\d+|\d+\s*сезон)\)",
+    re.IGNORECASE,
+)
+
+
+def _parse_se_fallback(text: str) -> tuple[int | None, int | None]:
+    s_val, e_val = _parse_se_from_text(text or "", allow_nxnn=True)
+    if s_val is not None or e_val is not None:
+        return s_val, e_val
+    cleaned = re.sub(r"\.(?:mp4|m4v|mov|webm|mkv|avi)$", "", (text or "").strip(), flags=re.IGNORECASE)
+    m = re.fullmatch(r"\s*[\[(]?(\d{1,2})[\s._\-|/]+(\d{1,3})[\])]?\s*", cleaned)
+    if m:
+        s_cand, e_cand = int(m.group(1)), int(m.group(2))
+        if 1 <= s_cand <= 30 and 1 <= e_cand <= 200:
+            return s_cand, e_cand
+    return None, None
 
 
 def _prepare_enrich_query(raw_title: str) -> tuple[str, int | None]:
     base = _series_base_title(raw_title or "")
     base = re.sub(r"\.(?:mp4|m4v|mov|webm|mkv|avi)$", "", base, flags=re.IGNORECASE).strip()
+    base = _strip_inline_promo(base)
 
     extracted_year: int | None = None
     ym = re.search(r"\((\d{4})(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)", base)
@@ -2270,9 +2331,12 @@ def _prepare_enrich_query(raw_title: str) -> tuple[str, int | None]:
         base = (base[: ym.start()] + " " + base[ym.end() :]).strip()
 
     cleaned = re.sub(r"\[[^\]]*\]", " ", base)
+    cleaned = _ENRICH_PAREN_TAG_RE.sub(" ", cleaned)
     cleaned = re.sub(r"[._]+", " ", cleaned)
+    cleaned = _ENRICH_SEASON_RE.sub(" ", cleaned)
     cleaned = _ENRICH_NOISE_RE.sub(" ", cleaned)
-    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -–—:;,")
+    cleaned = re.sub(r"\b(?:18|16|12|6|0)\+", " ", cleaned)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" -–—:;,|/")
 
     if extracted_year is None:
         ym_tail = re.search(r"(?:\s|^)(\d{4})$", cleaned)
@@ -2280,7 +2344,7 @@ def _prepare_enrich_query(raw_title: str) -> tuple[str, int | None]:
             y_val = int(ym_tail.group(1))
             if 1920 <= y_val <= 2035 and len(cleaned[: ym_tail.start()].strip()) >= 2:
                 extracted_year = y_val
-                cleaned = cleaned[: ym_tail.start()].strip(" -–—:;,")
+                cleaned = cleaned[: ym_tail.start()].strip(" -–—:;,|/")
 
     if not cleaned or cleaned.lower() in _ENRICH_GENERIC_TITLES:
         return "", extracted_year
@@ -2371,8 +2435,24 @@ async def _apply_kp_to_target(
         return False, "already_has_kp"
 
     current_title = extract_clean_title(msg, file_name)
-    if current_title.lower() in _ENRICH_GENERIC_TITLES and kp_meta:
-        current_title = kp_meta.display_title()
+    if kp_meta:
+        cq, cy = _prepare_enrich_query(current_title)
+        is_messy_or_unmatched = (
+            cq == ""
+            or bool(_ENRICH_NOISE_RE.search(current_title))
+            or bool(re.search(r"[A-Za-zА-Яа-яЁё0-9]\.[A-Za-zА-Яа-яЁё0-9]", current_title))
+            or not _is_confident_kp_match(cq, cy, kp_meta)
+        )
+        if is_messy_or_unmatched:
+            s_val, e_val = _parse_se_fallback(current_title)
+            if s_val is None and e_val is None:
+                s_val, e_val = _parse_se_fallback(file_name)
+            if s_val is None and e_val is None:
+                s_val, e_val = _parse_se_fallback(raw_text)
+            if s_val is not None or e_val is not None:
+                current_title = f"{kp_meta.display_title()} — {s_val or 1} сезон {e_val or 1} серия"
+            else:
+                current_title = kp_meta.display_title()
 
     existing_poster_m = POSTER_TEXT_RE.search(raw_text)
     existing_poster = existing_poster_m.group(1).strip() if existing_poster_m else ""
@@ -2445,6 +2525,118 @@ async def _apply_kp_to_target(
     return True, current_title
 
 
+async def _enrich_fetch_context_messages(missing_items: list[tuple[str, dict]]) -> dict[str, Any]:
+    """Fetch actual messages for missing items + backward neighbor windows for untitled/generic entries."""
+    ids_by_storage: dict[str, set[int]] = {"bin": set(), "forum": set()}
+    for s_key, item in missing_items:
+        st, mid = parse_storage_key(s_key)
+        ids_by_storage[st].add(mid)
+        raw_t = str(item.get("title") or "")
+        clean_q, _ = _prepare_enrich_query(raw_t)
+        if not clean_q:
+            # Include small window before untitled items to inspect poster/header posts & prior episodes
+            for back in range(1, 8):
+                if mid - back >= 1:
+                    ids_by_storage[st].add(mid - back)
+
+    fetched: dict[str, Any] = {}
+    for st, id_set in ids_by_storage.items():
+        if not id_set or (st == "forum" and not FORUM_GROUP):
+            continue
+        target_chat = get_chat_for_storage(st)
+        sorted_ids = sorted(id_set)
+        for i in range(0, len(sorted_ids), 100):
+            chunk = sorted_ids[i : i + 100]
+            while True:
+                try:
+                    msgs = await bot.get_messages(target_chat, ids=chunk)
+                    if msgs:
+                        for m in msgs:
+                            if m and getattr(m, "id", None):
+                                fetched[make_storage_key(st, m.id)] = m
+                    break
+                except FloodWaitError as e:
+                    await asyncio.sleep(e.seconds + 1)
+                except Exception as e:
+                    logger.debug(f"Enrich context fetch failed for {st} {chunk[:3]}: {e}")
+                    break
+    return fetched
+
+
+def _extract_enrich_filename_candidate(msg) -> tuple[str, int | None]:
+    if not msg:
+        return "", None
+    fname = _extract_document_filename(msg)
+    if fname:
+        return _prepare_enrich_query(fname)
+    return "", None
+
+
+def _extract_enrich_candidate_from_msg(msg) -> tuple[str, int | None]:
+    """Try recovering a real search query from a message's raw_text (inline promo stripped) or attached filename."""
+    if not msg:
+        return "", None
+    raw_text = (getattr(msg, "raw_text", None) or getattr(msg, "text", None) or "").strip()
+    for line in raw_text.splitlines():
+        st_line = line.strip()
+        if not st_line or st_line.startswith((DISABLED_MARKER, "🆔", "🔗", "🎞", "🖼", "📂")):
+            continue
+        if st_line.lower().startswith("uploaded by user"):
+            continue
+        cleaned_line = _strip_inline_promo(st_line)
+        if not cleaned_line or _PROMO_SPAM_ONLY_RE.match(cleaned_line):
+            continue
+        q, yr = _prepare_enrich_query(cleaned_line)
+        if q:
+            return q, yr
+
+    return _extract_enrich_filename_candidate(msg)
+
+
+def _collapse_unmatched_entries(unmatched_entries: list[dict]) -> list[str]:
+    """Format unmatched items cleanly: collapse contiguous episode runs into /set_kp A-B kp<ID>, keep random 'video' separate."""
+    lines: list[str] = []
+    i = 0
+    n = len(unmatched_entries)
+    while i < n:
+        cur = unmatched_entries[i]
+        # Only collapse consecutive items when they are episode-numbered sequences without a title
+        if cur.get("is_ep_seq") and cur.get("se") != (None, None):
+            run = [cur]
+            j = i + 1
+            while j < n:
+                nxt = unmatched_entries[j]
+                if (
+                    nxt.get("storage") == cur.get("storage")
+                    and nxt.get("is_ep_seq")
+                    and nxt.get("se") != (None, None)
+                    and 1 <= (nxt["mid"] - run[-1]["mid"]) <= 2
+                ):
+                    ps, pe = run[-1]["se"]
+                    ns, ne = nxt["se"]
+                    ps_i, pe_i = ps or 1, pe or 0
+                    ns_i, ne_i = ns or 1, ne or 0
+                    if (ns_i == ps_i and ne_i >= pe_i) or (ns_i == ps_i + 1 and ne_i <= 2):
+                        run.append(nxt)
+                        j += 1
+                        continue
+                break
+            if len(run) >= 2:
+                first, last = run[0], run[-1]
+                pref = FORUM_ID_PREFIX if first["storage"] == "forum" else ""
+                f_arg = f"{pref}{first['mid']}"
+                l_arg = f"{pref}{last['mid']}"
+                lines.append(
+                    f"• {first['code']}–{last['code']} ({len(run)} сер.: «{first['label']}» … «{last['label']}») "
+                    f"→ /set_kp {f_arg}-{l_arg} kp<ID>"
+                )
+                i = j
+                continue
+        lines.append(cur["line"])
+        i += 1
+    return lines
+
+
 async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
     try:
         await await_startup_sync()
@@ -2455,7 +2647,10 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
 
         missing_items = [
             (s_key, item)
-            for s_key, item in sorted(CATALOG.items())
+            for s_key, item in sorted(
+                CATALOG.items(),
+                key=lambda kv: (0 if parse_storage_key(kv[0])[0] == "bin" else 1, parse_storage_key(kv[0])[1]),
+            )
             if not item.get("kp_id")
         ]
         if not missing_items:
@@ -2466,40 +2661,88 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
             )
             return
 
+        fetched_msgs = await _enrich_fetch_context_messages(missing_items)
+        kp_search_cache: dict[tuple[str, int | None], Any] = {}
+
+        async def _cached_kp_search(q: str, yr: int | None):
+            ck = (q.lower(), yr)
+            if ck not in kp_search_cache:
+                kp_search_cache[ck] = await kinopoisk_client.search_by_keyword(q, year=yr)
+                await asyncio.sleep(0.25)
+            return kp_search_cache[ck]
+
+        # Build groups for items with recoverable titles; keep untitled/generic items separate (never merge 66 random 'video' items!)
         groups: dict[str, dict] = {}
+        untitled_items: list[dict] = []
+
         for s_key, item in missing_items:
             st, mid = parse_storage_key(s_key)
             title = str(item.get("title") or "")
             raw_base = _series_base_title(title)
             clean_q, ext_year = _prepare_enrich_query(raw_base)
-            g_key = f"{_normalize_key(clean_q or raw_base)}|{ext_year or ''}"
-            grp = groups.setdefault(
-                g_key,
+            msg = fetched_msgs.get(s_key)
+
+            alt_q, alt_yr = _extract_enrich_filename_candidate(msg)
+            if not clean_q and msg:
+                rec_q, rec_yr = _extract_enrich_candidate_from_msg(msg)
+                if rec_q:
+                    clean_q = rec_q
+                    ext_year = rec_yr or ext_year
+
+            if clean_q:
+                g_key = f"{_normalize_key(clean_q)}|{ext_year or ''}"
+                grp = groups.setdefault(
+                    g_key,
+                    {
+                        "raw_base": raw_base or clean_q,
+                        "clean_query": clean_q,
+                        "year": ext_year,
+                        "alt_query": alt_q,
+                        "alt_year": alt_yr,
+                        "targets": [],
+                    },
+                )
+                if not grp["alt_query"] and alt_q:
+                    grp["alt_query"] = alt_q
+                    grp["alt_year"] = alt_yr
+                grp["targets"].append((st, mid))
+                continue
+
+            # Check if it is episode-only (e.g. "2 19", "4 1", "7 серия | 3 сезон")
+            se = _parse_se_fallback(title)
+            if se == (None, None) and msg:
+                fname = _extract_document_filename(msg)
+                se = _parse_se_fallback(fname)
+                if se == (None, None):
+                    se = _parse_se_fallback(getattr(msg, "raw_text", "") or "")
+            untitled_items.append(
                 {
+                    "s_key": s_key,
+                    "storage": st,
+                    "mid": mid,
                     "raw_base": raw_base or build_code_id(st, mid),
-                    "clean_query": clean_q,
-                    "year": ext_year,
-                    "targets": [],
-                },
+                    "se": se,
+                    "is_ep_seq": se != (None, None),
+                }
             )
-            grp["targets"].append((st, mid))
 
         mode_label = "предпросмотр (без изменений)" if dry_run else "обновление подписей в хранилище"
         await bot.send_message(
             chat_id,
             f"🔎 <b>Запускаю /enrich</b> ({mode_label})\n\n"
             f"• Видео без KP ID: <code>{len(missing_items)}</code>\n"
-            f"• Уникальных названий: <code>{len(groups)}</code>\n"
+            f"• Уникальных названий: <code>{len(groups)}</code> · Без названия: <code>{len(untitled_items)}</code>\n"
             f"• Ссылки <code>/stream/...</code> на сайте не изменятся.\n"
             f"Остановить: /stop_enrich",
             parse_mode="html",
         )
 
         matched_lines: list[str] = []
-        unmatched_lines: list[str] = []
+        unmatched_titled: list[str] = []
         updated_msgs = 0
         matched_groups = 0
         total_groups = len(groups)
+        newly_resolved_kp: dict[str, tuple[int, Any]] = {}
 
         for idx, grp in enumerate(groups.values(), start=1):
             if _enrich_stop_event.is_set():
@@ -2507,6 +2750,8 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
 
             clean_q = grp["clean_query"]
             ext_year = grp["year"]
+            alt_q = grp.get("alt_query") or ""
+            alt_year = grp.get("alt_year")
             raw_base = grp["raw_base"]
             targets: list[tuple[str, int]] = grp["targets"]
             first_st, first_mid = targets[0]
@@ -2514,17 +2759,15 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
             set_kp_arg = first_code if first_st == "forum" else str(first_mid)
             count_suffix = f" ({len(targets)} сер.)" if len(targets) > 1 else ""
 
-            if not clean_q:
-                unmatched_lines.append(
-                    f"• {first_code}{count_suffix} «{raw_base}» — нечистое/общее название → /set_kp {set_kp_arg} kp<ID>"
-                    + (" all" if len(targets) > 1 else "")
-                )
-                continue
+            kp_meta = await _cached_kp_search(clean_q, ext_year)
+            confident = _is_confident_kp_match(clean_q, ext_year, kp_meta)
+            if not confident and alt_q and alt_q.lower() != clean_q.lower():
+                alt_meta = await _cached_kp_search(alt_q, alt_year)
+                if _is_confident_kp_match(alt_q, alt_year, alt_meta):
+                    kp_meta = alt_meta
+                    confident = True
 
-            kp_meta = await kinopoisk_client.search_by_keyword(clean_q, year=ext_year)
-            await asyncio.sleep(0.25)
-
-            if not _is_confident_kp_match(clean_q, ext_year, kp_meta):
+            if not confident:
                 hint = (
                     f" (возможно: kp{kp_meta.kp_id} — {kp_meta.display_title()})"
                     if kp_meta
@@ -2533,12 +2776,15 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
                 cmd_hint = f"/set_kp {set_kp_arg} kp{kp_meta.kp_id}" if kp_meta else f"/set_kp {set_kp_arg} kp<ID>"
                 if len(targets) > 1:
                     cmd_hint += " all"
-                unmatched_lines.append(
+                unmatched_titled.append(
                     f"• {first_code}{count_suffix} «{raw_base}»{hint} → {cmd_hint}"
                 )
                 continue
 
             matched_groups += 1
+            for st, mid in targets:
+                newly_resolved_kp[make_storage_key(st, mid)] = (kp_meta.kp_id, kp_meta)
+
             if dry_run:
                 matched_lines.append(
                     f"• {first_code}{count_suffix} «{raw_base}» → {kp_meta.display_title()} (kp{kp_meta.kp_id})"
@@ -2561,23 +2807,130 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
                 await bot.send_message(
                     chat_id,
                     f"⏳ <b>/enrich прогресс:</b> <code>{idx}/{total_groups}</code> названий "
-                    f"(найдено: <code>{matched_groups}</code>, пропущено: <code>{len(unmatched_lines)}</code>)",
+                    f"(найдено: <code>{matched_groups}</code>, не распознано: <code>{len(unmatched_titled)}</code>)",
                     parse_mode="html",
                 )
+
+        # Pass 2: Neighbor context recovery ONLY for episode-numbered untitled items (e.g. "2 19", "7 серия | 3 сезон", "4 1")
+        still_untitled: list[dict] = []
+        neighbor_matched_buckets: dict[int, list[dict]] = {}
+
+        for u_item in untitled_items:
+            if _enrich_stop_event.is_set():
+                still_untitled.append(u_item)
+                continue
+
+            st = u_item["storage"]
+            mid = u_item["mid"]
+            inferred_kp: int | None = None
+            inferred_meta: Any = None
+            inferred_src = ""
+
+            if u_item["is_ep_seq"]:
+                cur_s, cur_e = u_item["se"]
+                cur_s_i = cur_s or 1
+                cur_e_i = cur_e or 1
+
+                # Walk backwards a few messages looking for a header/poster post OR an adjacent series episode
+                for back in range(1, 8):
+                    p_mid = mid - back
+                    if p_mid < 1:
+                        break
+                    p_key = make_storage_key(st, p_mid)
+                    p_cat = CATALOG.get(p_key)
+                    if p_cat:
+                        p_kp = p_cat.get("kp_id")
+                        if not p_kp and p_key in newly_resolved_kp:
+                            p_kp, inferred_meta = newly_resolved_kp[p_key]
+                        p_title = str(p_cat.get("title") or "")
+                        p_s, p_e = _parse_se_fallback(p_title)
+                        if p_kp and (
+                            p_s is not None
+                            or p_e is not None
+                            or any(w in p_title.lower() for w in ("сезон", "серия", "сериал"))
+                        ):
+                            # Check consistent forward progression if both have season/episode
+                            if p_s is not None and p_e is not None:
+                                if not ((cur_s_i == p_s and cur_e_i >= p_e) or (cur_s_i == p_s + 1 and cur_e_i <= 3)):
+                                    break
+                            inferred_kp = int(p_kp)
+                            if inferred_meta is None and kinopoisk_client.is_configured():
+                                inferred_meta = await kinopoisk_client.get_by_id(inferred_kp)
+                            inferred_src = f"по соседней серии {build_code_id(st, p_mid)}"
+                            break
+                        # If we hit a non-episode named movie in between, stop walking backwards
+                        if _prepare_enrich_query(p_title)[0]:
+                            break
+                    else:
+                        # Non-video message (e.g. poster photo or title post before episode run)
+                        p_msg = fetched_msgs.get(p_key)
+                        if p_msg and (getattr(p_msg, "raw_text", None) or getattr(p_msg, "text", None)):
+                            p_text = (getattr(p_msg, "raw_text", None) or getattr(p_msg, "text", None) or "").strip()
+                            kp_m = KP_TEXT_RE.search(p_text)
+                            if kp_m:
+                                inferred_kp = int(kp_m.group(1))
+                                if kinopoisk_client.is_configured():
+                                    inferred_meta = await kinopoisk_client.get_by_id(inferred_kp)
+                                inferred_src = f"по посту {build_code_id(st, p_mid)}"
+                                break
+                            hdr_q, hdr_yr = _extract_enrich_candidate_from_msg(p_msg)
+                            if hdr_q:
+                                cand_meta = await _cached_kp_search(hdr_q, hdr_yr)
+                                if _is_confident_kp_match(hdr_q, hdr_yr, cand_meta) and cand_meta.category in ("Сериал", "Аниме", "Мультфильм"):
+                                    inferred_kp = cand_meta.kp_id
+                                    inferred_meta = cand_meta
+                                    inferred_src = f"по заголовку {build_code_id(st, p_mid)}"
+                                    break
+
+            if inferred_kp:
+                newly_resolved_kp[u_item["s_key"]] = (inferred_kp, inferred_meta)
+                if not dry_run:
+                    ok, _ = await _apply_kp_to_target(st, mid, inferred_kp, inferred_meta)
+                    if ok:
+                        updated_msgs += 1
+                    await asyncio.sleep(0.25)
+                neighbor_matched_buckets.setdefault(inferred_kp, []).append({
+                    **u_item,
+                    "meta": inferred_meta,
+                    "src": inferred_src,
+                })
+            else:
+                code_id = build_code_id(st, mid)
+                arg = code_id if st == "forum" else str(mid)
+                watch_url = f"{FQDN}{build_watch_path(st, mid)}"
+                still_untitled.append({
+                    **u_item,
+                    "code": code_id,
+                    "label": u_item["raw_base"],
+                    "line": f"• {code_id} «{u_item['raw_base']}» ({watch_url}) → /set_kp {arg} kp<ID>",
+                })
+
+        for n_kp, items_in_kp in neighbor_matched_buckets.items():
+            matched_groups += 1
+            first_u = items_in_kp[0]
+            meta = first_u["meta"]
+            t_label = meta.display_title() if meta else f"kp{n_kp}"
+            first_code = build_code_id(first_u["storage"], first_u["mid"])
+            last_code = build_code_id(items_in_kp[-1]["storage"], items_in_kp[-1]["mid"])
+            span = f"{first_code}–{last_code} ({len(items_in_kp)} сер.)" if len(items_in_kp) > 1 else first_code
+            matched_lines.append(f"• {span} [{first_u['src']}] → kp{n_kp} ({t_label})")
+
+        unmatched_lines = list(unmatched_titled) + _collapse_unmatched_entries(still_untitled)
 
         if not dry_run and updated_msgs > 0:
             save_catalog(CATALOG)
             rebuild_kp_stream_index()
 
         stopped_note = " (остановлено пользователем)" if _enrich_stop_event.is_set() else ""
+        total_checked_units = total_groups + len(neighbor_matched_buckets)
         summary_lines = [
             f"{'👁 <b>Предпросмотр /enrich завершён' if dry_run else '✅ <b>Привязка /enrich завершена'}{html.escape(stopped_note)}!</b>",
             "",
-            f"🎬 Совпало тайтлов: <code>{matched_groups}/{total_groups}</code>",
+            f"🎬 Совпало тайтлов/групп: <code>{matched_groups}/{total_checked_units}</code>",
         ]
         if not dry_run:
             summary_lines.append(f"✏️ Обновлено сообщений: <code>{updated_msgs}</code>")
-        summary_lines.append(f"⚠️ Не удалось уверенно сопоставить: <code>{len(unmatched_lines)}</code>")
+        summary_lines.append(f"⚠️ Требуют ручной привязки (строк): <code>{len(unmatched_lines)}</code>")
 
         if dry_run and matched_lines:
             summary_lines.append("")
@@ -2591,7 +2944,7 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
 
         if unmatched_lines:
             summary_lines.append("")
-            summary_lines.append("<b>Требуют ручной привязки (<code>/set_kp</code>):</b>")
+            summary_lines.append("<b>Требуют ручной привязки (<code>/set_kp</code> — можно диапазоном, напр. <code>/set_kp 387-394 kp123</code>):</b>")
             for ln in unmatched_lines[:10]:
                 summary_lines.append(html.escape(ln))
             if len(unmatched_lines) > 10:
@@ -2603,7 +2956,12 @@ async def _run_enrich_task(chat_id: int, *, dry_run: bool = False) -> None:
         if matched_lines:
             report_parts.append("=== СОВПАДЕНИЯ ===\n" + "\n".join(matched_lines))
         if unmatched_lines:
-            report_parts.append("=== НЕ РАСПОЗНАНЫ (ДЛЯ /set_kp) ===\n" + "\n".join(unmatched_lines))
+            report_parts.append(
+                "=== НЕ РАСПОЗНАНЫ (ДЛЯ /set_kp) ===\n"
+                "# Можно отправлять диапазонами или списком в одном /set_kp:\n"
+                "# /set_kp 387-394 kp123456\n\n"
+                + "\n".join(unmatched_lines)
+            )
         if report_parts and (len(matched_lines) > 10 or len(unmatched_lines) > 10):
             txt_bio = io.BytesIO("\n\n".join(report_parts).encode("utf-8"))
             txt_bio.name = "enrich_preview.txt" if dry_run else "enrich_report.txt"
@@ -2661,31 +3019,97 @@ async def handle_stop_enrich(event):
     await event.respond("🛑 Останавливаю <code>/enrich</code> после текущего шага...", parse_mode="html")
 
 
+def _expand_set_kp_targets(spec: str) -> list[tuple[str, int]]:
+    """Expand single ID, comma list, URL, or range (e.g. 387-394, br387-br394, g10-g18)."""
+    results: list[tuple[str, int]] = []
+    for part in re.split(r"[,;\s]+", spec.strip()):
+        if not part:
+            continue
+        url_m = re.search(r"/(?:stream|watch)/([^\s/?#]+)", part)
+        tok = url_m.group(1) if url_m else part
+        if "-" in tok:
+            left, right = tok.split("-", 1)
+            try:
+                st1, id1 = parse_storage_token(left)
+                st2, id2 = parse_storage_token(right)
+                if st1 == st2 and 0 < id1 <= id2 and (id2 - id1) <= 200:
+                    for mid in range(id1, id2 + 1):
+                        if (st1, mid) not in results:
+                            results.append((st1, mid))
+                    continue
+            except ValueError:
+                pass
+        try:
+            st, mid = parse_storage_token(tok)
+            if (st, mid) not in results:
+                results.append((st, mid))
+        except ValueError:
+            pass
+    return results
+
+
 @bot.on(events.NewMessage(pattern=r"^/set_kp(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_set_kp(event):
-    """Manually bind a BIN_CHANNEL / FORUM_GROUP video (or all matching-title episodes with 'all') to a kpID in place."""
+    """Manually bind one ID, range (387-394), multi-line list, or title-matched episodes ('all') to kpID."""
     if not is_owner(event):
         return
 
     raw_text = (event.raw_text or "").strip()
     body = re.sub(r"^/set_kp(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
-    tokens = body.split()
 
+    # Multi-line bulk mode: each non-empty line is "<id|range> kp<ID> [all]"
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+    if len(lines) > 1:
+        kp_meta_cache: dict[int, Any] = {}
+        total_updated = 0
+        ok_lines = 0
+        for ln in lines:
+            toks = ln.split()
+            if len(toks) < 2:
+                continue
+            kp_val = parse_kp_id(toks[-1] if not toks[-1].lower() in ("all", "все", "сериал") else toks[-2])
+            id_spec = " ".join(toks[:-1] if parse_kp_id(toks[-1]) else toks[:-2])
+            if not kp_val or not id_spec:
+                continue
+            tlist = _expand_set_kp_targets(id_spec)
+            if not tlist:
+                continue
+            if kp_val not in kp_meta_cache:
+                kp_meta_cache[kp_val] = await kinopoisk_client.get_by_id(kp_val) if kinopoisk_client.is_configured() else None
+            meta = kp_meta_cache[kp_val]
+            for st, mid in tlist:
+                ok, _ = await _apply_kp_to_target(st, mid, kp_val, meta, overwrite_existing=True)
+                if ok:
+                    total_updated += 1
+                await asyncio.sleep(0.15)
+            ok_lines += 1
+
+        if total_updated == 0:
+            await event.respond("❌ Не удалось обновить ни одной строки из списка `/set_kp`.")
+            return
+        save_catalog(CATALOG)
+        rebuild_kp_stream_index()
+        await event.respond(
+            f"✅ <b>Массовая привязка `/set_kp` завершена!</b>\n\n"
+            f"• Обработано строк: <code>{ok_lines}</code>\n"
+            f"• Обновлено постов: <code>{total_updated}</code>",
+            parse_mode="html",
+        )
+        return
+
+    tokens = body.split()
     apply_all = False
     if tokens and tokens[-1].lower() in ("all", "все", "сериал"):
         apply_all = True
         tokens = tokens[:-1]
 
-    target: tuple[str, int] | None = None
+    target_list: list[tuple[str, int]] = []
     kp_id: int | None = None
 
     if len(tokens) >= 2:
-        try:
-            url_m = re.search(r"/(?:stream|watch)/([^\s/?#]+)", tokens[0])
-            target = parse_storage_token(url_m.group(1) if url_m else tokens[0])
-        except ValueError:
-            target = None
-        kp_id = parse_kp_id(tokens[1])
+        kp_id = parse_kp_id(tokens[-1])
+        id_spec = " ".join(tokens[:-1])
+        target_list = _expand_set_kp_targets(id_spec)
     elif len(tokens) == 1 and event.is_reply:
         kp_id = parse_kp_id(tokens[0])
         reply_msg = await event.get_reply_message()
@@ -2693,22 +3117,23 @@ async def handle_set_kp(event):
             url_m = re.search(r"/(?:stream|watch)/([^\s/?#]+)", reply_msg.raw_text)
             if url_m:
                 try:
-                    target = parse_storage_token(url_m.group(1))
+                    target_list = [parse_storage_token(url_m.group(1))]
                 except ValueError:
-                    target = None
-            if target is None:
+                    target_list = []
+            if not target_list:
                 f_m = re.search(rf"\b{re.escape(FORUM_ID_PREFIX)}(\d+)\b", reply_msg.raw_text, re.IGNORECASE)
                 if f_m:
-                    target = ("forum", int(f_m.group(1)))
-            if target is None:
+                    target_list = [("forum", int(f_m.group(1)))]
+            if not target_list:
                 code_m = re.search(rf"\b{re.escape(ID_PREFIX)}(\d+)\b", reply_msg.raw_text, re.IGNORECASE)
                 if code_m:
-                    target = ("bin", int(code_m.group(1)))
+                    target_list = [("bin", int(code_m.group(1)))]
 
-    if not target or not kp_id:
+    if not target_list or not kp_id:
         await event.respond(
             "⚠️ Использование:\n"
             "• <code>/set_kp 412 kp1007472</code>\n"
+            "• <code>/set_kp 387-394 kp1007472</code> (диапазон серий)\n"
             f"• <code>/set_kp {html.escape(FORUM_ID_PREFIX)}12 kp1007472</code>\n"
             "• <code>/set_kp br412 412246 all</code> (для всех серий с тем же названием)\n"
             "• или ответом на сообщение бота: <code>/set_kp kp1007472</code>",
@@ -2716,11 +3141,10 @@ async def handle_set_kp(event):
         )
         return
 
-    storage, msg_id = target
+    storage, msg_id = target_list[0]
     kp_meta = await kinopoisk_client.get_by_id(kp_id) if kinopoisk_client.is_configured() else None
 
-    target_list: list[tuple[str, int]] = [(storage, msg_id)]
-    if apply_all:
+    if apply_all and len(target_list) == 1:
         s_key = make_storage_key(storage, msg_id)
         base_item = CATALOG.get(s_key)
         if not base_item:
@@ -2735,6 +3159,15 @@ async def handle_set_kp(event):
                 base_title = ""
         else:
             base_title = str(base_item.get("title") or "")
+        clean_base_q, _ = _prepare_enrich_query(base_title)
+        if not clean_base_q:
+            await event.respond(
+                f"⚠️ У <code>{html.escape(build_code_id(storage, msg_id))}</code> нет уникального названия («{html.escape(base_title)}»), "
+                f"поэтому <code>all</code> заблокирован, чтобы не перезаписать другие фильмы.\n"
+                f"Укажите точный диапазон ID, например: <code>/set_kp {msg_id}-{msg_id + 5} kp{kp_id}</code>",
+                parse_mode="html",
+            )
+            return
         base_key = _series_match_key(base_title)
         if base_key:
             for c_key, item in sorted(CATALOG.items()):
