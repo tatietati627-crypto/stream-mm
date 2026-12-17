@@ -2219,7 +2219,8 @@ async def handle_start(event):
         "• `/grab_all <запрос>` — импорт до 10 подходящих фильмов по запросу\n"
         "• `/grab_status` — текущий статус массового импорта\n"
         "• `/resume` — продолжить импорт после прохождения проверки на бота\n"
-        "• `/export` — скачать один общий файл со всеми выгруженными фильмами\n"
+        "• `/export` — скачать один общий `.json` (`src/catalog`) + `.txt` по выгруженным фильмам\n"
+        "• `/site_json [названия | all]` — выгрузить готовый JSON (`src/catalog`) для уже загруженных фильмов или всей базы канала\n"
         "• `/stop_grab` (или `/stop`) — безопасно остановить текущий импорт\n"
         "• `/topics` — проверить и создать темы категорий в `FORUM_GROUP`\n"
         "• `/disable 499` (или `g12`, `br499`, ссылка, ответ на сообщение) — отключить ссылку плеера\n"
@@ -3958,12 +3959,146 @@ async def handle_grab_status(event):
 
 @bot.on(events.NewMessage(pattern=r"^/(?:export|grab_export)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_export(event):
-    """Send the single cumulative JSON + TXT export file of all grabbed titles."""
+    """Send the single cumulative JSON (src/catalog format) + TXT export file of all grabbed titles."""
     if not is_owner(event):
         return
 
     response_text = await grabber.send_full_export(target_chat_id=event.chat_id)
     await event.respond(response_text, parse_mode="html")
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:site_json|grab_site|catalog_json)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_site_json(event):
+    """Export existing channel/catalog titles or the whole channel in src/catalog/*.json format."""
+    if not is_owner(event):
+        return
+
+    raw_text = (event.raw_text or "").strip()
+    body = re.sub(r"^/(?:site_json|grab_site|catalog_json)(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
+    if not body:
+        await event.respond(
+            "📄 <b>Экспорт JSON для сайта (<code>src/catalog/</code>)</b>\n\n"
+            "• <code>/site_json all</code> — выгрузить всю базу канала одним JSON-файлом\n"
+            "• <code>/site_json Интерстеллар</code> — JSON одного фильма/сериала из канала\n"
+            "• Список по строкам (например франшиза):\n"
+            "<code>/site_json\nМатрица\nМатрица: Перезагрузка\nМатрица: Революция</code>",
+            parse_mode="html",
+        )
+        return
+
+    await await_startup_sync()
+    low_body = body.lower()
+    is_all = low_body in ("all", "весь", "все", "всё", "база")
+
+    records: list[dict[str, Any]] = []
+    missing_queries: list[str] = []
+
+    if is_all:
+        site_items = _build_site_catalog_items(include_unbound=True)
+        for item in site_items:
+            records.append(
+                {
+                    "title": item.get("title") or "",
+                    "type": item.get("type") or "Фильм",
+                    "poster": item.get("poster") or "",
+                    "kp_id": item.get("kp_id"),
+                    "year": item.get("year"),
+                    "genres": item.get("genres") or [],
+                    "description": item.get("description") or "",
+                    "seasons": item.get("seasons") or [],
+                }
+            )
+        if not records:
+            await event.respond("ℹ️ В канале пока нет доступных видео для экспорта.", parse_mode="html")
+            return
+    else:
+        queries = [line.strip() for line in body.splitlines() if line.strip()]
+        seen_keys: set[str] = set()
+        all_site_items: list[dict[str, Any]] | None = None
+
+        for q in queries:
+            rec = await grabber.get_existing_export_record(query=q)
+            if rec is None:
+                if all_site_items is None:
+                    all_site_items = _build_site_catalog_items(include_unbound=True)
+                q_kp = parse_kp_token(q) or (int(q) if q.isdigit() else None)
+                matched_site = None
+                if q_kp:
+                    for it in all_site_items:
+                        if it.get("kp_id") == q_kp:
+                            matched_site = it
+                            break
+                if matched_site is None:
+                    q_norm = re.sub(r"\s+", " ", q.lower()).strip()
+                    exact_hits = [
+                        it for it in all_site_items
+                        if re.sub(r"\s+", " ", str(it.get("title") or "").lower()).strip() == q_norm
+                    ]
+                    if exact_hits:
+                        matched_site = exact_hits[0]
+                    else:
+                        sub_hits = [
+                            it for it in all_site_items
+                            if q_norm and q_norm in str(it.get("title") or "").lower()
+                        ]
+                        if sub_hits:
+                            matched_site = sub_hits[0]
+                if matched_site is not None:
+                    rec = {
+                        "title": matched_site.get("title") or q,
+                        "type": matched_site.get("type") or "Фильм",
+                        "poster": matched_site.get("poster") or "",
+                        "kp_id": matched_site.get("kp_id"),
+                        "year": matched_site.get("year"),
+                        "genres": matched_site.get("genres") or [],
+                        "description": matched_site.get("description") or "",
+                        "seasons": matched_site.get("seasons") or [],
+                    }
+
+            if rec is None:
+                missing_queries.append(q)
+                continue
+
+            d_key = grabber._record_dedupe_key(rec)
+            if d_key not in seen_keys:
+                seen_keys.add(d_key)
+                records.append(rec)
+
+        if not records:
+            missing_txt = "\n".join(f"• {html.escape(m)}" for m in missing_queries[:15])
+            await event.respond(
+                f"⚠️ Ничего из запроса не найдено в канале:\n{missing_txt}\n\n"
+                f"Используйте <code>/grab</code>, чтобы сначала загрузить новые фильмы.",
+                parse_mode="html",
+            )
+            return
+
+    payload = await grabber.build_site_catalog_payload(
+        records,
+        fetch_missing_kp=(len(records) <= 50),
+    )
+    json_str = json.dumps(payload, ensure_ascii=False, indent=2)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    if isinstance(payload, dict):
+        file_name = f"{payload.get('id') or 'movie'}.json"
+        caption = f"📄 JSON (src/catalog): {payload.get('title') or file_name}"
+    else:
+        file_name = f"catalog_all_{stamp}.json" if is_all else f"catalog_{stamp}.json"
+        caption = f"📦 JSON для сайта src/catalog: {len(payload)} тайтлов"
+
+    bio = io.BytesIO(json_str.encode("utf-8"))
+    bio.name = file_name
+    await bot.send_file(event.chat_id, file=bio, caption=caption)
+
+    if len(json_str) <= 3800:
+        await event.respond(f"```json\n{json_str}\n```", parse_mode="md")
+
+    if missing_queries:
+        miss_preview = "\n".join(f"• {html.escape(m)}" for m in missing_queries[:15])
+        await event.respond(
+            f"⚠️ Не найдено в канале ({len(missing_queries)}):\n{miss_preview}",
+            parse_mode="html",
+        )
 
 
 @bot.on(events.NewMessage(pattern=r"^/(?:stop_grab|stop)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))

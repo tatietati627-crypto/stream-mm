@@ -138,6 +138,355 @@ def _detect_category(title: str, description: str, has_multiple_episodes: bool =
     return "Фильм"
 
 
+_TRANSLIT_MAP: dict[str, str] = {
+    "а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "yo",
+    "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k", "л": "l", "м": "m",
+    "н": "n", "о": "o", "п": "p", "р": "r", "с": "s", "т": "t", "у": "u",
+    "ф": "f", "х": "kh", "ц": "ts", "ч": "ch", "ш": "sh", "щ": "shch",
+    "ъ": "", "ы": "y", "ь": "", "э": "e", "ю": "yu", "я": "ya",
+}
+
+_ROMAN_PART_MAP: dict[str, int] = {
+    "I": 1, "II": 2, "III": 3, "IV": 4, "V": 5,
+    "VI": 6, "VII": 7, "VIII": 8, "IX": 9, "X": 10,
+}
+
+
+def _translit_to_snake(text: str) -> str:
+    out: list[str] = []
+    for ch in (text or "").strip().lower():
+        if ch in _TRANSLIT_MAP:
+            out.append(_TRANSLIT_MAP[ch])
+        elif ("a" <= ch <= "z") or ("0" <= ch <= "9"):
+            out.append(ch)
+        else:
+            out.append("_")
+    slug = re.sub(r"_+", "_", "".join(out)).strip("_")
+    return slug
+
+
+def _extract_clean_title_and_year(
+    raw_title: str,
+    known_year: int | str | None = None,
+) -> tuple[str, str]:
+    base = _strip_episode_suffix(str(raw_title or "")).strip()
+    base = re.sub(r"\s+", " ", base).strip()
+    year_val = ""
+    if known_year is not None and str(known_year).strip():
+        ym_k = re.search(r"(\d{4})", str(known_year))
+        if ym_k and 1900 <= int(ym_k.group(1)) <= 2035:
+            year_val = ym_k.group(1)
+    if base:
+        ym = re.search(r"\s*\((\d{4})(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", base)
+        if ym:
+            if not year_val and 1900 <= int(ym.group(1)) <= 2035:
+                year_val = ym.group(1)
+            stripped = base[: ym.start()].strip()
+            if stripped:
+                base = stripped
+    return base, year_val
+
+
+def _condense_description(raw_desc: str, *, title: str = "", year: str = "") -> str:
+    text = re.sub(r"\s+", " ", (raw_desc or "").strip())
+    if not text:
+        if title and year:
+            return f"{title} ({year})."
+        return f"{title}." if title else ""
+
+    # Split into sentences cleanly without breaking common Russian abbreviations.
+    protected = re.sub(r"\b(г|в|вв|т\.д|т\.п|др|ст|им|ул|просп|см)\.", r"\1<DOT>", text, flags=re.IGNORECASE)
+    parts = [p.replace("<DOT>", ".").strip() for p in re.split(r"(?<=[.!?])\s+", protected) if p.strip()]
+    if len(parts) >= 2:
+        if len(parts[0]) >= 220:
+            chosen = parts[0]
+        elif len(parts[0]) + 1 + len(parts[1]) <= 340:
+            chosen = f"{parts[0]} {parts[1]}"
+        else:
+            chosen = parts[0]
+    else:
+        chosen = parts[0] if parts else text
+
+    if len(chosen) > 360:
+        trimmed = chosen[:357].rsplit(" ", 1)[0].rstrip(" ,;:-")
+        chosen = f"{trimmed}..."
+    return chosen
+
+
+def _make_site_catalog_id(
+    title: str,
+    *,
+    original_title: str = "",
+    year: str = "",
+    kp_id: int | None = None,
+    used_ids: set[str] | None = None,
+    fallback_idx: int = 1,
+) -> str:
+    clean_orig, _ = _extract_clean_title_and_year(original_title)
+    clean_ru, _ = _extract_clean_title_and_year(title)
+    has_ascii_orig = bool(clean_orig and re.search(r"[a-zA-Z]{2,}", clean_orig))
+    slug = _translit_to_snake(clean_orig if has_ascii_orig else clean_ru)
+    if not slug:
+        slug = f"kp_{kp_id}" if kp_id else f"item_{fallback_idx}"
+    elif slug[0].isdigit():
+        slug = f"m_{slug}"
+
+    if year and not slug.endswith(f"_{year}") and slug != year:
+        base_id = f"{slug}_{year}"
+    else:
+        base_id = slug
+
+    if used_ids is None:
+        return base_id
+
+    candidate = base_id
+    if candidate in used_ids and kp_id:
+        kp_cand = f"{base_id}_{kp_id}"
+        if kp_cand not in used_ids:
+            candidate = kp_cand
+    counter = 2
+    while candidate in used_ids:
+        candidate = f"{base_id}_{counter}"
+        counter += 1
+    used_ids.add(candidate)
+    return candidate
+
+
+def _build_site_catalog_genres(
+    *,
+    raw_type: str,
+    kp_genres: list[str] | None,
+    category_site: str,
+    title: str = "",
+) -> list[str]:
+    genres: list[str] = []
+    seen: set[str] = set()
+    for g in (kp_genres or []):
+        g_clean = re.sub(r"\s+", " ", str(g or "").strip())
+        if not g_clean:
+            continue
+        cap = g_clean[:1].upper() + g_clean[1:]
+        low = cap.lower()
+        if low not in seen:
+            seen.add(low)
+            genres.append(cap)
+
+    low_title = (title or "").lower()
+    is_anime = raw_type == "Аниме" or "аниме" in seen or "аниме" in low_title
+    is_cartoon = raw_type == "Мультфильм" or "мультфильм" in seen or "мультфильм" in low_title
+
+    if is_cartoon and "мультфильм" not in seen:
+        genres.insert(0, "Мультфильм")
+        seen.add("мультфильм")
+    if is_anime and "аниме" not in seen:
+        genres.insert(0, "Аниме")
+        seen.add("аниме")
+    if category_site == "series" and "сериал" not in seen:
+        genres.append("Сериал")
+        seen.add("сериал")
+    if not genres:
+        genres.append("Сериал" if category_site == "series" else "Фильм")
+    return genres
+
+
+def _parse_franchise_stem_and_part(title: str) -> tuple[str | None, int | None]:
+    clean = re.sub(r"\s+", " ", (title or "").strip())
+    if not clean:
+        return None, None
+
+    # 1. Explicit colon / dash subtitle: "Матрица: Перезагрузка" or "Джон Уик 2: ..."
+    m_sub = re.match(r"^(.{3,}?)\s*(?::|—|–|\s+-\s+)\s*(.+)$", clean)
+    if m_sub:
+        prefix = m_sub.group(1).strip()
+        sub = m_sub.group(2).strip()
+        stem, p_num = _parse_franchise_stem_and_part(prefix)
+        stem_out = stem or prefix
+        if p_num is None:
+            m_sp = re.search(r"\b(?:часть|part)\s*(\d{1,2})\b", sub, re.IGNORECASE)
+            if m_sp:
+                p_num = int(m_sp.group(1))
+        return stem_out, p_num
+
+    # 2. Explicit part suffix: "Шрек 2", "Назад в будущее 3", "Джон Уик IV", "Гарри Поттер. Часть 2"
+    m_part_word = re.match(r"^(.{3,}?)[.,:\s]+(?:часть|part)\s*(\d{1,2})\s*$", clean, re.IGNORECASE)
+    if m_part_word:
+        return m_part_word.group(1).strip(), int(m_part_word.group(2))
+
+    m_roman = re.match(r"^(.{3,}?)\s+(X|IX|VIII|VII|VI|V|IV|III|II)\s*$", clean)
+    if m_roman:
+        return m_roman.group(1).strip(), _ROMAN_PART_MAP.get(m_roman.group(2))
+
+    m_num = re.match(r"^(.{3,}?)\s+(\d{1,2})\s*$", clean)
+    if m_num:
+        return m_num.group(1).strip(), int(m_num.group(2))
+
+    # 3. "Гарри Поттер и философский камень" -> multi-word stem before " и "
+    m_and = re.match(r"^(\S+\s+\S+(?:\s+\S+)*)\s+и\s+.{3,}$", clean, re.IGNORECASE)
+    if m_and and len(m_and.group(1).strip()) >= 6:
+        return m_and.group(1).strip(), None
+
+    return None, None
+
+
+def _apply_franchise_metadata(items: list[dict[str, Any]]) -> None:
+    movie_indices = [i for i, it in enumerate(items) if it.get("category") == "movies"]
+    if len(movie_indices) < 2:
+        return
+
+    extracted: dict[int, tuple[str, int | None]] = {}
+    stem_counts: dict[str, list[int]] = {}
+    stem_display: dict[str, str] = {}
+
+    for idx in movie_indices:
+        title = str(items[idx].get("title") or "").strip()
+        stem, part_num = _parse_franchise_stem_and_part(title)
+        if stem:
+            norm = _normalize_key(stem)
+            extracted[idx] = (norm, part_num)
+            stem_counts.setdefault(norm, []).append(idx)
+            stem_display.setdefault(norm, stem)
+
+    # Also match plain base titles ("Матрица", "Шрек") against already found franchise stems.
+    for idx in movie_indices:
+        if idx in extracted:
+            continue
+        title = str(items[idx].get("title") or "").strip()
+        norm_title = _normalize_key(title)
+        if norm_title in stem_counts:
+            extracted[idx] = (norm_title, 1)
+            stem_counts[norm_title].append(idx)
+
+    for norm_stem, group_idxs in stem_counts.items():
+        if len(group_idxs) < 2:
+            continue
+        label_stem = stem_display[norm_stem]
+
+        def _sort_key(i: int) -> tuple[int, int, str]:
+            yr_str = str(items[i].get("year") or "")
+            yr_num = int(yr_str) if yr_str.isdigit() else 9999
+            p_num = extracted[i][1]
+            return (yr_num, p_num if p_num is not None else 999, str(items[i].get("title") or ""))
+
+        sorted_idxs = sorted(group_idxs, key=_sort_key)
+        for part_idx, item_idx in enumerate(sorted_idxs, start=1):
+            orig = items[item_idx]
+            yr_str = str(orig.get("year") or "").strip()
+            t_str = str(orig.get("title") or "").strip()
+            short_t = f"{part_idx}. {t_str} ({yr_str})" if yr_str else f"{part_idx}. {t_str}"
+            reordered: dict[str, Any] = {}
+            for k, v in orig.items():
+                if k == "streamUrl":
+                    reordered["franchise"] = f"{label_stem} · Все части"
+                    reordered["partNumber"] = part_idx
+                    reordered["shortTitle"] = short_t
+                reordered[k] = v
+            if "streamUrl" not in orig:
+                reordered["franchise"] = f"{label_stem} · Все части"
+                reordered["partNumber"] = part_idx
+                reordered["shortTitle"] = short_t
+            items[item_idx] = reordered
+
+
+def convert_record_to_site_catalog_entry(
+    rec: dict[str, Any],
+    *,
+    kp_meta: KinopoiskMedia | None = None,
+    used_ids: set[str] | None = None,
+    fallback_idx: int = 1,
+) -> dict[str, Any]:
+    raw_kp = rec.get("kp_id") or (kp_meta.kp_id if kp_meta else None)
+    kp_id = int(raw_kp) if raw_kp and str(raw_kp).isdigit() else None
+
+    raw_title = (
+        (kp_meta.title if kp_meta and kp_meta.title and not kp_meta.title.startswith("kp") else "")
+        or str(rec.get("title") or "")
+        or (f"kp{kp_id}" if kp_id else f"Title {fallback_idx}")
+    )
+    known_year = (kp_meta.year if kp_meta and kp_meta.year else None) or rec.get("year")
+    clean_title, year_str = _extract_clean_title_and_year(raw_title, known_year=known_year)
+    if not clean_title:
+        clean_title = raw_title.strip() or f"Title {fallback_idx}"
+
+    seasons_raw = rec.get("seasons") or []
+    normalized_seasons: list[dict[str, Any]] = []
+    total_eps = 0
+    for s_obj in seasons_raw:
+        s_num = int(s_obj.get("season") or 1)
+        eps_clean: list[dict[str, Any]] = []
+        for ep in (s_obj.get("episodes") or []):
+            url = str(ep.get("url") or "").strip()
+            if not url:
+                continue
+            ep_num = int(ep.get("num") if ep.get("num") is not None else (ep.get("number") or (len(eps_clean) + 1)))
+            eps_clean.append({"num": ep_num, "url": url})
+        if eps_clean:
+            total_eps += len(eps_clean)
+            normalized_seasons.append(
+                {
+                    "season": s_num,
+                    "label": f"{s_num} сезон",
+                    "episodes": eps_clean,
+                }
+            )
+
+    raw_type = str((kp_meta.category if kp_meta and kp_meta.category else "") or rec.get("type") or "").strip()
+    if not raw_type:
+        raw_type = _detect_category(clean_title, "", has_multiple_episodes=(len(normalized_seasons) > 1 or total_eps > 1))
+
+    is_series_like = (
+        len(normalized_seasons) > 1
+        or total_eps > 1
+        or raw_type == "Сериал"
+        or (raw_type == "Аниме" and bool(rec.get("has_explicit_se")))
+    )
+    category_site = "series" if is_series_like else "movies"
+
+    raw_genres = list(kp_meta.genres) if (kp_meta and kp_meta.genres) else list(rec.get("genres") or [])
+    genres = _build_site_catalog_genres(
+        raw_type=raw_type,
+        kp_genres=raw_genres,
+        category_site=category_site,
+        title=clean_title,
+    )
+
+    poster_url = (
+        str(rec.get("posterUrl") or rec.get("poster") or "").strip()
+        or (kp_meta.poster_url.strip() if kp_meta and kp_meta.poster_url else "")
+    )
+    raw_desc = str(rec.get("description") or "").strip() or (kp_meta.description.strip() if kp_meta and kp_meta.description else "")
+    description = _condense_description(raw_desc, title=clean_title, year=year_str)
+
+    orig_title = kp_meta.original_title if kp_meta else str(rec.get("original_title") or "")
+    item_id = _make_site_catalog_id(
+        clean_title,
+        original_title=orig_title,
+        year=year_str,
+        kp_id=kp_id,
+        used_ids=used_ids,
+        fallback_idx=fallback_idx,
+    )
+
+    out: dict[str, Any] = {
+        "id": item_id,
+        "title": clean_title,
+        "category": category_site,
+        "genres": genres,
+        "year": year_str,
+        "posterUrl": poster_url,
+        "description": description,
+    }
+    if category_site == "movies":
+        single_url = ""
+        if rec.get("streamUrl"):
+            single_url = str(rec["streamUrl"]).strip()
+        elif normalized_seasons and normalized_seasons[0]["episodes"]:
+            single_url = normalized_seasons[0]["episodes"][0]["url"]
+        out["streamUrl"] = single_url
+    else:
+        out["seasons"] = normalized_seasons
+    return out
+
+
 def _has_video_media(msg: Any) -> bool:
     if not msg or not getattr(msg, "media", None):
         return False
@@ -2457,34 +2806,82 @@ class GrabberManager:
 
         return "\n".join(lines)
 
-    async def _send_admin_report(self, record: dict[str, Any]) -> None:
+    async def build_site_catalog_payload(
+        self,
+        records: list[dict[str, Any]],
+        *,
+        fetch_missing_kp: bool = True,
+    ) -> dict[str, Any] | list[dict[str, Any]]:
+        """Convert internal records into src/catalog/*.json schema ({...} for 1 item, [...] for 2+)."""
+        used_ids: set[str] = set()
+        converted: list[dict[str, Any]] = []
+        for idx, rec in enumerate(records, start=1):
+            kp_meta: KinopoiskMedia | None = None
+            raw_kp = rec.get("kp_id")
+            if raw_kp and str(raw_kp).isdigit():
+                kp_id = int(raw_kp)
+                if self.kinopoisk:
+                    if fetch_missing_kp and self.kinopoisk.is_configured():
+                        try:
+                            kp_meta = await self.kinopoisk.get_by_id(kp_id, refresh_if_missing_genres=True)
+                        except Exception as kp_err:
+                            logger.debug(f"KP metadata refresh failed for kp{kp_id}: {kp_err}")
+                            kp_meta = self.kinopoisk._cache_get(kp_id)
+                    else:
+                        kp_meta = self.kinopoisk._cache_get(kp_id)
+            converted.append(
+                convert_record_to_site_catalog_entry(
+                    rec,
+                    kp_meta=kp_meta,
+                    used_ids=used_ids,
+                    fallback_idx=idx,
+                )
+            )
+        if len(converted) > 1:
+            _apply_franchise_metadata(converted)
+            return converted
+        return converted[0] if converted else []
+
+    async def _send_admin_report(
+        self,
+        record: dict[str, Any],
+        *,
+        target_chat_id: int | None = None,
+    ) -> None:
+        dest = target_chat_id or self.admin_id
         report_text = self._format_report_text(record)
 
         if len(report_text) <= 4000:
-            await self.bot.send_message(self.admin_id, report_text, link_preview=False)
+            await self.bot.send_message(dest, report_text, link_preview=False)
         else:
             chunk_lines: list[str] = []
             chunk_len = 0
             for line in report_text.splitlines():
                 add_len = len(line) + 1
                 if chunk_len + add_len > 3900 and chunk_lines:
-                    await self.bot.send_message(self.admin_id, "\n".join(chunk_lines), link_preview=False)
+                    await self.bot.send_message(dest, "\n".join(chunk_lines), link_preview=False)
                     chunk_lines = []
                     chunk_len = 0
                 chunk_lines.append(line)
                 chunk_len += add_len
             if chunk_lines:
-                await self.bot.send_message(self.admin_id, "\n".join(chunk_lines), link_preview=False)
+                await self.bot.send_message(dest, "\n".join(chunk_lines), link_preview=False)
 
-        json_bytes = json.dumps(record, ensure_ascii=False, indent=2).encode("utf-8")
+        catalog_payload = await self.build_site_catalog_payload([record])
+        item_id = (
+            str(catalog_payload.get("id") or "")
+            if isinstance(catalog_payload, dict)
+            else _safe_filename(record["title"])
+        )
+        json_bytes = json.dumps(catalog_payload, ensure_ascii=False, indent=2).encode("utf-8")
         bio = io.BytesIO(json_bytes)
-        bio.name = f"{_safe_filename(record['title'])}.json"
+        bio.name = f"{item_id or _safe_filename(record['title'])}.json"
 
         kp_suffix = f" | kp{record['kp_id']}" if record.get("kp_id") else ""
         await self.bot.send_file(
-            self.admin_id,
+            dest,
             file=bio,
-            caption=f"📄 JSON: {record['title']}{kp_suffix}",
+            caption=f"📄 JSON (src/catalog): {record['title']}{kp_suffix}",
         )
 
     async def _send_batch_bundle(
@@ -2494,25 +2891,29 @@ class GrabberManager:
         label: str,
         target_chat_id: int | None = None,
     ) -> None:
-        """Send all records in ONE combined .json file and ONE combined .txt file."""
+        """Send all records in ONE combined .json file (src/catalog format) and ONE combined .txt file."""
         if not records:
             return
         dest = target_chat_id or self.admin_id
 
-        # If a single item was grabbed, send the clean text report inline too
+        # If a single item was grabbed, send the clean text report inline + single-object .json
         if len(records) == 1:
-            await self._send_admin_report(records[0])
+            await self._send_admin_report(records[0], target_chat_id=dest)
             return
 
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        catalog_payload = await self.build_site_catalog_payload(
+            records,
+            fetch_missing_kp=(len(records) <= 50),
+        )
 
-        json_bytes = json.dumps(records, ensure_ascii=False, indent=2).encode("utf-8")
+        json_bytes = json.dumps(catalog_payload, ensure_ascii=False, indent=2).encode("utf-8")
         json_bio = io.BytesIO(json_bytes)
-        json_bio.name = f"export_{stamp}.json"
+        json_bio.name = f"catalog_{stamp}.json"
         await self.bot.send_file(
             dest,
             file=json_bio,
-            caption=f"📦 Общий JSON ({label}): {len(records)} тайтлов",
+            caption=f"📦 JSON для сайта src/catalog ({label}): {len(records)} тайтлов",
         )
 
         combined_txt = "\n\n" + ("\n" + "=" * 40 + "\n\n").join(
@@ -2527,7 +2928,7 @@ class GrabberManager:
         )
 
     async def send_full_export(self, target_chat_id: int | None = None) -> str:
-        """Send the entire accumulated grabbed_export.json as one file."""
+        """Send the entire accumulated grabbed_export.json as one file in src/catalog format."""
         if not self.export_records:
             return f"ℹ️ Файл <code>{EXPORT_FILE}</code> пока пуст — ни одного тайтла ещё не выгружено."
         await self._send_batch_bundle(

@@ -302,12 +302,12 @@ class KinopoiskClient:
     # ------------------------------------------------------------------
     # Lookup by ID & Keyword Search
     # ------------------------------------------------------------------
-    async def get_by_id(self, kp_id: int) -> KinopoiskMedia | None:
-        if not self.is_configured():
-            return None
-
+    async def get_by_id(self, kp_id: int, *, refresh_if_missing_genres: bool = False) -> KinopoiskMedia | None:
         cached = self._cache_get(kp_id)
-        if cached and cached.poster_url:
+        if not self.is_configured():
+            return cached
+
+        if cached and cached.poster_url and (not refresh_if_missing_genres or (cached.genres and cached.description)):
             return cached
 
         for prov in self._provider_order():
@@ -330,7 +330,7 @@ class KinopoiskClient:
                             return item
                     if status in (401, 403):
                         break
-        return None
+        return cached
 
     async def search_by_keyword(self, query: str, *, year: int | None = None) -> KinopoiskMedia | None:
         if not self.is_configured():
