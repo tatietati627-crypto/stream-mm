@@ -18,6 +18,7 @@
 
       --hairline: rgba(128, 128, 128, 0.16);
       --hairline-strong: rgba(128, 128, 128, 0.28);
+      --surface-soft: rgba(128, 128, 128, 0.08);
       --safe-top: env(safe-area-inset-top, 0px);
       --safe-bottom: env(safe-area-inset-bottom, 0px);
       --radius-card: 22px;
@@ -31,6 +32,7 @@
       :root {
         --hairline: color-mix(in srgb, var(--tg-theme-text-color) 10%, transparent);
         --hairline-strong: color-mix(in srgb, var(--tg-theme-text-color) 20%, transparent);
+        --surface-soft: color-mix(in srgb, var(--tg-theme-text-color) 6%, transparent);
       }
     }
 
@@ -52,7 +54,7 @@
       overflow-x: hidden;
     }
 
-    button, input {
+    button, input, select {
       font: inherit;
       color: inherit;
     }
@@ -62,21 +64,75 @@
       text-decoration: none;
     }
 
+    /* Animations (compositor-only: transform & opacity) */
+    @keyframes viewFadeSlide {
+      from {
+        opacity: 0;
+        transform: translateY(10px) scale(0.992);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    @keyframes detailSlideUp {
+      from {
+        opacity: 0;
+        transform: translateY(18px) scale(0.985);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    @keyframes cardReveal {
+      from {
+        opacity: 0;
+        transform: translateY(12px) scale(0.975);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+      }
+    }
+
+    @keyframes playerReveal {
+      from {
+        opacity: 0;
+        transform: scale(0.975);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    @keyframes pulseFade {
+      0%, 100% { opacity: 0.45; }
+      50% { opacity: 0.9; }
+    }
+
+    .anim-reveal {
+      animation: cardReveal 280ms var(--ease-out) both;
+    }
+
     .app-shell {
       min-height: 100vh;
       display: flex;
       flex-direction: column;
-      padding-bottom: calc(68px + var(--safe-bottom));
+      padding-bottom: calc(70px + var(--safe-bottom));
     }
 
-    /* Sticky Top App Bar (compact) */
+    /* Sticky Top App Bar (compact <= 54px) */
     .top-bar {
       position: sticky;
       top: 0;
       z-index: 30;
       background: var(--tg-theme-header-bg-color);
       border-bottom: 1px solid var(--hairline);
-      padding: calc(10px + var(--safe-top)) 16px 10px;
+      padding: calc(8px + var(--safe-top)) 16px 8px;
     }
 
     .top-bar-inner {
@@ -111,11 +167,19 @@
       width: 100%;
       max-width: 1200px;
       margin: 0 auto;
-      padding: 14px 16px 24px;
+      padding: 14px 16px 26px;
       flex: 1;
     }
 
-    /* Search & Filter Toolbar (in Stretch/Content area, not bloated header) */
+    .catalog-view {
+      animation: viewFadeSlide 240ms var(--ease-out);
+    }
+
+    .catalog-view.hidden {
+      display: none;
+    }
+
+    /* Search & Category Toolbar */
     .search-box {
       position: relative;
       display: flex;
@@ -126,11 +190,12 @@
       min-height: 46px;
       padding: 0 14px;
       margin-bottom: 12px;
-      transition: border-color 160ms var(--ease-out);
+      transition: border-color 180ms var(--ease-out), transform 180ms var(--ease-out);
     }
 
     .search-box:focus-within {
       border-color: var(--tg-theme-button-color);
+      transform: translateY(-1px);
     }
 
     .search-icon {
@@ -167,13 +232,18 @@
       color: var(--tg-theme-hint-color);
       cursor: pointer;
       padding: 0;
+      transition: transform 140ms var(--ease-out);
+    }
+
+    .clear-btn:active {
+      transform: scale(0.9);
     }
 
     .clear-btn.visible {
       display: inline-flex;
     }
 
-    /* Interactive Category Filter Tabs */
+    /* Interactive Category & Genre Tabs */
     .filter-row {
       display: flex;
       align-items: center;
@@ -181,7 +251,8 @@
       overflow-x: auto;
       scrollbar-width: none;
       padding-bottom: 4px;
-      margin-bottom: 16px;
+      margin-bottom: 14px;
+      -webkit-overflow-scrolling: touch;
     }
 
     .filter-row::-webkit-scrollbar {
@@ -200,11 +271,11 @@
       white-space: nowrap;
       flex-shrink: 0;
       cursor: pointer;
-      transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+      transition: transform 140ms var(--ease-out), background-color 180ms var(--ease-out), color 180ms var(--ease-out), border-color 180ms var(--ease-out);
     }
 
     .filter-tab:active {
-      transform: scale(0.97);
+      transform: scale(0.95);
     }
 
     .filter-tab.active {
@@ -213,31 +284,45 @@
       border-color: var(--tg-theme-button-color);
     }
 
-    /* Featured Card (1 focal anchor on Home when not searching) */
+    /* Featured Spotlight Card */
     .featured-card {
       position: relative;
       display: grid;
-      grid-template-columns: 108px 1fr;
+      grid-template-columns: 112px 1fr;
       gap: 14px;
-      padding: 14px;
-      margin-bottom: 20px;
+      padding: 15px;
+      margin-bottom: 22px;
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      border-radius: var(--radius-card);
+      border-radius: 24px;
+      overflow: hidden;
       cursor: pointer;
       text-align: left;
       width: 100%;
-      transition: transform 160ms var(--ease-out);
+      transition: transform 180ms var(--ease-out);
+      animation: cardReveal 300ms var(--ease-out) both;
     }
 
     .featured-card:active {
-      transform: scale(0.99);
+      transform: scale(0.982);
+    }
+
+    .featured-backdrop {
+      position: absolute;
+      inset: -20px;
+      background-size: cover;
+      background-position: center;
+      filter: blur(26px) saturate(1.2);
+      opacity: 0.22;
+      pointer-events: none;
     }
 
     .featured-poster-wrap {
-      width: 108px;
+      position: relative;
+      z-index: 1;
+      width: 112px;
       aspect-ratio: 2 / 3;
-      border-radius: 14px;
+      border-radius: 16px;
       overflow: hidden;
       background: var(--tg-theme-bg-color);
       border: 1px solid var(--hairline);
@@ -245,6 +330,8 @@
     }
 
     .featured-info {
+      position: relative;
+      z-index: 1;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
@@ -259,9 +346,9 @@
     }
 
     .featured-title {
-      font-size: 17px;
+      font-size: 18px;
       font-weight: 800;
-      line-height: 1.25;
+      line-height: 1.24;
       color: var(--tg-theme-text-color);
       margin: 0 0 6px;
       display: -webkit-box;
@@ -283,7 +370,7 @@
     .featured-desc {
       font-size: 13px;
       color: var(--tg-theme-hint-color);
-      margin: 0 0 10px;
+      margin: 0 0 12px;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
@@ -307,35 +394,50 @@
 
     @media (min-width: 720px) {
       .featured-card {
-        grid-template-columns: 148px 1fr;
+        grid-template-columns: 152px 1fr;
         gap: 20px;
-        padding: 18px;
+        padding: 20px;
       }
       .featured-poster-wrap {
-        width: 148px;
+        width: 152px;
       }
       .featured-title {
         font-size: 22px;
       }
     }
 
-    /* Section Header */
-    .section-head {
+    /* Netflix-Style Horizontal Shelves */
+    .netflix-shelves {
       display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 12px;
-      margin: 4px 0 12px;
+      flex-direction: column;
+      gap: 22px;
+      margin-bottom: 24px;
     }
 
-    .section-title {
+    .shelf-block {
+      animation: cardReveal 280ms var(--ease-out) both;
+    }
+
+    .shelf-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .shelf-title {
       font-size: 16px;
-      font-weight: 700;
+      font-weight: 800;
+      letter-spacing: -0.01em;
       margin: 0;
       color: var(--tg-theme-text-color);
     }
 
-    .section-link {
+    .shelf-more-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
       border: none;
       background: transparent;
       color: var(--tg-theme-link-color);
@@ -345,9 +447,104 @@
       min-height: 36px;
       padding: 0 8px;
       border-radius: var(--radius-pill);
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: transform 140ms var(--ease-out);
     }
 
-    /* Responsive Catalog Grid */
+    .shelf-more-btn:active {
+      transform: scale(0.95);
+    }
+
+    .shelf-scroller {
+      display: flex;
+      gap: 11px;
+      overflow-x: auto;
+      scroll-snap-type: x proximity;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      padding: 2px 2px 6px;
+      margin: 0 -2px;
+    }
+
+    .shelf-scroller::-webkit-scrollbar {
+      display: none;
+    }
+
+    .shelf-card {
+      flex: 0 0 132px;
+      scroll-snap-align: start;
+      display: flex;
+      flex-direction: column;
+      background: transparent;
+      border: none;
+      padding: 0;
+      text-align: left;
+      cursor: pointer;
+      transition: transform 160ms var(--ease-out);
+    }
+
+    @media (min-width: 720px) {
+      .shelf-card {
+        flex: 0 0 154px;
+      }
+    }
+
+    .shelf-card:active {
+      transform: scale(0.95);
+    }
+
+    /* Section Header & Sort Control for Library Grid */
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 6px 0 12px;
+    }
+
+    .section-title {
+      font-size: 16px;
+      font-weight: 800;
+      margin: 0;
+      color: var(--tg-theme-text-color);
+    }
+
+    .section-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sort-select {
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--hairline);
+      background: var(--tg-theme-secondary-bg-color);
+      color: var(--tg-theme-text-color);
+      font-size: 12px;
+      font-weight: 600;
+      outline: none;
+      cursor: pointer;
+    }
+
+    .section-link {
+      border: none;
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      color: var(--tg-theme-link-color);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      white-space: nowrap;
+    }
+
+    /* Responsive Library Grid */
     .catalog-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -383,11 +580,11 @@
       text-align: left;
       cursor: pointer;
       min-width: 0;
-      transition: transform 150ms var(--ease-out);
+      transition: transform 160ms var(--ease-out);
     }
 
     .movie-card:active {
-      transform: scale(0.97);
+      transform: scale(0.95);
     }
 
     .poster-box {
@@ -406,6 +603,29 @@
       height: 100%;
       object-fit: cover;
       display: block;
+      opacity: 0;
+      transition: opacity 240ms var(--ease-out), transform 260ms var(--ease-out);
+    }
+
+    .poster-img.loaded {
+      opacity: 1;
+    }
+
+    .poster-rating {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      padding: 3px 8px;
+      border-radius: var(--radius-pill);
+      background: rgba(12, 14, 18, 0.78);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #fbbf24;
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      line-height: 1.25;
+      pointer-events: none;
     }
 
     .poster-fallback {
@@ -472,49 +692,39 @@
       font-variant-numeric: tabular-nums;
     }
 
-    /* Detail & Player View */
+    /* Detail & Poster-First Preview View */
     .detail-view {
       display: none;
     }
 
     .detail-view.active {
       display: block;
-    }
-
-    .catalog-view.hidden {
-      display: none;
+      animation: detailSlideUp 280ms var(--ease-out);
     }
 
     .detail-topbar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 12px;
+      gap: 8px;
+      margin-bottom: 14px;
     }
 
-    .back-btn {
-      display: inline-flex;
+    .detail-topbar-right {
+      display: flex;
       align-items: center;
-      gap: 6px;
-      min-height: 44px;
-      padding: 0 16px 0 12px;
-      border-radius: var(--radius-pill);
-      border: 1px solid var(--hairline);
-      background: var(--tg-theme-secondary-bg-color);
-      color: var(--tg-theme-text-color);
-      font-size: 14px;
-      font-weight: 600;
-      cursor: pointer;
+      gap: 8px;
     }
 
-    .fav-btn {
+    .back-btn,
+    .fav-btn,
+    .mode-switch-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      min-height: 44px;
-      padding: 0 16px;
+      min-height: 42px;
+      padding: 0 15px;
       border-radius: var(--radius-pill);
       border: 1px solid var(--hairline);
       background: var(--tg-theme-secondary-bg-color);
@@ -523,6 +733,18 @@
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
+      transition: transform 140ms var(--ease-out), border-color 160ms var(--ease-out), color 160ms var(--ease-out);
+    }
+
+    .back-btn {
+      padding: 0 16px 0 12px;
+      font-size: 14px;
+    }
+
+    .back-btn:active,
+    .fav-btn:active,
+    .mode-switch-btn:active {
+      transform: scale(0.95);
     }
 
     .fav-btn.saved {
@@ -530,15 +752,159 @@
       color: var(--tg-theme-link-color);
     }
 
+    /* Poster Preview Stage (shown FIRST when clicking a poster) */
+    .poster-preview-stage {
+      position: relative;
+      overflow: hidden;
+      border-radius: 24px;
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      padding: 18px;
+      margin-bottom: 16px;
+      animation: cardReveal 280ms var(--ease-out) both;
+    }
+
+    .poster-preview-bg {
+      position: absolute;
+      inset: -24px;
+      background-size: cover;
+      background-position: center;
+      filter: blur(32px) saturate(1.25);
+      opacity: 0.24;
+      pointer-events: none;
+    }
+
+    .poster-preview-inner {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: 128px 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+
+    @media (max-width: 390px) {
+      .poster-preview-inner {
+        grid-template-columns: 108px 1fr;
+        gap: 12px;
+      }
+    }
+
+    @media (min-width: 720px) {
+      .poster-preview-inner {
+        grid-template-columns: 190px 1fr;
+        gap: 24px;
+      }
+    }
+
+    .detail-poster-box {
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      border-radius: 18px;
+      overflow: hidden;
+      background: var(--tg-theme-bg-color);
+      border: 1px solid var(--hairline-strong);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+      animation: playerReveal 300ms var(--ease-out) both;
+    }
+
+    .detail-hero-head {
+      min-width: 0;
+    }
+
+    .detail-title {
+      font-size: 21px;
+      font-weight: 800;
+      line-height: 1.22;
+      margin: 0 0 4px;
+      color: var(--tg-theme-text-color);
+    }
+
+    .detail-orig-title {
+      font-size: 13px;
+      color: var(--tg-theme-hint-color);
+      margin: 0 0 8px;
+    }
+
+    .detail-meta {
+      font-size: 13px;
+      color: var(--tg-theme-hint-color);
+      margin-bottom: 12px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Info Facts Grid (Rating, IDs, Format, Size) */
+    .info-facts-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    @media (min-width: 720px) {
+      .info-facts-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    .info-fact {
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      border-radius: 16px;
+      padding: 10px 12px;
+      min-width: 0;
+    }
+
+    .info-fact.clickable {
+      cursor: pointer;
+      transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out);
+    }
+
+    .info-fact.clickable:active {
+      transform: scale(0.97);
+    }
+
+    .info-fact-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--tg-theme-hint-color);
+      margin-bottom: 2px;
+    }
+
+    .info-fact-value {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--tg-theme-text-color);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .info-fact-value.rating {
+      color: #fbbf24;
+    }
+
+    .info-fact-value.linkish {
+      color: var(--tg-theme-link-color);
+    }
+
+    /* Video Player Stage (revealed smoothly when user presses Смотреть / picks an episode) */
     .player-stage {
+      display: none;
       width: 100%;
       aspect-ratio: 16 / 9;
       max-height: 70vh;
       background: #000000;
-      border-radius: 20px;
+      border-radius: 22px;
       overflow: hidden;
       border: 1px solid var(--hairline);
-      margin-bottom: 14px;
+      margin-bottom: 16px;
+    }
+
+    .player-stage.active {
+      display: block;
+      animation: playerReveal 280ms var(--ease-out) both;
     }
 
     .player-stage video {
@@ -552,29 +918,14 @@
     .detail-layout {
       display: grid;
       grid-template-columns: 1fr;
-      gap: 18px;
+      gap: 16px;
     }
 
     @media (min-width: 900px) {
       .detail-layout {
-        grid-template-columns: 1.4fr 1fr;
+        grid-template-columns: 1.35fr 1fr;
         align-items: start;
       }
-    }
-
-    .detail-title {
-      font-size: 22px;
-      font-weight: 800;
-      line-height: 1.2;
-      margin: 0 0 6px;
-      color: var(--tg-theme-text-color);
-    }
-
-    .detail-meta {
-      font-size: 13px;
-      color: var(--tg-theme-hint-color);
-      margin-bottom: 12px;
-      font-variant-numeric: tabular-nums;
     }
 
     .detail-actions {
@@ -603,7 +954,7 @@
     }
 
     .primary-btn:active {
-      transform: scale(0.98);
+      transform: scale(0.96);
     }
 
     .secondary-btn {
@@ -621,6 +972,25 @@
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
+      transition: transform 140ms var(--ease-out);
+    }
+
+    .secondary-btn:active {
+      transform: scale(0.96);
+    }
+
+    .detail-desc-card {
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-card);
+      padding: 15px 16px;
+    }
+
+    .detail-genres-line {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--tg-theme-link-color);
+      margin: 0 0 8px;
     }
 
     .detail-desc {
@@ -635,7 +1005,14 @@
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
       border-radius: var(--radius-card);
-      padding: 14px;
+      padding: 15px;
+    }
+
+    .episodes-panel-title {
+      font-size: 14px;
+      font-weight: 700;
+      margin: 0 0 10px;
+      color: var(--tg-theme-text-color);
     }
 
     .season-tabs {
@@ -664,6 +1041,11 @@
       white-space: nowrap;
       flex-shrink: 0;
       cursor: pointer;
+      transition: transform 140ms var(--ease-out), background-color 160ms var(--ease-out);
+    }
+
+    .season-tab:active {
+      transform: scale(0.95);
     }
 
     .season-tab.active {
@@ -692,11 +1074,11 @@
       font-variant-numeric: tabular-nums;
       cursor: pointer;
       white-space: nowrap;
-      transition: transform 120ms var(--ease-out);
+      transition: transform 120ms var(--ease-out), background-color 160ms var(--ease-out);
     }
 
     .ep-btn:active {
-      transform: scale(0.96);
+      transform: scale(0.95);
     }
 
     .ep-btn.active {
@@ -709,31 +1091,48 @@
       color: var(--tg-theme-hint-color);
     }
 
-    /* Empty & Loading States + Skeletons */
+    /* Empty, Error & Bot-Verification Gate States + Skeletons */
     .state-box {
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      border-radius: var(--radius-card);
+      border-radius: 24px;
       padding: 32px 20px;
       text-align: center;
       margin-top: 12px;
+      animation: viewFadeSlide 260ms var(--ease-out);
+    }
+
+    .state-icon {
+      width: 52px;
+      height: 52px;
+      margin: 0 auto 12px;
+      border-radius: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: var(--surface-soft);
+      color: var(--tg-theme-button-color);
     }
 
     .state-title {
-      font-size: 16px;
-      font-weight: 700;
-      margin: 0 0 6px;
+      font-size: 17px;
+      font-weight: 800;
+      margin: 0 0 8px;
     }
 
     .state-sub {
-      font-size: 13px;
+      font-size: 14px;
       color: var(--tg-theme-hint-color);
-      margin: 0 0 14px;
+      margin: 0 auto 18px;
+      max-width: 360px;
     }
 
-    @keyframes pulseFade {
-      0%, 100% { opacity: 0.45; }
-      50% { opacity: 0.9; }
+    .state-actions {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-width: 300px;
+      margin: 0 auto;
     }
 
     .skeleton-card {
@@ -762,6 +1161,30 @@
     .skeleton-line.short {
       height: 10px;
       width: 48%;
+    }
+
+    /* Toast feedback */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(82px + var(--safe-bottom));
+      transform: translateX(-50%) translateY(12px);
+      background: var(--tg-theme-text-color);
+      color: var(--tg-theme-bg-color);
+      padding: 10px 18px;
+      border-radius: var(--radius-pill);
+      font-size: 13px;
+      font-weight: 700;
+      opacity: 0;
+      pointer-events: none;
+      z-index: 60;
+      transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+      white-space: nowrap;
+    }
+
+    .toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
     }
 
     /* Fixed Bottom Tab Bar (Thumb Zone) */
@@ -803,7 +1226,11 @@
       cursor: pointer;
       min-height: 44px;
       padding: 0;
-      transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+      transition: transform 140ms var(--ease-out), background-color 160ms var(--ease-out), color 160ms var(--ease-out);
+    }
+
+    .nav-tab:active {
+      transform: scale(0.95);
     }
 
     .nav-tab.active {
@@ -816,7 +1243,6 @@
       height: 20px;
     }
 
-    /* Load more */
     .load-more-wrap {
       display: flex;
       justify-content: center;
@@ -824,8 +1250,12 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      * {
+      *, *::before, *::after {
+        animation: none !important;
         transition: none !important;
+      }
+      .poster-img {
+        opacity: 1 !important;
       }
     }
   </style>
@@ -840,6 +1270,9 @@
     </header>
 
     <main class="main-container">
+      <!-- Anti-Bot Verification Gate (shown when server requires user verification in the bot) -->
+      <section id="verifyGate" style="display:none;"></section>
+
       <!-- Catalog / Continue / Favorites View -->
       <section class="catalog-view" id="catalogView">
         <div class="search-box" id="searchBox">
@@ -851,7 +1284,7 @@
             id="searchInput"
             class="search-input"
             type="search"
-            placeholder="Поиск фильма или сериала..."
+            placeholder="Название, жанр, год, kpID или код..."
             autocomplete="off"
           />
           <button id="clearSearchBtn" class="clear-btn" type="button" aria-label="Очистить поиск">
@@ -862,19 +1295,22 @@
           </button>
         </div>
 
-        <div class="filter-row" id="filterRow" role="tablist" aria-label="Категории">
-          <button class="filter-tab active" data-cat="all" type="button">Все</button>
-          <button class="filter-tab" data-cat="Фильм" type="button">Фильмы</button>
-          <button class="filter-tab" data-cat="Сериал" type="button">Сериалы</button>
-          <button class="filter-tab" data-cat="Мультфильм" type="button">Мультфильмы</button>
-          <button class="filter-tab" data-cat="Аниме" type="button">Аниме</button>
-        </div>
+        <div class="filter-row" id="filterRow" role="tablist" aria-label="Категории"></div>
 
         <div id="featuredSlot"></div>
+        <div id="netflixShelves" class="netflix-shelves"></div>
 
         <div class="section-head" id="sectionHead">
-          <h2 class="section-title" id="sectionTitle">Каталог</h2>
-          <button class="section-link" id="resetFilterBtn" type="button" style="display:none;">Сбросить</button>
+          <h2 class="section-title" id="sectionTitle">Вся библиотека</h2>
+          <div class="section-controls">
+            <select id="sortSelect" class="sort-select" aria-label="Сортировка">
+              <option value="recent">Сначала новые</option>
+              <option value="rating">По рейтингу КП</option>
+              <option value="year">По году выхода</option>
+              <option value="title">По алфавиту</option>
+            </select>
+            <button class="section-link" id="resetFilterBtn" type="button" style="display:none;">Сбросить</button>
+          </div>
         </div>
 
         <div class="catalog-grid" id="catalogGrid"></div>
@@ -884,7 +1320,7 @@
         </div>
       </section>
 
-      <!-- Detail & Player View -->
+      <!-- Detail View (Poster-First Information + Smooth Toggle to Inline Player) -->
       <section class="detail-view" id="detailView" aria-live="polite">
         <div class="detail-topbar">
           <button class="back-btn" id="backBtn" type="button">
@@ -893,10 +1329,31 @@
             </svg>
             Назад
           </button>
-          <button class="fav-btn" id="favToggleBtn" type="button">В избранное</button>
+          <div class="detail-topbar-right">
+            <button class="mode-switch-btn" id="togglePosterModeBtn" type="button" style="display:none;">Постер и инфо</button>
+            <button class="fav-btn" id="favToggleBtn" type="button">В избранное</button>
+          </div>
         </div>
 
-        <div class="player-stage">
+        <!-- Stage A: Poster & Title Hero (shown FIRST when clicking any poster) -->
+        <div class="poster-preview-stage" id="posterPreviewStage">
+          <div class="poster-preview-bg" id="posterPreviewBg"></div>
+          <div class="poster-preview-inner">
+            <div class="detail-poster-box" id="detailPosterBox"></div>
+            <div class="detail-hero-head">
+              <h1 class="detail-title" id="detailTitle"></h1>
+              <div class="detail-orig-title" id="detailOrigTitle" style="display:none;"></div>
+              <div class="detail-meta" id="detailMeta"></div>
+              <div class="detail-actions">
+                <button class="primary-btn" id="playNowBtn" type="button">Смотреть</button>
+                <button class="secondary-btn" id="nextEpBtn" type="button" style="display:none;">Следующая серия</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Stage B: Inline Video Player (revealed smoothly on Смотреть / Episode click) -->
+        <div class="player-stage" id="playerStage">
           <video
             id="videoPlayer"
             controls
@@ -906,18 +1363,17 @@
           ></video>
         </div>
 
+        <!-- Structured Metadata Facts (Rating, KP ID, Stream ID, Year/Type, Size) -->
+        <div class="info-facts-grid" id="infoFactsGrid"></div>
+
         <div class="detail-layout">
-          <div>
-            <h1 class="detail-title" id="detailTitle"></h1>
-            <div class="detail-meta" id="detailMeta"></div>
-            <div class="detail-actions">
-              <button class="primary-btn" id="playNowBtn" type="button">Смотреть</button>
-              <button class="secondary-btn" id="nextEpBtn" type="button" style="display:none;">Следующая серия</button>
-            </div>
+          <div class="detail-desc-card">
+            <div class="detail-genres-line" id="detailGenresLine" style="display:none;"></div>
             <p class="detail-desc" id="detailDesc"></p>
           </div>
 
           <div class="episodes-panel" id="episodesPanel" style="display:none;">
+            <div class="episodes-panel-title">Сезоны и серии</div>
             <div class="season-tabs" id="seasonTabs"></div>
             <div class="episodes-grid" id="episodesGrid"></div>
           </div>
@@ -925,7 +1381,9 @@
       </section>
     </main>
 
-    <nav class="bottom-nav" aria-label="Навигация">
+    <div class="toast" id="toastEl" role="status" aria-live="polite"></div>
+
+    <nav class="bottom-nav" id="bottomNav" aria-label="Навигация">
       <div class="bottom-nav-inner">
         <button class="nav-tab active" data-tab="catalog" type="button">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -1007,25 +1465,15 @@
 
       const LS_PROGRESS = "miniapp_playback_progress_v1";
       const LS_FAVS = "miniapp_favorites_v1";
-      const LS_CATALOG = "miniapp_catalog_cache_v1";
+      const LS_CATALOG = "miniapp_catalog_cache_v2";
       const PAGE_SIZE = 30;
-
-      const cachedItems = loadJson(LS_CATALOG, []);
-      const state = {
-        items: Array.isArray(cachedItems) ? cachedItems : [],
-        loaded: Array.isArray(cachedItems) && cachedItems.length > 0,
-        error: "",
-        tab: "catalog",
-        category: "all",
-        query: "",
-        visibleCount: PAGE_SIZE,
-        selectedItem: null,
-        selectedSeasonIdx: 0,
-        selectedEpisodeIdx: 0,
-        deepLinkHandled: false,
-        progressMap: loadJson(LS_PROGRESS, {}),
-        favorites: loadJson(LS_FAVS, {}),
-      };
+      const BASE_CATEGORIES = [
+        { key: "all", label: "Все" },
+        { key: "Фильм", label: "Фильмы" },
+        { key: "Сериал", label: "Сериалы" },
+        { key: "Мультфильм", label: "Мультфильмы" },
+        { key: "Аниме", label: "Аниме" },
+      ];
 
       function loadJson(key, fallback) {
         try {
@@ -1040,6 +1488,55 @@
         try {
           localStorage.setItem(key, JSON.stringify(val));
         } catch (e) {}
+      }
+
+      const cachedItems = loadJson(LS_CATALOG, []);
+      const state = {
+        items: Array.isArray(cachedItems) ? cachedItems : [],
+        loaded: Array.isArray(cachedItems) && cachedItems.length > 0,
+        error: "",
+        requiresVerification: false,
+        verifyUrl: "",
+        botUsername: "",
+        tab: "catalog",
+        category: "all",
+        sortBy: "recent",
+        query: "",
+        visibleCount: PAGE_SIZE,
+        selectedItem: null,
+        detailStageMode: "preview", // "preview" (Poster + Info first) | "player"
+        selectedSeasonIdx: 0,
+        selectedEpisodeIdx: 0,
+        deepLinkHandled: false,
+        progressMap: loadJson(LS_PROGRESS, {}),
+        favorites: loadJson(LS_FAVS, {}),
+      };
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById("toastEl");
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.add("visible");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          el.classList.remove("visible");
+        }, 1800);
+      }
+
+      function copyText(val, label) {
+        if (!val) return;
+        const text = String(val);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            haptic("light");
+            showToast((label || "ID") + " скопирован: " + text);
+          }).catch(function () {
+            showToast(text);
+          });
+        } else {
+          showToast(text);
+        }
       }
 
       function escapeHtml(str) {
@@ -1064,14 +1561,103 @@
         }
       }
 
-      function itemMetaLine(item) {
+      function formatDurationShort(sec) {
+        const s = Math.max(0, Math.floor(sec || 0));
+        const h = Math.floor(s / 3600);
+        const m = Math.floor((s % 3600) / 60);
+        const r = s % 60;
+        const pad = function (n) { return n < 10 ? "0" + n : String(n); };
+        return h > 0 ? (h + ":" + pad(m) + ":" + pad(r)) : (m + ":" + pad(r));
+      }
+
+      function countEpisodes(item) {
+        if (!item || !Array.isArray(item.seasons)) return 0;
+        return item.seasons.reduce(function (acc, s) {
+          return acc + (Array.isArray(s.episodes) ? s.episodes.length : 0);
+        }, 0);
+      }
+
+      function itemMetaLine(item, includeGenres) {
         const parts = [];
         if (item.year) parts.push(String(item.year));
         if (item.type) parts.push(item.type);
-        if (Array.isArray(item.genres) && item.genres.length) {
+        const epTotal = countEpisodes(item);
+        if (epTotal > 1) {
+          parts.push((item.seasons ? item.seasons.length : 1) + " сез. · " + epTotal + " сер.");
+        }
+        if (includeGenres !== false && Array.isArray(item.genres) && item.genres.length) {
           parts.push(item.genres.slice(0, 2).join(", "));
         }
         return parts.join(" · ");
+      }
+
+      function matchesCategory(item, catKey) {
+        if (!catKey || catKey === "all") return true;
+        if (catKey === "__high_rated") {
+          return typeof item.rating_kp === "number" && item.rating_kp >= 7.0;
+        }
+        if (String(item.type || "").toLowerCase() === catKey.toLowerCase()) return true;
+        if (Array.isArray(item.genres)) {
+          return item.genres.some(function (g) {
+            return String(g).toLowerCase() === catKey.toLowerCase();
+          });
+        }
+        return false;
+      }
+
+      function sortItems(list, sortKey) {
+        const arr = list.slice();
+        if (sortKey === "rating") {
+          arr.sort(function (a, b) {
+            return (Number(b.rating_kp) || 0) - (Number(a.rating_kp) || 0);
+          });
+        } else if (sortKey === "year") {
+          arr.sort(function (a, b) {
+            return (Number(b.year) || 0) - (Number(a.year) || 0);
+          });
+        } else if (sortKey === "title") {
+          arr.sort(function (a, b) {
+            return String(a.title || "").localeCompare(String(b.title || ""), "ru");
+          });
+        }
+        return arr;
+      }
+
+      function getTopGenres(items, maxCount) {
+        const counts = {};
+        const excluded = { "фильм": 1, "сериал": 1, "мультфильм": 1, "аниме": 1 };
+        items.forEach(function (it) {
+          if (!Array.isArray(it.genres)) return;
+          it.genres.forEach(function (g) {
+            const name = String(g || "").trim();
+            if (!name || excluded[name.toLowerCase()]) return;
+            counts[name] = (counts[name] || 0) + 1;
+          });
+        });
+        return Object.keys(counts)
+          .filter(function (name) { return counts[name] >= 2; })
+          .sort(function (a, b) { return counts[b] - counts[a]; })
+          .slice(0, maxCount || 6);
+      }
+
+      function renderFilterRow() {
+        const row = document.getElementById("filterRow");
+        if (!row) return;
+        const cats = BASE_CATEGORIES.slice();
+        if (state.items.length) {
+          getTopGenres(state.items, 6).forEach(function (gName) {
+            cats.push({ key: gName, label: gName });
+          });
+        }
+        row.innerHTML = "";
+        cats.forEach(function (c) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "filter-tab" + (state.category.toLowerCase() === c.key.toLowerCase() ? " active" : "");
+          btn.setAttribute("data-cat", c.key);
+          btn.textContent = c.label;
+          row.appendChild(btn);
+        });
       }
 
       function getFilteredItems() {
@@ -1094,13 +1680,7 @@
 
         if (state.category !== "all") {
           list = list.filter(function (it) {
-            if (it.type === state.category) return true;
-            if (Array.isArray(it.genres)) {
-              return it.genres.some(function (g) {
-                return String(g).toLowerCase() === state.category.toLowerCase();
-              });
-            }
-            return false;
+            return matchesCategory(it, state.category);
           });
         }
 
@@ -1109,6 +1689,10 @@
           list = list.filter(function (it) {
             const hay = [
               it.title || "",
+              it.original_title || "",
+              it.bot_id || "",
+              it.code || "",
+              it.kp_id ? ("kp" + it.kp_id + " " + it.kp_id) : "",
               it.year ? String(it.year) : "",
               it.type || "",
               Array.isArray(it.genres) ? it.genres.join(" ") : "",
@@ -1117,10 +1701,13 @@
           });
         }
 
+        if (state.tab !== "continue" || state.sortBy !== "recent") {
+          list = sortItems(list, state.sortBy);
+        }
         return list;
       }
 
-      function createPosterNode(item, imgClass) {
+      function createPosterNode(item, imgClass, hideCornerRating) {
         const box = document.createElement("div");
         box.className = imgClass || "poster-box";
 
@@ -1131,17 +1718,23 @@
           img.alt = item.title || "Постер";
           img.loading = "lazy";
           img.referrerPolicy = "no-referrer";
+          img.onload = function () {
+            img.classList.add("loaded");
+          };
           img.onerror = function () {
             box.innerHTML = "";
             box.appendChild(createFallbackPoster(item));
-            appendProgressBar(box, item);
+            appendPosterOverlays(box, item, hideCornerRating);
           };
           box.appendChild(img);
+          if (img.complete) {
+            img.classList.add("loaded");
+          }
         } else {
           box.appendChild(createFallbackPoster(item));
         }
 
-        appendProgressBar(box, item);
+        appendPosterOverlays(box, item, hideCornerRating);
         return box;
       }
 
@@ -1154,10 +1747,16 @@
         return fb;
       }
 
-      function appendProgressBar(container, item) {
+      function appendPosterOverlays(container, item, hideCornerRating) {
+        if (!hideCornerRating && typeof item.rating_kp === "number" && item.rating_kp > 0) {
+          const ratingBadge = document.createElement("span");
+          ratingBadge.className = "poster-rating";
+          ratingBadge.textContent = "★ " + item.rating_kp.toFixed(1);
+          container.appendChild(ratingBadge);
+        }
         const prog = state.progressMap[item.bot_id];
         if (!prog || !prog.duration || prog.duration < 10) return;
-        const pct = Math.max(3, Math.min(100, Math.round((prog.currentTime / prog.duration) * 100)));
+        const pct = Math.max(4, Math.min(100, Math.round((prog.currentTime / prog.duration) * 100)));
         const track = document.createElement("div");
         track.className = "progress-bar-track";
         const fill = document.createElement("div");
@@ -1167,9 +1766,166 @@
         container.appendChild(track);
       }
 
+      function buildCardButton(item, className, index) {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = className + (index < 12 ? " anim-reveal" : "");
+        if (index < 12) {
+          card.style.animationDelay = Math.min(index * 22, 220) + "ms";
+        }
+        card.appendChild(createPosterNode(item, "poster-box"));
+
+        const titleEl = document.createElement("h3");
+        titleEl.className = "card-title";
+        titleEl.textContent = item.title || "Без названия";
+        card.appendChild(titleEl);
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "card-meta";
+        metaEl.textContent = itemMetaLine(item, false) || "Видео";
+        card.appendChild(metaEl);
+
+        card.addEventListener("click", function () {
+          openDetail(item);
+        });
+        return card;
+      }
+
+      function buildNetflixShelves(allItems) {
+        const shelves = [];
+        const continueList = allItems
+          .filter(function (it) { return Boolean(state.progressMap[it.bot_id]); })
+          .sort(function (a, b) {
+            const ua = (state.progressMap[a.bot_id] && state.progressMap[a.bot_id].updatedAt) || 0;
+            const ub = (state.progressMap[b.bot_id] && state.progressMap[b.bot_id].updatedAt) || 0;
+            return ub - ua;
+          });
+        if (continueList.length) {
+          shelves.push({ title: "Продолжить просмотр", items: continueList.slice(0, 14), targetTab: "continue" });
+        }
+
+        const highRated = allItems
+          .filter(function (it) { return typeof it.rating_kp === "number" && it.rating_kp >= 7.0; })
+          .sort(function (a, b) { return (b.rating_kp || 0) - (a.rating_kp || 0); });
+        if (highRated.length >= 2) {
+          shelves.push({ title: "Высокий рейтинг", items: highRated.slice(0, 14), targetCategory: "__high_rated" });
+        }
+
+        if (allItems.length > 1) {
+          shelves.push({ title: "Новое в библиотеке", items: allItems.slice(0, 14), targetSort: "recent" });
+        }
+
+        [
+          { key: "Фильм", title: "Фильмы" },
+          { key: "Сериал", title: "Сериалы" },
+          { key: "Мультфильм", title: "Мультфильмы" },
+          { key: "Аниме", title: "Аниме" },
+        ].forEach(function (cfg) {
+          const matched = allItems.filter(function (it) { return matchesCategory(it, cfg.key); });
+          if (matched.length >= 2) {
+            shelves.push({ title: cfg.title, items: matched.slice(0, 14), targetCategory: cfg.key });
+          }
+        });
+
+        getTopGenres(allItems, 4).forEach(function (genreName) {
+          const matched = allItems.filter(function (it) { return matchesCategory(it, genreName); });
+          if (matched.length >= 2) {
+            shelves.push({ title: genreName, items: matched.slice(0, 14), targetCategory: genreName });
+          }
+        });
+
+        return shelves;
+      }
+
+      function applyFilterSelection(catKey, sortKey) {
+        state.category = catKey || "all";
+        if (sortKey) {
+          state.sortBy = sortKey;
+          const sortEl = document.getElementById("sortSelect");
+          if (sortEl) sortEl.value = sortKey;
+        }
+        state.visibleCount = PAGE_SIZE;
+        renderFilterRow();
+        renderCatalog();
+        const sectionHead = document.getElementById("sectionHead");
+        if (sectionHead && catKey && catKey !== "all") {
+          try {
+            sectionHead.scrollIntoView({ behavior: "smooth", block: "start" });
+          } catch (e) {}
+        }
+      }
+
+      function renderVerificationGate() {
+        const verifyGate = document.getElementById("verifyGate");
+        const catalogView = document.getElementById("catalogView");
+        const detailView = document.getElementById("detailView");
+        const bottomNav = document.getElementById("bottomNav");
+        const topCount = document.getElementById("topCount");
+
+        if (!state.requiresVerification) {
+          verifyGate.style.display = "none";
+          verifyGate.innerHTML = "";
+          bottomNav.style.display = "";
+          if (!state.selectedItem) {
+            catalogView.classList.remove("hidden");
+          }
+          return false;
+        }
+
+        catalogView.classList.add("hidden");
+        detailView.classList.remove("active");
+        bottomNav.style.display = "none";
+        topCount.textContent = "Проверка";
+        verifyGate.style.display = "block";
+
+        const botMention = state.botUsername ? ("@" + state.botUsername) : "бота";
+        verifyGate.innerHTML =
+          '<div class="state-box">' +
+          '  <div class="state-icon">' +
+          '    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">' +
+          '      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>' +
+          '      <path d="m9 12 2 2 4-4"></path>' +
+          '    </svg>' +
+          '  </div>' +
+          '  <h2 class="state-title">Пройдите проверку на бота</h2>' +
+          '  <p class="state-sub">Перед входом в библиотеку откройте ' + escapeHtml(botMention) + ' и нажмите правильную кнопку защиты от ботов. После этого каталог сразу откроется.</p>' +
+          '  <div class="state-actions">' +
+          (state.verifyUrl
+            ? '<button class="primary-btn" id="openVerifyBotBtn" type="button">Пройти проверку в боте</button>'
+            : '') +
+          '    <button class="secondary-btn" id="recheckVerifyBtn" type="button">Я прошёл — открыть каталог</button>' +
+          '  </div>' +
+          '</div>';
+
+        const openBtn = document.getElementById("openVerifyBotBtn");
+        if (openBtn && state.verifyUrl) {
+          openBtn.addEventListener("click", function () {
+            haptic("medium");
+            if (tg && typeof tg.openTelegramLink === "function") {
+              tg.openTelegramLink(state.verifyUrl);
+            } else {
+              window.location.href = state.verifyUrl;
+            }
+          });
+        }
+        const recheckBtn = document.getElementById("recheckVerifyBtn");
+        if (recheckBtn) {
+          recheckBtn.addEventListener("click", function () {
+            haptic("light");
+            fetchCatalog();
+          });
+        }
+        return true;
+      }
+
       function renderCatalog() {
+        if (renderVerificationGate()) return;
+
+        renderFilterRow();
+
         const grid = document.getElementById("catalogGrid");
         const featuredSlot = document.getElementById("featuredSlot");
+        const netflixShelvesEl = document.getElementById("netflixShelves");
         const stateSlot = document.getElementById("stateSlot");
         const loadMoreWrap = document.getElementById("loadMoreWrap");
         const sectionTitle = document.getElementById("sectionTitle");
@@ -1178,6 +1934,7 @@
 
         grid.innerHTML = "";
         featuredSlot.innerHTML = "";
+        netflixShelvesEl.innerHTML = "";
         stateSlot.innerHTML = "";
         loadMoreWrap.style.display = "none";
 
@@ -1209,84 +1966,115 @@
         const filtered = getFilteredItems();
         topCount.textContent = state.items.length ? state.items.length + " в базе" : "";
 
-        const hasActiveFilter = state.category !== "all" || state.query.trim() !== "";
+        const hasActiveFilter = state.category !== "all" || state.query.trim() !== "" || state.sortBy !== "recent";
         resetFilterBtn.style.display = hasActiveFilter ? "inline-block" : "none";
 
         if (state.tab === "continue") {
           sectionTitle.textContent = "Недавно смотрели";
         } else if (state.tab === "favorites") {
           sectionTitle.textContent = "Избранное";
+        } else if (state.category === "__high_rated") {
+          sectionTitle.textContent = "Высокий рейтинг · " + filtered.length;
         } else if (hasActiveFilter) {
-          sectionTitle.textContent = "Найдено: " + filtered.length;
+          sectionTitle.textContent = (state.category !== "all" ? state.category : "Найдено") + " · " + filtered.length;
         } else {
-          sectionTitle.textContent = "Все фильмы и сериалы";
+          sectionTitle.textContent = "Вся библиотека";
         }
 
         if (!filtered.length) {
           let emptyTitle = "Ничего не найдено";
-          let emptySub = "Попробуйте изменить запрос или категорию.";
+          let emptySub = "Попробуйте изменить запрос, жанр или категорию.";
           if (state.tab === "continue") {
             emptyTitle = "История пока пуста";
             emptySub = "Откройте любой фильм или сериал и начните просмотр.";
           } else if (state.tab === "favorites") {
             emptyTitle = "Нет сохранённых тайтлов";
-            emptySub = "Нажмите «В избранное» на странице фильма.";
+            emptySub = "Нажмите «В избранное» на карточке фильма.";
           }
           stateSlot.innerHTML =
             '<div class="state-box"><p class="state-title">' + escapeHtml(emptyTitle) + '</p><p class="state-sub">' + escapeHtml(emptySub) + "</p></div>";
           return;
         }
 
-        // One focal featured card on home screen when not filtering
+        // Home discovery view: Spotlight + Netflix-style Horizontal Category Carousels + Full Grid
         let gridItems = filtered;
         if (state.tab === "catalog" && !hasActiveFilter && filtered.length > 0) {
           const heroItem = filtered[0];
           gridItems = filtered.slice(1);
+
           const fCard = document.createElement("button");
           fCard.type = "button";
           fCard.className = "featured-card";
+          if (heroItem.poster) {
+            const bg = document.createElement("div");
+            bg.className = "featured-backdrop";
+            bg.style.backgroundImage = "url('" + heroItem.poster.replace(/'/g, "\\'") + "')";
+            fCard.appendChild(bg);
+          }
           fCard.appendChild(createPosterNode(heroItem, "featured-poster-wrap"));
 
           const info = document.createElement("div");
           info.className = "featured-info";
           const epCount = countEpisodes(heroItem);
-          const kickerText = epCount > 1 ? "Новое на канале · " + epCount + " сер." : "Новое на канале";
+          const kickerText = (typeof heroItem.rating_kp === "number" ? ("★ " + heroItem.rating_kp.toFixed(1) + " · ") : "") +
+            (epCount > 1 ? ("Новое · " + epCount + " сер.") : "Рекомендуем");
           info.innerHTML =
             "<div>" +
             '<div class="featured-kicker">' + escapeHtml(kickerText) + "</div>" +
             '<h2 class="featured-title">' + escapeHtml(heroItem.title) + "</h2>" +
-            '<div class="featured-meta">' + escapeHtml(itemMetaLine(heroItem)) + "</div>" +
+            '<div class="featured-meta">' + escapeHtml(itemMetaLine(heroItem, true)) + "</div>" +
             (heroItem.description ? '<p class="featured-desc">' + escapeHtml(heroItem.description) + "</p>" : "") +
             "</div>" +
-            '<span class="featured-cta">Смотреть сейчас</span>';
+            '<span class="featured-cta">Подробнее и смотреть</span>';
           fCard.appendChild(info);
           fCard.addEventListener("click", function () {
             openDetail(heroItem);
           });
           featuredSlot.appendChild(fCard);
+
+          // Render Netflix-style horizontal shelves
+          const shelves = buildNetflixShelves(state.items);
+          shelves.forEach(function (shelf, sIdx) {
+            const block = document.createElement("section");
+            block.className = "shelf-block";
+            block.style.animationDelay = Math.min(sIdx * 40, 200) + "ms";
+
+            const head = document.createElement("div");
+            head.className = "shelf-head";
+            const h3 = document.createElement("h3");
+            h3.className = "shelf-title";
+            h3.textContent = shelf.title;
+            head.appendChild(h3);
+
+            const moreBtn = document.createElement("button");
+            moreBtn.type = "button";
+            moreBtn.className = "shelf-more-btn";
+            moreBtn.innerHTML = 'Все <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+            moreBtn.addEventListener("click", function () {
+              haptic("light");
+              if (shelf.targetTab) {
+                const tabBtn = document.querySelector('.nav-tab[data-tab="' + shelf.targetTab + '"]');
+                if (tabBtn) tabBtn.click();
+              } else {
+                applyFilterSelection(shelf.targetCategory || "all", shelf.targetSort || "recent");
+              }
+            });
+            head.appendChild(moreBtn);
+            block.appendChild(head);
+
+            const scroller = document.createElement("div");
+            scroller.className = "shelf-scroller";
+            shelf.items.forEach(function (item, idx) {
+              scroller.appendChild(buildCardButton(item, "shelf-card", idx));
+            });
+            block.appendChild(scroller);
+            netflixShelvesEl.appendChild(block);
+          });
         }
 
         const slice = gridItems.slice(0, state.visibleCount);
-        slice.forEach(function (item) {
-          const card = document.createElement("button");
-          card.type = "button";
-          card.className = "movie-card";
-          card.appendChild(createPosterNode(item, "poster-box"));
-
-          const titleEl = document.createElement("h3");
-          titleEl.className = "card-title";
-          titleEl.textContent = item.title || "Без названия";
-          card.appendChild(titleEl);
-
-          const metaEl = document.createElement("div");
-          metaEl.className = "card-meta";
-          metaEl.textContent = itemMetaLine(item) || "Видео";
-          card.appendChild(metaEl);
-
-          card.addEventListener("click", function () {
-            openDetail(item);
-          });
-          grid.appendChild(card);
+        slice.forEach(function (item, idx) {
+          grid.appendChild(buildCardButton(item, "movie-card", idx));
         });
 
         if (gridItems.length > slice.length) {
@@ -1294,16 +2082,12 @@
         }
       }
 
-      function countEpisodes(item) {
-        if (!item || !Array.isArray(item.seasons)) return 0;
-        return item.seasons.reduce(function (acc, s) {
-          return acc + (Array.isArray(s.episodes) ? s.episodes.length : 0);
-        }, 0);
-      }
-
       function openDetail(item, opts) {
         haptic("light");
         state.selectedItem = item;
+        // Show Poster + Info FIRST by default; only jump straight to player if explicitly requested
+        state.detailStageMode = (opts && opts.autoplay) ? "player" : "preview";
+
         const prog = state.progressMap[item.bot_id];
         let sIdx = 0;
         let eIdx = 0;
@@ -1323,7 +2107,10 @@
         state.selectedEpisodeIdx = eIdx;
 
         document.getElementById("catalogView").classList.add("hidden");
-        document.getElementById("detailView").classList.add("active");
+        const detailView = document.getElementById("detailView");
+        detailView.classList.remove("active");
+        void detailView.offsetWidth; // trigger smooth entrance animation
+        detailView.classList.add("active");
         window.scrollTo({ top: 0, behavior: "instant" });
 
         if (tg && tg.BackButton) {
@@ -1341,10 +2128,12 @@
         try {
           video.pause();
           video.removeAttribute("src");
+          video.removeAttribute("data-src");
           video.load();
         } catch (e) {}
 
         state.selectedItem = null;
+        state.detailStageMode = "preview";
         document.getElementById("detailView").classList.remove("active");
         document.getElementById("catalogView").classList.remove("hidden");
 
@@ -1360,8 +2149,45 @@
         const item = state.selectedItem;
         if (!item) return;
 
+        const isPlayerMode = state.detailStageMode === "player";
+        const previewStage = document.getElementById("posterPreviewStage");
+        const playerStage = document.getElementById("playerStage");
+        const togglePosterBtn = document.getElementById("togglePosterModeBtn");
+
+        previewStage.style.display = isPlayerMode ? "none" : "block";
+        playerStage.classList.toggle("active", isPlayerMode);
+        togglePosterBtn.style.display = isPlayerMode ? "inline-flex" : "none";
+
+        // Ambient backdrop + large crisp 2:3 poster inside Poster Preview Stage
+        const previewBg = document.getElementById("posterPreviewBg");
+        previewBg.style.backgroundImage = item.poster ? ("url('" + item.poster.replace(/'/g, "\\'") + "')") : "none";
+        const posterBox = document.getElementById("detailPosterBox");
+        posterBox.innerHTML = "";
+        const posterContent = createPosterNode(item, "poster-box", true);
+        posterContent.style.height = "100%";
+        posterContent.style.marginBottom = "0";
+        posterContent.style.border = "none";
+        posterBox.appendChild(posterContent);
+
         document.getElementById("detailTitle").textContent = item.title || "Без названия";
-        document.getElementById("detailMeta").textContent = itemMetaLine(item);
+        const origEl = document.getElementById("detailOrigTitle");
+        if (item.original_title && item.original_title.toLowerCase() !== String(item.title || "").toLowerCase()) {
+          origEl.textContent = item.original_title;
+          origEl.style.display = "block";
+        } else {
+          origEl.style.display = "none";
+        }
+
+        document.getElementById("detailMeta").textContent = itemMetaLine(item, false);
+
+        const genresLine = document.getElementById("detailGenresLine");
+        if (Array.isArray(item.genres) && item.genres.length) {
+          genresLine.textContent = item.genres.join(" · ");
+          genresLine.style.display = "block";
+        } else {
+          genresLine.style.display = "none";
+        }
+
         document.getElementById("detailDesc").textContent =
           item.description || "Нажмите «Смотреть», чтобы запустить видео прямо внутри Telegram.";
 
@@ -1383,6 +2209,53 @@
         const curSeason = seasons[state.selectedSeasonIdx] || seasons[0];
         const curEpisodes = (curSeason && Array.isArray(curSeason.episodes)) ? curSeason.episodes : [];
         const curEp = curEpisodes[state.selectedEpisodeIdx] || curEpisodes[0];
+
+        // Structured Metadata Facts Grid (Rating KP, KP ID, Stream ID, Size)
+        const factsGrid = document.getElementById("infoFactsGrid");
+        factsGrid.innerHTML = "";
+        const streamCode = (curEp && (curEp.code || curEp.stream_id)) || item.code || item.bot_id || "—";
+        const kpLabel = item.kp_id ? ("kp" + item.kp_id) : "—";
+        const epSize = (curEp && curEp.size) || item.size || "—";
+
+        const facts = [
+          {
+            label: "Оценка КП",
+            value: typeof item.rating_kp === "number" && item.rating_kp > 0 ? ("★ " + item.rating_kp.toFixed(1)) : "Нет оценки",
+            cls: typeof item.rating_kp === "number" && item.rating_kp > 0 ? "rating" : "",
+          },
+          {
+            label: "ID Кинопоиск",
+            value: kpLabel,
+            cls: item.kp_id ? "linkish" : "",
+            copyVal: item.kp_id ? kpLabel : "",
+          },
+          {
+            label: "Код / ID потока",
+            value: streamCode,
+            cls: "linkish",
+            copyVal: streamCode !== "—" ? streamCode : "",
+          },
+          {
+            label: isSeriesView ? "Формат / Серий" : "Размер файла",
+            value: isSeriesView ? (seasons.length + " сез. · " + totalEps + " сер.") : epSize,
+            cls: "",
+          },
+        ];
+
+        facts.forEach(function (f) {
+          const box = document.createElement("div");
+          box.className = "info-fact" + (f.copyVal ? " clickable" : "");
+          box.innerHTML =
+            '<div class="info-fact-label">' + escapeHtml(f.label) + "</div>" +
+            '<div class="info-fact-value ' + escapeHtml(f.cls) + '">' + escapeHtml(f.value) + "</div>";
+          if (f.copyVal) {
+            box.title = "Нажмите, чтобы скопировать";
+            box.addEventListener("click", function () {
+              copyText(f.copyVal, f.label);
+            });
+          }
+          factsGrid.appendChild(box);
+        });
 
         if (isSeriesView) {
           seasonTabs.innerHTML = "";
@@ -1414,8 +2287,11 @@
             btn.textContent = String(epObj.number || idx + 1) + " сер.";
             btn.addEventListener("click", function () {
               haptic("light");
+              state.selectedSeasonIdx = state.selectedSeasonIdx;
               state.selectedEpisodeIdx = idx;
+              state.detailStageMode = "player";
               renderDetail(true);
+              window.scrollTo({ top: 0, behavior: "smooth" });
             });
             episodesGrid.appendChild(btn);
           });
@@ -1424,45 +2300,51 @@
         const hasNext = Boolean(getNextEpisodeCoords());
         nextEpBtn.style.display = hasNext ? "inline-flex" : "none";
 
-        const video = document.getElementById("videoPlayer");
-        const streamUrl = curEp ? normalizeStreamUrl(curEp.url) : "";
-        if (streamUrl && video.getAttribute("data-src") !== streamUrl) {
-          video.setAttribute("data-src", streamUrl);
-          video.src = streamUrl;
-          if (item.poster) {
-            video.poster = item.poster;
-          } else {
-            video.removeAttribute("poster");
-          }
-
-          const prog = state.progressMap[item.bot_id];
-          if (
-            prog &&
-            prog.url === streamUrl &&
-            prog.currentTime > 8 &&
-            (!prog.duration || prog.currentTime < prog.duration - 15)
-          ) {
-            const resumeTime = prog.currentTime;
-            const seekHandler = function () {
-              try {
-                video.currentTime = resumeTime;
-              } catch (e) {}
-              video.removeEventListener("loadedmetadata", seekHandler);
-            };
-            video.addEventListener("loadedmetadata", seekHandler);
-          }
-        }
-
         const playBtn = document.getElementById("playNowBtn");
+        const prog = state.progressMap[item.bot_id];
+        const streamUrl = curEp ? normalizeStreamUrl(curEp.url) : "";
+        const canResume = Boolean(
+          prog &&
+          streamUrl &&
+          prog.url === streamUrl &&
+          prog.currentTime > 12 &&
+          (!prog.duration || prog.currentTime < prog.duration - 15)
+        );
         if (curEp && isSeriesView) {
-          playBtn.textContent =
-            "Смотреть · " + (curSeason.season || state.selectedSeasonIdx + 1) + "с " + (curEp.number || state.selectedEpisodeIdx + 1) + "с";
+          const epTag = (curSeason.season || state.selectedSeasonIdx + 1) + "с " + (curEp.number || state.selectedEpisodeIdx + 1) + "с";
+          playBtn.textContent = canResume
+            ? ("Продолжить " + epTag + " (" + formatDurationShort(prog.currentTime) + ")")
+            : ("Смотреть · " + epTag);
         } else {
-          playBtn.textContent = "Смотреть";
+          playBtn.textContent = canResume
+            ? ("Продолжить с " + formatDurationShort(prog.currentTime))
+            : "Смотреть";
         }
 
-        if (autoplay && streamUrl) {
-          video.play().catch(function () {});
+        const video = document.getElementById("videoPlayer");
+        if (isPlayerMode && streamUrl) {
+          if (video.getAttribute("data-src") !== streamUrl) {
+            video.setAttribute("data-src", streamUrl);
+            video.src = streamUrl;
+            if (item.poster) {
+              video.poster = item.poster;
+            } else {
+              video.removeAttribute("poster");
+            }
+            if (canResume) {
+              const resumeTime = prog.currentTime;
+              const seekHandler = function () {
+                try {
+                  video.currentTime = resumeTime;
+                } catch (e) {}
+                video.removeEventListener("loadedmetadata", seekHandler);
+              };
+              video.addEventListener("loadedmetadata", seekHandler);
+            }
+          }
+          if (autoplay) {
+            video.play().catch(function () {});
+          }
         }
       }
 
@@ -1499,7 +2381,7 @@
       }
 
       function handleDeepLinkIfNeeded() {
-        if (state.deepLinkHandled || !state.items.length) return;
+        if (state.deepLinkHandled || state.requiresVerification || !state.items.length) return;
         const urlParams = new URLSearchParams(window.location.search);
         const startParam =
           (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ||
@@ -1524,13 +2406,15 @@
         let matchedEpIdx = 0;
         const found = state.items.find(function (it) {
           if (String(it.bot_id).toLowerCase() === pLow) return true;
+          if (it.code && String(it.code).toLowerCase() === pLow) return true;
           if (it.kp_id && ("kp" + it.kp_id === pLow || String(it.kp_id) === pLow)) return true;
           if (Array.isArray(it.seasons)) {
             for (let sI = 0; sI < it.seasons.length; sI++) {
               const eps = it.seasons[sI].episodes || [];
               for (let eI = 0; eI < eps.length; eI++) {
                 const sid = String(eps[eI].stream_id || "").toLowerCase();
-                if (sid && (sid === pLow || sid === normStream)) {
+                const scode = String(eps[eI].code || "").toLowerCase();
+                if ((sid && (sid === pLow || sid === normStream)) || (scode && scode === pLow)) {
                   matchedSeasonIdx = sI;
                   matchedEpIdx = eI;
                   return true;
@@ -1548,12 +2432,7 @@
 
       async function fetchCatalog() {
         state.error = "";
-        if (state.loaded && state.items.length) {
-          renderCatalog();
-          handleDeepLinkIfNeeded();
-        } else {
-          renderCatalog();
-        }
+        renderCatalog();
 
         try {
           const headers = {};
@@ -1565,6 +2444,15 @@
             throw new Error("HTTP " + resp.status);
           }
           const data = await resp.json();
+          if (data.requires_verification) {
+            state.requiresVerification = true;
+            state.verifyUrl = data.verify_url || "";
+            state.botUsername = data.bot_username || "";
+            renderCatalog();
+            return;
+          }
+          state.requiresVerification = false;
+          state.botUsername = data.bot_username || "";
           const freshItems = Array.isArray(data.items) ? data.items : [];
           state.items = freshItems;
           state.loaded = true;
@@ -1585,6 +2473,7 @@
       // Wire events
       const searchInput = document.getElementById("searchInput");
       const clearSearchBtn = document.getElementById("clearSearchBtn");
+      const sortSelect = document.getElementById("sortSelect");
 
       searchInput.addEventListener("input", function () {
         state.query = searchInput.value;
@@ -1601,27 +2490,31 @@
         renderCatalog();
       });
 
+      sortSelect.addEventListener("change", function () {
+        haptic("light");
+        state.sortBy = sortSelect.value || "recent";
+        state.visibleCount = PAGE_SIZE;
+        renderCatalog();
+      });
+
       document.getElementById("filterRow").addEventListener("click", function (e) {
         const btn = e.target.closest(".filter-tab");
         if (!btn) return;
         haptic("light");
         state.category = btn.getAttribute("data-cat") || "all";
         state.visibleCount = PAGE_SIZE;
-        document.querySelectorAll(".filter-tab").forEach(function (el) {
-          el.classList.toggle("active", el === btn);
-        });
         renderCatalog();
       });
 
       document.getElementById("resetFilterBtn").addEventListener("click", function () {
+        haptic("light");
         state.category = "all";
         state.query = "";
+        state.sortBy = "recent";
+        sortSelect.value = "recent";
         state.visibleCount = PAGE_SIZE;
         searchInput.value = "";
         clearSearchBtn.classList.remove("visible");
-        document.querySelectorAll(".filter-tab").forEach(function (el) {
-          el.classList.toggle("active", el.getAttribute("data-cat") === "all");
-        });
         renderCatalog();
       });
 
@@ -1654,26 +2547,37 @@
         } catch (e) {}
       }
 
+      document.getElementById("togglePosterModeBtn").addEventListener("click", function () {
+        if (!state.selectedItem) return;
+        haptic("light");
+        const video = document.getElementById("videoPlayer");
+        savePlaybackProgress();
+        try { video.pause(); } catch (e) {}
+        state.detailStageMode = "preview";
+        renderDetail(false);
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+
       document.getElementById("favToggleBtn").addEventListener("click", function () {
         const item = state.selectedItem;
         if (!item) return;
         haptic("medium");
         if (state.favorites[item.bot_id]) {
           delete state.favorites[item.bot_id];
+          showToast("Удалено из избранного");
         } else {
           state.favorites[item.bot_id] = true;
+          showToast("Добавлено в избранное");
         }
         saveJson(LS_FAVS, state.favorites);
         renderDetail(false);
       });
 
       document.getElementById("playNowBtn").addEventListener("click", function () {
-        haptic("light");
-        const video = document.getElementById("videoPlayer");
-        video.play().catch(function () {});
-        try {
-          video.scrollIntoView({ behavior: "smooth", block: "center" });
-        } catch (e) {}
+        haptic("medium");
+        state.detailStageMode = "player";
+        renderDetail(true);
+        window.scrollTo({ top: 0, behavior: "smooth" });
       });
 
       document.getElementById("nextEpBtn").addEventListener("click", function () {
@@ -1682,7 +2586,9 @@
         haptic("light");
         state.selectedSeasonIdx = next.seasonIdx;
         state.selectedEpisodeIdx = next.episodeIdx;
+        state.detailStageMode = "player";
         renderDetail(true);
+        window.scrollTo({ top: 0, behavior: "smooth" });
       });
 
       const videoEl = document.getElementById("videoPlayer");
@@ -1701,9 +2607,26 @@
         if (next) {
           state.selectedSeasonIdx = next.seasonIdx;
           state.selectedEpisodeIdx = next.episodeIdx;
+          state.detailStageMode = "player";
           renderDetail(true);
         }
       });
+
+      // Automatically re-check verification when returning from bot chat
+      document.addEventListener("visibilitychange", function () {
+        if (!document.hidden && state.requiresVerification) {
+          fetchCatalog();
+        }
+      });
+      if (tg) {
+        try {
+          tg.onEvent("activated", function () {
+            if (state.requiresVerification) {
+              fetchCatalog();
+            }
+          });
+        } catch (e) {}
+      }
 
       fetchCatalog();
     })();

@@ -16,7 +16,9 @@ import gzip
 import hashlib
 import hmac
 import ipaddress
+import random
 import re
+import secrets
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -91,6 +93,7 @@ SITE_WEBHOOK_URL = os.getenv("SITE_WEBHOOK_URL", "").strip()
 SITE_WEBHOOK_SECRET = os.getenv("SITE_WEBHOOK_SECRET", "").strip()
 WEBHOOK_INCLUDE_UNBOUND = os.getenv("WEBHOOK_INCLUDE_UNBOUND", "false").strip().lower() in ("1", "true", "yes")
 MINIAPP_SHORT_NAME = os.getenv("MINIAPP_SHORT_NAME", "films").strip().strip("/")
+BOT_CAPTCHA_ENABLED = os.getenv("BOT_CAPTCHA_ENABLED", "true").strip().lower() not in ("0", "false", "no")
 
 # Basic Validation
 missing_vars = []
@@ -889,7 +892,9 @@ def _build_site_catalog_items(
         latest_updated = ""
         poster_val = ""
         fallback_raw_title = ""
-        for _, _, _, e in entries:
+        first_code = ""
+        first_size = ""
+        for st_i, mid_i, _, e in entries:
             u_at = str(e.get("updated_at") or "")
             if u_at > latest_updated:
                 latest_updated = u_at
@@ -897,6 +902,10 @@ def _build_site_catalog_items(
                 poster_val = str(e["poster"]).strip()
             if not fallback_raw_title and e.get("title"):
                 fallback_raw_title = str(e["title"]).strip()
+            if not first_code:
+                first_code = str(e.get("code") or build_code_id(st_i, mid_i))
+            if not first_size and e.get("size"):
+                first_size = str(e["size"]).strip()
 
         if kp_meta and kp_meta.poster_url and not poster_val:
             poster_val = kp_meta.poster_url.strip()
@@ -933,6 +942,8 @@ def _build_site_catalog_items(
             bucket[ep_num] = {
                 "number": int(ep_num),
                 "stream_id": stream_tok,
+                "code": str(e.get("code") or build_code_id(st, mid)),
+                "size": str(e.get("size") or "").strip() or None,
                 "url": f"{FQDN}{build_stream_path(st, mid)}",
                 "title": None,
             }
@@ -963,14 +974,27 @@ def _build_site_catalog_items(
 
         desc_val = (kp_meta.description.strip() if kp_meta and kp_meta.description else "") or None
         genres_val = list(kp_meta.genres) if (kp_meta and kp_meta.genres) else []
+        raw_rating = (
+            (kp_meta.rating_kp if kp_meta and kp_meta.rating_kp else None)
+            or (exp_rec.get("rating_kp") if exp_rec and exp_rec.get("rating_kp") else None)
+        )
+        try:
+            rating_val = round(float(raw_rating), 1) if raw_rating else None
+        except (TypeError, ValueError):
+            rating_val = None
+        orig_title = (kp_meta.original_title.strip() if kp_meta and kp_meta.original_title else "") or None
 
         items.append(
             {
                 "bot_id": bot_id,
                 "kp_id": kp_val,
+                "code": first_code or None,
+                "size": first_size or None,
                 "title": clean_title,
+                "original_title": orig_title,
                 "year": year_val,
                 "type": media_type,
+                "rating_kp": rating_val,
                 "poster": poster_val or None,
                 "description": desc_val,
                 "genres": genres_val,
@@ -1979,12 +2003,235 @@ def _group_catalog_for_search(query: str) -> list[dict]:
     matched.sort(key=_recency_key, reverse=True)
     return matched
 
+VERIFIED_USERS_FILE = "verified_users.json"
+_PENDING_CAPTCHA: dict[int, dict[str, Any]] = {}
+_TEST_CAPTCHA_USERS: set[int] = set()
+_CAPTCHA_SYMBOLS: list[tuple[str, str]] = [
+    ("🎬", "Кинохлопушка"),
+    ("🍿", "Попкорн"),
+    ("🚀", "Ракета"),
+    ("🔑", "Ключ"),
+    ("🎧", "Наушники"),
+    ("💎", "Кристалл"),
+    ("🎯", "Мишень"),
+    ("🛸", "НЛО"),
+    ("🦊", "Лиса"),
+    ("🌙", "Луна"),
+]
+
+
+def load_verified_users() -> dict[int, str]:
+    result: dict[int, str] = {}
+    try:
+        if os.path.exists(VERIFIED_USERS_FILE):
+            with open(VERIFIED_USERS_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if str(k).lstrip("-").isdigit():
+                        result[int(k)] = str(v)
+            elif isinstance(raw, list):
+                for uid in raw:
+                    if str(uid).lstrip("-").isdigit():
+                        result[int(uid)] = _utc_now_iso()
+    except Exception as e:
+        logger.warning(f"Failed to load {VERIFIED_USERS_FILE}: {e}")
+    return result
+
+
+def save_verified_users() -> None:
+    try:
+        with open(VERIFIED_USERS_FILE, "w", encoding="utf-8") as f:
+            json.dump({str(k): v for k, v in sorted(VERIFIED_USERS.items())}, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        logger.warning(f"Failed to save {VERIFIED_USERS_FILE}: {e}")
+
+
+VERIFIED_USERS: dict[int, str] = load_verified_users()
+
+
+def _is_user_verified(user_id: int | None) -> bool:
+    if not BOT_CAPTCHA_ENABLED:
+        return True
+    if user_id is None:
+        return False
+    uid = int(user_id)
+    if uid in _TEST_CAPTCHA_USERS:
+        return False
+    if uid == ADMIN_ID:
+        return True
+    return uid in VERIFIED_USERS
+
+
+def _cleanup_pending_captchas() -> None:
+    now = time.monotonic()
+    stale = [uid for uid, ch in _PENDING_CAPTCHA.items() if now - float(ch.get("created_at", 0)) > 900]
+    for uid in stale:
+        _PENDING_CAPTCHA.pop(uid, None)
+
+
+def _generate_captcha_payload(user_id: int, *, pending_payload: str = "", pending_text: str = "") -> tuple[str, list[list]]:
+    _cleanup_pending_captchas()
+    token_map: dict[str, bool] = {}
+
+    if random.random() < 0.55:
+        picked = random.sample(_CAPTCHA_SYMBOLS, 4)
+        target_idx = random.randrange(4)
+        target_emoji, target_label = picked[target_idx]
+        prompt_text = (
+            "🛡 <b>Проверка на бота</b>\n\n"
+            "Чтобы пользоваться ботом и кинотеатром, подтвердите, что вы человек.\n\n"
+            f"👉 Нажмите на кнопку с картинкой: <b>{target_emoji} {html.escape(target_label)}</b>"
+        )
+        raw_options = [(sym, idx == target_idx) for idx, (sym, _) in enumerate(picked)]
+    else:
+        a = random.randint(2, 9)
+        b = random.randint(2, 9)
+        ans = a + b
+        candidates = {ans}
+        while len(candidates) < 4:
+            cand = max(2, ans + random.choice([-4, -3, -2, -1, 1, 2, 3, 4]))
+            candidates.add(cand)
+        opts_list = list(candidates)
+        random.shuffle(opts_list)
+        prompt_text = (
+            "🛡 <b>Проверка на бота</b>\n\n"
+            "Чтобы пользоваться ботом и кинотеатром, подтвердите, что вы человек.\n\n"
+            f"👉 Решите простой пример: <b>{a} + {b} = ?</b>"
+        )
+        raw_options = [(str(val), val == ans) for val in opts_list]
+
+    flat_buttons: list = []
+    for label, is_correct in raw_options:
+        tok = secrets.token_hex(4)
+        token_map[tok] = is_correct
+        flat_buttons.append(Button.inline(label, f"cap:{tok}".encode("utf-8")))
+
+    buttons = [
+        flat_buttons[:2],
+        flat_buttons[2:4],
+        [Button.inline("🔄 Другой вопрос", b"cap:refresh")],
+    ]
+    _PENDING_CAPTCHA[int(user_id)] = {
+        "token_map": token_map,
+        "pending_payload": pending_payload,
+        "pending_text": pending_text,
+        "created_at": time.monotonic(),
+        "attempts": 0,
+    }
+    return prompt_text, buttons
+
+
+async def _send_captcha_challenge(
+    chat_id: int,
+    user_id: int,
+    *,
+    pending_payload: str = "",
+    pending_text: str = "",
+    edit_event=None,
+) -> None:
+    prompt_text, buttons = _generate_captcha_payload(
+        user_id,
+        pending_payload=pending_payload,
+        pending_text=pending_text,
+    )
+    if edit_event is not None:
+        try:
+            await edit_event.edit(prompt_text, parse_mode="html", buttons=buttons)
+            return
+        except MessageNotModifiedError:
+            return
+        except Exception:
+            pass
+    await bot.send_message(chat_id, prompt_text, parse_mode="html", buttons=buttons)
+
+
+async def _send_user_welcome_menu(chat_id: int, *, edit_event=None, prefix_html: str = "") -> None:
+    bot_mention = f"@{BOT_USERNAME}" if BOT_USERNAME else "бота"
+    user_buttons = [
+        [_build_webapp_button("🎬 Открыть кинотеатр", f"{FQDN}/app")],
+        [Button.switch_inline("🔍 Найти фильм", query="", same_peer=True)],
+    ]
+    body = (
+        f"{prefix_html}"
+        f"🎬 <b>Поиск и просмотр видео</b>\n\n"
+        f"• Откройте встроенный <b>Mini App кинотеатр</b> кнопкой ниже, чтобы листать подборки, смотреть рейтинги и включать фильмы прямо в Telegram.\n"
+        f"• Или введите в любом чате или здесь <code>{html.escape(bot_mention)} название</code> / <code>kp2213</code>."
+    )
+    if edit_event is not None:
+        try:
+            await edit_event.edit(body, parse_mode="html", buttons=user_buttons)
+            return
+        except Exception:
+            pass
+    await bot.send_message(chat_id, body, parse_mode="html", buttons=user_buttons)
+
+
+async def _run_dm_text_search(chat_id: int, query_text: str, *, is_admin: bool = False) -> None:
+    kp_id = parse_kp_token(query_text)
+    if kp_id is not None:
+        await _deliver_kp_on_demand_to_chat(chat_id, kp_id)
+        return
+
+    matched = _group_catalog_for_search(query_text.lower())
+    if len(matched) == 1:
+        m0 = matched[0]
+        await send_video_to_chat(
+            chat_id,
+            m0.get("storage") or "bin",
+            int(m0["id"]),
+            kp_id=m0.get("kp_id"),
+        )
+        return
+    if matched:
+        pick_buttons = [
+            [Button.inline(f"🎬 {m['title'][:45]}", f"pick:{m.get('storage') or 'bin'}:{m['id']}".encode("utf-8"))]
+            for m in matched[:5]
+        ]
+        pick_buttons.append([Button.switch_inline("🔍 Показать в инлайн-режиме", query=query_text, same_peer=True)])
+        await bot.send_message(
+            chat_id,
+            f"🔎 Найдено результатов: <b>{len(matched)}</b>. Выберите тайтл:",
+            parse_mode="html",
+            buttons=pick_buttons,
+        )
+        return
+
+    if is_admin:
+        await bot.send_message(
+            chat_id,
+            "⚠️ Ничего не найдено в базе. Отправьте мне видеофайл для загрузки, "
+            "<code>kp2213</code> для поиска по Кинопоиску или используйте инлайн-поиск.",
+            parse_mode="html",
+            buttons=[[Button.switch_inline("🔍 Инлайн-поиск", query=query_text, same_peer=True)]],
+        )
+    else:
+        await bot.send_message(
+            chat_id,
+            "😔 По вашему запросу ничего не найдено. Попробуйте отправить <code>kp2213</code> или открыть инлайн-поиск:",
+            parse_mode="html",
+            buttons=[[Button.switch_inline("🔍 Инлайн-поиск", query="", same_peer=True)]],
+        )
+
+
 @bot.on(events.InlineQuery)
 async def handle_inline_query(event):
     """
     Public Telegram Inline Search (@botname query).
     Displays Kinopoisk posters, KP ID, rating/category, and sends videos directly in bot DM.
     """
+    if not _is_user_verified(event.sender_id):
+        try:
+            await event.answer(
+                [],
+                cache_time=1,
+                switch_pm="🛡 Пройти проверку на бота",
+                switch_pm_param="verify",
+            )
+        except Exception:
+            pass
+        return
+
     query = (event.text or "").strip().lower()
     builder = event.builder
     peer_name = type(getattr(event.query, "peer_type", None)).__name__
@@ -2151,6 +2398,8 @@ async def handle_inline_send(event):
         res_id = getattr(event, "id", "") or ""
         if not user_id or not res_id:
             return
+        if not _is_user_verified(user_id):
+            return
         ctx = INLINE_SELECTION_CACHE.get((user_id, res_id))
         if not ctx or "SameBotPM" not in str(ctx.get("peer_type", "")):
             return
@@ -2171,10 +2420,77 @@ async def handle_inline_send(event):
 
 @bot.on(events.CallbackQuery)
 async def handle_callbacks(event):
-    """Handle episode/season switching and search pick buttons directly in Telegram."""
+    """Handle anti-bot captcha, episode/season switching, and search pick buttons directly in Telegram."""
     data = (event.data or b"").decode("utf-8", errors="ignore")
     if data == "noop":
         await event.answer()
+        return
+
+    if data == "cap:refresh":
+        uid = event.sender_id
+        prev = _PENDING_CAPTCHA.get(uid) or {}
+        await event.answer("Обновляю вопрос...")
+        await _send_captcha_challenge(
+            event.chat_id,
+            uid,
+            pending_payload=prev.get("pending_payload", ""),
+            pending_text=prev.get("pending_text", ""),
+            edit_event=event,
+        )
+        return
+
+    if data.startswith("cap:"):
+        tok = data[4:]
+        uid = event.sender_id
+        ch = _PENDING_CAPTCHA.get(uid)
+        if not ch or (time.monotonic() - float(ch.get("created_at", 0))) > 900:
+            await event.answer("Проверка устарела, выберите новый ответ.", alert=False)
+            await _send_captcha_challenge(event.chat_id, uid, edit_event=event)
+            return
+        token_map = ch.get("token_map") or {}
+        if tok not in token_map:
+            await event.answer("Кнопка устарела, нажмите актуальную.", alert=True)
+            return
+        if not token_map[tok]:
+            attempts = int(ch.get("attempts", 0)) + 1
+            ch["attempts"] = attempts
+            if attempts >= 3:
+                await event.answer("❌ Неверно! Попробуйте новый вопрос.", alert=True)
+                await _send_captcha_challenge(
+                    event.chat_id,
+                    uid,
+                    pending_payload=ch.get("pending_payload", ""),
+                    pending_text=ch.get("pending_text", ""),
+                    edit_event=event,
+                )
+            else:
+                await event.answer("❌ Неверный ответ! Попробуйте ещё раз.", alert=True)
+            return
+
+        # Captcha passed!
+        _PENDING_CAPTCHA.pop(uid, None)
+        _TEST_CAPTCHA_USERS.discard(uid)
+        VERIFIED_USERS[int(uid)] = _utc_now_iso()
+        save_verified_users()
+        await event.answer("✅ Проверка пройдена!", alert=False)
+        await _send_user_welcome_menu(
+            event.chat_id,
+            edit_event=event,
+            prefix_html="✅ <b>Проверка на бота пройдена!</b>\n\n",
+        )
+        pending_payload = str(ch.get("pending_payload") or "").strip()
+        pending_text = str(ch.get("pending_text") or "").strip()
+        if pending_payload:
+            v_match = re.match(r"^v_(?:(bin|forum)_)?(\d+)$", pending_payload)
+            if v_match:
+                await send_video_to_chat(event.chat_id, v_match.group(1) or "bin", int(v_match.group(2)))
+                return
+            kp_match = re.match(r"^kp_?(\d+)$", pending_payload, re.IGNORECASE)
+            if kp_match:
+                await _deliver_kp_on_demand_to_chat(event.chat_id, int(kp_match.group(1)))
+                return
+        elif pending_text:
+            await _run_dm_text_search(event.chat_id, pending_text, is_admin=(uid == ADMIN_ID))
         return
 
     if data == "grab_resume":
@@ -2187,6 +2503,10 @@ async def handle_callbacks(event):
 
     ep_match = re.match(r"^ep:(\d+):(\d+):(\d+)$", data)
     if ep_match:
+        if event.is_private and not _is_user_verified(event.sender_id):
+            await event.answer("Сначала пройдите проверку на бота.", alert=True)
+            await _send_captcha_challenge(event.chat_id, event.sender_id)
+            return
         kp_id = int(ep_match.group(1))
         season = int(ep_match.group(2))
         episode = int(ep_match.group(3))
@@ -2200,6 +2520,10 @@ async def handle_callbacks(event):
 
     pick_match = re.match(r"^pick:(?:(bin|forum):)?(\d+)$", data)
     if pick_match:
+        if event.is_private and not _is_user_verified(event.sender_id):
+            await event.answer("Сначала пройдите проверку на бота.", alert=True)
+            await _send_captcha_challenge(event.chat_id, event.sender_id)
+            return
         storage = pick_match.group(1) or "bin"
         msg_id = int(pick_match.group(2))
         await event.answer()
@@ -2208,12 +2532,22 @@ async def handle_callbacks(event):
 
 @bot.on(events.NewMessage(pattern=r"^/start(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_start(event):
-    """Welcome handler + deep-link video delivery (/start v_501, /start v_forum_12, or /start kp_5512084)."""
+    """Welcome handler + anti-bot verification + deep-link video delivery."""
     raw = (event.raw_text or "").strip()
     parts = raw.split(maxsplit=1)
     payload = parts[1].strip() if len(parts) > 1 else ""
 
+    if event.is_private and not _is_user_verified(event.sender_id):
+        await _send_captcha_challenge(event.chat_id, event.sender_id, pending_payload=payload)
+        return
+
     if event.is_private and payload:
+        if payload.lower() == "verify":
+            await _send_user_welcome_menu(
+                event.chat_id,
+                prefix_html="✅ <b>Проверка уже пройдена!</b>\n\n",
+            )
+            return
         v_match = re.match(r"^v_(?:(bin|forum)_)?(\d+)$", payload)
         if v_match:
             storage = v_match.group(1) or "bin"
@@ -2228,18 +2562,7 @@ async def handle_start(event):
 
     if not is_owner(event):
         if event.is_private:
-            bot_mention = f"@{BOT_USERNAME}" if BOT_USERNAME else "бота"
-            user_buttons = [
-                [_build_webapp_button("🎬 Открыть кинотеатр", f"{FQDN}/app")],
-                [Button.switch_inline("🔍 Найти фильм", query="", same_peer=True)],
-            ]
-            await event.respond(
-                f"🎬 <b>Поиск и просмотр видео</b>\n\n"
-                f"• Откройте встроенный <b>Mini App кинотеатр</b> кнопкой ниже, чтобы листать каталог и смотреть фильмы прямо в Telegram.\n"
-                f"• Или введите в любом чате или здесь <code>{html.escape(bot_mention)} название</code> / <code>kp2213</code>.",
-                parse_mode="html",
-                buttons=user_buttons,
-            )
+            await _send_user_welcome_menu(event.chat_id)
         return
 
     welcome_text = (
@@ -2248,6 +2571,9 @@ async def handle_start(event):
         "Я очищу название, присвою ID и выдам короткую ссылку для плеера.\n\n"
         "🛠 **Команды управления:**\n"
         "• `/app` — открыть встроенный Telegram Mini App кинотеатр\n"
+        "• `/verify_toggle` — включить/выключить обязательную проверку на бота для пользователей\n"
+        "• `/verify_test` — протестировать проверку на бота на своём аккаунте\n"
+        "• `/verify_reset [user_id | all]` — сбросить прохождение проверки пользователю\n"
         "• `/grab` + список (названия или `kp2213`) — умный импорт (Кинопоиск API + inline fallback)\n"
         "• `/grab_top [категория] [число]` — массовый импорт из Кинопоиска (напр. `/grab_top 500`, `/grab_top series 200`)\n"
         "• `/grab_inline` + список — классический импорт только через inline-режим\n"
@@ -2280,11 +2606,69 @@ async def handle_app_command(event):
     """Send Mini App WebView launch button to the user."""
     if not event.is_private and not is_owner(event):
         return
+    if event.is_private and not _is_user_verified(event.sender_id):
+        await _send_captcha_challenge(event.chat_id, event.sender_id, pending_payload="app")
+        return
     await event.respond(
         "🎬 <b>Кинотека в Telegram Mini App</b>\n"
         "Нажмите кнопку ниже, чтобы открыть каталог и смотреть фильмы/сериалы прямо внутри Telegram.",
         parse_mode="html",
         buttons=[[_build_webapp_button("🎬 Открыть кинотеатр", f"{FQDN}/app")]],
+    )
+
+
+@bot.on(events.NewMessage(pattern=r"^/verify_toggle(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_verify_toggle(event):
+    """Toggle required bot human-verification gate on/off."""
+    if not is_owner(event):
+        return
+    global BOT_CAPTCHA_ENABLED
+    BOT_CAPTCHA_ENABLED = not BOT_CAPTCHA_ENABLED
+    state_label = "включена ✅" if BOT_CAPTCHA_ENABLED else "отключена ⏸"
+    await event.respond(
+        f"🛡 <b>Проверка на бота:</b> {state_label}\n"
+        f"Подтверждённых пользователей в базе: <code>{len(VERIFIED_USERS)}</code>",
+        parse_mode="html",
+    )
+
+
+@bot.on(events.NewMessage(pattern=r"^/verify_test(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_verify_test(event):
+    """Let owner test the interactive anti-bot verification flow."""
+    if not is_owner(event):
+        return
+    _TEST_CAPTCHA_USERS.add(int(event.sender_id))
+    await _send_captcha_challenge(event.chat_id, event.sender_id, pending_payload="verify")
+
+
+@bot.on(events.NewMessage(pattern=r"^/verify_reset(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_verify_reset(event):
+    """Reset verification for a specific user ID or all users."""
+    if not is_owner(event):
+        return
+    arg = re.sub(r"^/verify_reset(?:@[A-Za-z0-9_]+)?", "", (event.raw_text or "").strip(), count=1).strip()
+    if arg.lower() == "all":
+        count = len(VERIFIED_USERS)
+        VERIFIED_USERS.clear()
+        save_verified_users()
+        await event.respond(f"🧹 Сброшена проверка для всех пользователей (<code>{count}</code>).", parse_mode="html")
+        return
+    if arg.lstrip("-").isdigit():
+        uid = int(arg)
+        removed = VERIFIED_USERS.pop(uid, None)
+        save_verified_users()
+        await event.respond(
+            f"{'🧹 Проверка сброшена' if removed else 'ℹ️ Пользователь не найден'} для ID <code>{uid}</code>.",
+            parse_mode="html",
+        )
+        return
+    await event.respond(
+        f"🛡 <b>Статус проверки на бота:</b> {'Включена' if BOT_CAPTCHA_ENABLED else 'Выключена'}\n"
+        f"Подтверждённых пользователей: <code>{len(VERIFIED_USERS)}</code>\n\n"
+        f"Использование:\n"
+        f"• <code>/verify_reset &lt;user_id&gt;</code> — сбросить одному пользователю\n"
+        f"• <code>/verify_reset all</code> — сбросить всем",
+        parse_mode="html",
     )
 
 @bot.on(events.NewMessage(pattern=r"^/sync_site(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
@@ -4190,6 +4574,12 @@ async def handle_media(event):
     if not message:
         return
 
+    # Gate private DM interactions behind anti-bot check if unverified
+    if event.is_private and not _is_user_verified(event.sender_id):
+        pending_q = (message.raw_text or "").strip() if not message.media else ""
+        await _send_captcha_challenge(event.chat_id, event.sender_id, pending_text=pending_q)
+        return
+
     # 1. User selected an inline result inside our bot's DM -> deliver the actual video!
     if event.is_private and BOT_SELF_ID and getattr(message, "via_bot_id", None) == BOT_SELF_ID:
         raw_txt = message.raw_text or ""
@@ -4217,47 +4607,7 @@ async def handle_media(event):
         query_text = (message.raw_text or "").strip()
         if not query_text:
             return
-        kp_id = parse_kp_token(query_text)
-        if kp_id is not None:
-            await _deliver_kp_on_demand_to_chat(event.chat_id, kp_id)
-            return
-
-        matched = _group_catalog_for_search(query_text.lower())
-        if len(matched) == 1:
-            m0 = matched[0]
-            await send_video_to_chat(
-                event.chat_id,
-                m0.get("storage") or "bin",
-                int(m0["id"]),
-                kp_id=m0.get("kp_id"),
-            )
-            return
-        if matched:
-            pick_buttons = [
-                [Button.inline(f"🎬 {m['title'][:45]}", f"pick:{m.get('storage') or 'bin'}:{m['id']}".encode("utf-8"))]
-                for m in matched[:5]
-            ]
-            pick_buttons.append([Button.switch_inline("🔍 Показать в инлайн-режиме", query=query_text, same_peer=True)])
-            await event.respond(
-                f"🔎 Найдено результатов: <b>{len(matched)}</b>. Выберите тайтл:",
-                parse_mode="html",
-                buttons=pick_buttons,
-            )
-            return
-
-        if is_owner(event):
-            await event.respond(
-                "⚠️ Ничего не найдено в базе. Отправьте мне видеофайл для загрузки, "
-                "<code>kp2213</code> для поиска по Кинопоиску или используйте инлайн-поиск.",
-                parse_mode="html",
-                buttons=[[Button.switch_inline("🔍 Инлайн-поиск", query=query_text, same_peer=True)]],
-            )
-        else:
-            await event.respond(
-                "😔 По вашему запросу ничего не найдено. Попробуйте отправить <code>kp2213</code> или открыть инлайн-поиск:",
-                parse_mode="html",
-                buttons=[[Button.switch_inline("🔍 Инлайн-поиск", query="", same_peer=True)]],
-            )
+        await _run_dm_text_search(event.chat_id, query_text, is_admin=is_owner(event))
         return
 
     if not is_owner(event):
@@ -4873,10 +5223,33 @@ async def handle_miniapp(request):
 
 
 async def handle_miniapp_catalog(request):
-    """Return live catalog JSON for the Telegram Mini App (instant cached + gzipped)."""
+    """Return live catalog JSON for the Telegram Mini App (instant cached + gzipped + bot verification check)."""
     init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
-    if init_data and _verify_telegram_init_data(init_data) is None:
+    tg_data = _verify_telegram_init_data(init_data) if init_data else None
+    if init_data and tg_data is None:
         return web.json_response({"error": "Invalid Telegram initData"}, status=401)
+
+    tg_user_id: int | None = None
+    if tg_data and tg_data.get("user"):
+        try:
+            tg_user_obj = json.loads(tg_data["user"])
+            if isinstance(tg_user_obj, dict) and tg_user_obj.get("id"):
+                tg_user_id = int(tg_user_obj["id"])
+        except Exception:
+            tg_user_id = None
+
+    if BOT_CAPTCHA_ENABLED and tg_user_id is not None and not _is_user_verified(tg_user_id):
+        verify_url = f"https://t.me/{BOT_USERNAME}?start=verify" if BOT_USERNAME else ""
+        return web.json_response(
+            {
+                "requires_verification": True,
+                "bot_username": BOT_USERNAME,
+                "verify_url": verify_url,
+                "items": [],
+                "total": 0,
+            },
+            headers={"Cache-Control": "no-store"},
+        )
 
     # Never block 15 seconds if CATALOG already has items; only wait briefly if completely empty at startup.
     if not CATALOG and _sync_task is not None and not _sync_task.done():
@@ -4889,12 +5262,14 @@ async def handle_miniapp_catalog(request):
     search_q = (q.get("q") or "").strip().lower()
     type_filter = (q.get("type") or "").strip() or None
 
-    cache_key = (_catalog_version, len(CATALOG), len(DISABLED_IDS))
+    cache_key = ("v2", _catalog_version, len(CATALOG), len(DISABLED_IDS))
     if not search_q and not type_filter:
         if _MINIAPP_CATALOG_CACHE["key"] != cache_key or not _MINIAPP_CATALOG_CACHE["raw"]:
             all_items = _build_site_catalog_items(include_unbound=True)
             payload_bytes = json.dumps(
                 {
+                    "requires_verification": False,
+                    "bot_username": BOT_USERNAME,
                     "items": all_items,
                     "total": len(all_items),
                     "generated_at": _utc_now_iso(),
@@ -4917,6 +5292,8 @@ async def handle_miniapp_catalog(request):
             ]
         raw_bytes = json.dumps(
             {
+                "requires_verification": False,
+                "bot_username": BOT_USERNAME,
                 "items": all_items,
                 "total": len(all_items),
                 "generated_at": _utc_now_iso(),
