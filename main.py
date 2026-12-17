@@ -4929,9 +4929,7 @@ async def handle_stream(request):
         "Accept-Ranges": "bytes",
         "Content-Disposition": build_content_disposition(file_name),
         "ETag": etag,
-        "Cache-Control": "no-cache, no-store, must-revalidate",
-        "Pragma": "no-cache",
-        "Expires": "0",
+        "Cache-Control": "private, max-age=60",
     }
 
     if content_range:

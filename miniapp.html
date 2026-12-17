@@ -890,7 +890,17 @@
     }
 
     /* Video Player Stage (revealed smoothly when user presses Смотреть / picks an episode) */
+    @keyframes playerFadeOnly {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
     .player-stage {
+      position: relative;
       display: none;
       width: 100%;
       aspect-ratio: 16 / 9;
@@ -899,12 +909,12 @@
       border-radius: 22px;
       overflow: hidden;
       border: 1px solid var(--hairline);
-      margin-bottom: 16px;
+      margin-bottom: 10px;
     }
 
     .player-stage.active {
       display: block;
-      animation: playerReveal 280ms var(--ease-out) both;
+      animation: playerFadeOnly 220ms var(--ease-out) both;
     }
 
     .player-stage video {
@@ -913,6 +923,110 @@
       display: block;
       background: #000000;
       outline: none;
+    }
+
+    .player-overlay {
+      position: absolute;
+      inset: 0;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 18px;
+      text-align: center;
+      background: rgba(10, 12, 16, 0.78);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #f3f4f6;
+      z-index: 4;
+    }
+
+    .player-overlay.visible {
+      display: flex;
+    }
+
+    .player-overlay.passive {
+      pointer-events: none;
+      background: rgba(10, 12, 16, 0.48);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+
+    .player-spinner {
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      border: 3px solid rgba(255, 255, 255, 0.24);
+      border-top-color: var(--tg-theme-button-color);
+      animation: spin 0.8s linear infinite;
+    }
+
+    .player-overlay-title {
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.35;
+      max-width: 340px;
+    }
+
+    .player-overlay-sub {
+      font-size: 12px;
+      color: rgba(243, 244, 246, 0.78);
+      max-width: 340px;
+      line-height: 1.4;
+    }
+
+    .player-overlay-actions {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-top: 4px;
+    }
+
+    .player-fallback-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+
+    .player-fallback-bar.visible {
+      display: flex;
+    }
+
+    .player-fallback-hint {
+      font-size: 12px;
+      color: var(--tg-theme-hint-color);
+    }
+
+    .player-fallback-btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .mini-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 36px;
+      padding: 0 14px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--hairline);
+      background: var(--tg-theme-secondary-bg-color);
+      color: var(--tg-theme-link-color);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 140ms var(--ease-out);
+    }
+
+    .mini-pill-btn:active {
+      transform: scale(0.95);
     }
 
     .detail-layout {
@@ -1359,8 +1473,17 @@
             controls
             playsinline
             webkit-playsinline
-            preload="metadata"
+            x5-playsinline="true"
+            preload="auto"
           ></video>
+          <div class="player-overlay" id="playerOverlay"></div>
+        </div>
+        <div class="player-fallback-bar" id="playerFallbackBar">
+          <span class="player-fallback-hint">Не играет или чёрный экран?</span>
+          <div class="player-fallback-btns">
+            <button class="mini-pill-btn" id="openWatchBtn" type="button">Открыть в браузере</button>
+            <button class="mini-pill-btn" id="openInBotBtn" type="button">Смотреть в чате бота</button>
+          </div>
         </div>
 
         <!-- Structured Metadata Facts (Rating, KP ID, Stream ID, Year/Type, Size) -->
@@ -2131,6 +2254,7 @@
           video.removeAttribute("data-src");
           video.load();
         } catch (e) {}
+        hidePlayerOverlay();
 
         state.selectedItem = null;
         state.detailStageMode = "preview";
@@ -2152,10 +2276,12 @@
         const isPlayerMode = state.detailStageMode === "player";
         const previewStage = document.getElementById("posterPreviewStage");
         const playerStage = document.getElementById("playerStage");
+        const fallbackBar = document.getElementById("playerFallbackBar");
         const togglePosterBtn = document.getElementById("togglePosterModeBtn");
 
         previewStage.style.display = isPlayerMode ? "none" : "block";
         playerStage.classList.toggle("active", isPlayerMode);
+        fallbackBar.classList.toggle("visible", isPlayerMode);
         togglePosterBtn.style.display = isPlayerMode ? "inline-flex" : "none";
 
         // Ambient backdrop + large crisp 2:3 poster inside Poster Preview Stage
@@ -2322,8 +2448,20 @@
         }
 
         const video = document.getElementById("videoPlayer");
-        if (isPlayerMode && streamUrl) {
-          if (video.getAttribute("data-src") !== streamUrl) {
+        const fallbackUrls = getCurrentEpisodeUrls();
+        const openWatchBtn = document.getElementById("openWatchBtn");
+        const openInBotBtn = document.getElementById("openInBotBtn");
+        if (openWatchBtn) openWatchBtn.style.display = fallbackUrls.watchUrl ? "inline-flex" : "none";
+        if (openInBotBtn) openInBotBtn.style.display = fallbackUrls.botUrl ? "inline-flex" : "none";
+
+        if (isPlayerMode) {
+          if (!streamUrl) {
+            showPlayerError("Ссылка на видеопоток не найдена.");
+            return;
+          }
+          if (video.getAttribute("data-src") !== streamUrl || Boolean(video.error)) {
+            hidePlayerOverlay();
+            showPlayerLoading("Подключение видеопотока...");
             video.setAttribute("data-src", streamUrl);
             video.src = streamUrl;
             if (item.poster) {
@@ -2333,18 +2471,155 @@
             }
             if (canResume) {
               const resumeTime = prog.currentTime;
+              const targetSrc = streamUrl;
               const seekHandler = function () {
+                video.removeEventListener("loadedmetadata", seekHandler);
+                if (video.getAttribute("data-src") !== targetSrc) return;
                 try {
                   video.currentTime = resumeTime;
                 } catch (e) {}
-                video.removeEventListener("loadedmetadata", seekHandler);
               };
               video.addEventListener("loadedmetadata", seekHandler);
             }
+            try {
+              video.load();
+            } catch (e) {}
+          } else if (video.readyState >= 3) {
+            hidePlayerOverlay();
           }
           if (autoplay) {
-            video.play().catch(function () {});
+            const p = video.play();
+            if (p && typeof p.catch === "function") {
+              p.catch(function (err) {
+                if (state.detailStageMode !== "player") return;
+                if (err && err.name === "NotAllowedError") {
+                  showPlayerTapToPlay();
+                } else if (err && err.name !== "AbortError") {
+                  showPlayerError("Встроенный плеер не смог запустить видео. Откройте его в браузере или в чате бота.");
+                }
+              });
+            }
           }
+        }
+      }
+
+      function getCurrentEpisodeUrls() {
+        const item = state.selectedItem;
+        if (!item) return { watchUrl: "", botUrl: "" };
+        const seasons = Array.isArray(item.seasons) ? item.seasons : [];
+        const curSeason = seasons[state.selectedSeasonIdx] || seasons[0];
+        const curEpisodes = (curSeason && Array.isArray(curSeason.episodes)) ? curSeason.episodes : [];
+        const curEp = curEpisodes[state.selectedEpisodeIdx] || curEpisodes[0];
+        let streamId = (curEp && curEp.stream_id) || "";
+        const normUrl = (curEp && curEp.url) ? normalizeStreamUrl(curEp.url) : "";
+        if (!streamId && normUrl) {
+          const mStream = normUrl.match(/\/stream\/([^/?#]+)/);
+          if (mStream) streamId = decodeURIComponent(mStream[1]);
+        }
+        let watchUrl = "";
+        if (streamId) {
+          watchUrl = window.location.origin + "/watch/" + encodeURIComponent(streamId);
+        } else if (normUrl && normUrl.indexOf("/stream/") !== -1) {
+          watchUrl = normUrl.replace("/stream/", "/watch/");
+        }
+        let startParam = "";
+        if (streamId) {
+          startParam = /^g\d+$/i.test(streamId)
+            ? ("v_forum_" + streamId.replace(/^g/i, ""))
+            : ("v_bin_" + streamId.replace(/\D/g, ""));
+        } else if (item.kp_id) {
+          startParam = "kp_" + item.kp_id;
+        }
+        const botUrl = (state.botUsername && startParam)
+          ? ("https://t.me/" + state.botUsername + "?start=" + encodeURIComponent(startParam))
+          : "";
+        return { watchUrl: watchUrl, botUrl: botUrl };
+      }
+
+      function hidePlayerOverlay() {
+        const ov = document.getElementById("playerOverlay");
+        if (!ov) return;
+        ov.classList.remove("visible", "passive");
+        ov.innerHTML = "";
+      }
+
+      function showPlayerLoading(text) {
+        const ov = document.getElementById("playerOverlay");
+        if (!ov || state.detailStageMode !== "player") return;
+        ov.className = "player-overlay visible passive";
+        ov.innerHTML =
+          '<div class="player-spinner"></div>' +
+          '<div class="player-overlay-title">' + escapeHtml(text || "Загрузка...") + "</div>";
+      }
+
+      function showPlayerTapToPlay() {
+        const ov = document.getElementById("playerOverlay");
+        if (!ov || state.detailStageMode !== "player") return;
+        ov.className = "player-overlay visible";
+        ov.innerHTML =
+          '<button class="primary-btn" id="tapStartVideoBtn" type="button">▶ Нажмите для запуска</button>';
+        const btn = document.getElementById("tapStartVideoBtn");
+        if (btn) {
+          btn.addEventListener("click", function () {
+            hidePlayerOverlay();
+            const v = document.getElementById("videoPlayer");
+            v.play().catch(function () {
+              showPlayerError("Не удалось запустить воспроизведение. Попробуйте открыть в браузере или боте.");
+            });
+          });
+        }
+      }
+
+      function showPlayerError(reasonText) {
+        const ov = document.getElementById("playerOverlay");
+        if (!ov || state.detailStageMode !== "player") return;
+        const urls = getCurrentEpisodeUrls();
+        ov.className = "player-overlay visible";
+        ov.innerHTML =
+          '<div class="player-overlay-title">Плеер не смог воспроизвести видео</div>' +
+          '<div class="player-overlay-sub">' + escapeHtml(reasonText || "Формат файла (MKV / H.265) может не поддерживаться встроенным окном Telegram.") + "</div>" +
+          '<div class="player-overlay-actions">' +
+          '<button class="secondary-btn" id="retryStreamBtn" type="button" style="min-height:40px;padding:0 16px;font-size:13px;">Повторить</button>' +
+          (urls.watchUrl ? '<button class="primary-btn" id="ovWatchBtn" type="button" style="min-height:40px;padding:0 16px;font-size:13px;">В браузере</button>' : "") +
+          (urls.botUrl ? '<button class="secondary-btn" id="ovBotBtn" type="button" style="min-height:40px;padding:0 16px;font-size:13px;">В чате бота</button>' : "") +
+          "</div>";
+        const rBtn = document.getElementById("retryStreamBtn");
+        if (rBtn) {
+          rBtn.addEventListener("click", function () {
+            const v = document.getElementById("videoPlayer");
+            v.removeAttribute("data-src");
+            renderDetail(true);
+          });
+        }
+        const wBtn = document.getElementById("ovWatchBtn");
+        if (wBtn && urls.watchUrl) {
+          wBtn.addEventListener("click", function () {
+            openExternalUrl(urls.watchUrl);
+          });
+        }
+        const bBtn = document.getElementById("ovBotBtn");
+        if (bBtn && urls.botUrl) {
+          bBtn.addEventListener("click", function () {
+            openTelegramUrl(urls.botUrl);
+          });
+        }
+      }
+
+      function openExternalUrl(url) {
+        if (!url) return;
+        if (tg && typeof tg.openLink === "function") {
+          tg.openLink(url);
+        } else {
+          window.open(url, "_blank", "noopener");
+        }
+      }
+
+      function openTelegramUrl(url) {
+        if (!url) return;
+        if (tg && typeof tg.openTelegramLink === "function") {
+          tg.openTelegramLink(url);
+        } else {
+          window.location.href = url;
         }
       }
 
@@ -2591,8 +2866,39 @@
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
 
+      document.getElementById("openWatchBtn").addEventListener("click", function () {
+        const urls = getCurrentEpisodeUrls();
+        if (urls.watchUrl) openExternalUrl(urls.watchUrl);
+      });
+
+      document.getElementById("openInBotBtn").addEventListener("click", function () {
+        const urls = getCurrentEpisodeUrls();
+        if (urls.botUrl) openTelegramUrl(urls.botUrl);
+      });
+
       const videoEl = document.getElementById("videoPlayer");
       let lastSaveTs = 0;
+      videoEl.addEventListener("loadstart", function () {
+        if (state.detailStageMode === "player" && videoEl.getAttribute("data-src")) {
+          showPlayerLoading("Загрузка потока...");
+        }
+      });
+      videoEl.addEventListener("waiting", function () {
+        if (state.detailStageMode === "player" && videoEl.getAttribute("data-src")) {
+          showPlayerLoading("Буферизация...");
+        }
+      });
+      videoEl.addEventListener("canplay", hidePlayerOverlay);
+      videoEl.addEventListener("playing", hidePlayerOverlay);
+      videoEl.addEventListener("error", function () {
+        if (state.detailStageMode !== "player" || !videoEl.getAttribute("data-src")) return;
+        const code = videoEl.error ? videoEl.error.code : 0;
+        let msg = "Формат файла не поддерживается встроенным плеером.";
+        if (code === 2) msg = "Ошибка сети при загрузке потока.";
+        else if (code === 3) msg = "Ошибка декодирования видео.";
+        else if (code === 4) msg = "Формат (MKV / HEVC) или поток не поддерживается этим WebView.";
+        showPlayerError(msg);
+      });
       videoEl.addEventListener("timeupdate", function () {
         const now = Date.now();
         if (now - lastSaveTs > 4000) {
