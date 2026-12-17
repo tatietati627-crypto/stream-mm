@@ -12,13 +12,14 @@ import json
 import html
 import logging
 import asyncio
+import hashlib
 import hmac
 import ipaddress
 import re
 import time
 from datetime import datetime, timezone
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import parse_qsl, quote, urlparse
 
 import aiohttp
 from aiohttp import web
@@ -32,6 +33,10 @@ from telethon.tl.types import (
     InputWebDocument,
     UpdateBotInlineSend,
 )
+try:
+    from telethon.tl.types import KeyboardButtonWebView
+except ImportError:
+    KeyboardButtonWebView = None
 
 from grabber import (
     CATEGORY_TO_TOPIC,
@@ -84,6 +89,7 @@ API_SECRET = os.getenv("API_SECRET", "").strip()
 SITE_WEBHOOK_URL = os.getenv("SITE_WEBHOOK_URL", "").strip()
 SITE_WEBHOOK_SECRET = os.getenv("SITE_WEBHOOK_SECRET", "").strip()
 WEBHOOK_INCLUDE_UNBOUND = os.getenv("WEBHOOK_INCLUDE_UNBOUND", "false").strip().lower() in ("1", "true", "yes")
+MINIAPP_SHORT_NAME = os.getenv("MINIAPP_SHORT_NAME", "films").strip().strip("/")
 
 # Basic Validation
 missing_vars = []
@@ -2008,6 +2014,9 @@ async def handle_inline_query(event):
                         Button.url("▶️ Смотреть в боте", bot_start),
                         Button.url("🌐 Онлайн", stream_kp_url),
                     ]]
+                    miniapp_link = build_miniapp_deep_link(f"kp_{kp_meta.kp_id}")
+                    if miniapp_link:
+                        card_buttons.append([Button.url("📱 Открыть в Mini App", miniapp_link)])
                     use_preview = bool(kp_meta.poster_url)
 
                 INLINE_SELECTION_CACHE[(event.sender_id, res_id)] = {
@@ -2082,6 +2091,10 @@ async def handle_inline_query(event):
                         Button.url("▶️ Смотреть в боте", f"https://t.me/{BOT_USERNAME}?start=v_{storage}_{msg_id}"),
                         Button.url("🌐 Онлайн", watch_url),
                     ]]
+                    start_param = f"kp_{kp_id}" if kp_id else build_stream_token(storage, msg_id)
+                    miniapp_link = build_miniapp_deep_link(start_param)
+                    if miniapp_link:
+                        card_buttons.append([Button.url("📱 Открыть в Mini App", miniapp_link)])
                 else:
                     card_buttons = [[Button.url("🎬 Смотреть", watch_url)]]
                 use_preview = bool(poster_url)
@@ -2199,12 +2212,16 @@ async def handle_start(event):
     if not is_owner(event):
         if event.is_private:
             bot_mention = f"@{BOT_USERNAME}" if BOT_USERNAME else "бота"
+            user_buttons = [
+                [_build_webapp_button("🎬 Открыть кинотеатр", f"{FQDN}/app")],
+                [Button.switch_inline("🔍 Найти фильм", query="", same_peer=True)],
+            ]
             await event.respond(
                 f"🎬 <b>Поиск и просмотр видео</b>\n\n"
-                f"• Введите в любом чате или здесь <code>{html.escape(bot_mention)} название</code> для поиска с постерами и KP ID.\n"
-                f"• Или просто отправьте мне название фильма / <code>kp2213</code>.",
+                f"• Откройте встроенный <b>Mini App кинотеатр</b> кнопкой ниже, чтобы листать каталог и смотреть фильмы прямо в Telegram.\n"
+                f"• Или введите в любом чате или здесь <code>{html.escape(bot_mention)} название</code> / <code>kp2213</code>.",
                 parse_mode="html",
-                buttons=[[Button.switch_inline("🔍 Найти фильм", query="", same_peer=True)]],
+                buttons=user_buttons,
             )
         return
 
@@ -2213,6 +2230,7 @@ async def handle_start(event):
         "Отправьте или перешлите мне видео (до 2–4 ГБ).\n"
         "Я очищу название, присвою ID и выдам короткую ссылку для плеера.\n\n"
         "🛠 **Команды управления:**\n"
+        "• `/app` — открыть встроенный Telegram Mini App кинотеатр\n"
         "• `/grab` + список (названия или `kp2213`) — умный импорт (Кинопоиск API + inline fallback)\n"
         "• `/grab_top [категория] [число]` — массовый импорт из Кинопоиска (напр. `/grab_top 500`, `/grab_top series 200`)\n"
         "• `/grab_inline` + список — классический импорт только через inline-режим\n"
@@ -2234,7 +2252,23 @@ async def handle_start(event):
         "• `/sync_site [dry]` — принудительно отправить весь каталог (с KP ID) на сайт по Webhook\n"
         "• `/health` — проверить состояние бота"
     )
-    await event.respond(welcome_text)
+    await event.respond(
+        welcome_text,
+        buttons=[[_build_webapp_button("🎬 Открыть Mini App кинотеатр", f"{FQDN}/app")]],
+    )
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:app|miniapp)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_app_command(event):
+    """Send Mini App WebView launch button to the user."""
+    if not event.is_private and not is_owner(event):
+        return
+    await event.respond(
+        "🎬 <b>Кинотека в Telegram Mini App</b>\n"
+        "Нажмите кнопку ниже, чтобы открыть каталог и смотреть фильмы/сериалы прямо внутри Telegram.",
+        parse_mode="html",
+        buttons=[[_build_webapp_button("🎬 Открыть кинотеатр", f"{FQDN}/app")]],
+    )
 
 @bot.on(events.NewMessage(pattern=r"^/sync_site(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_sync_site(event):
@@ -4728,6 +4762,132 @@ async def handle_api_title(request):
         headers={"Cache-Control": "no-store"},
     )
 
+def build_miniapp_deep_link(start_param: str = "") -> str:
+    if not BOT_USERNAME or not MINIAPP_SHORT_NAME:
+        return ""
+    base = f"https://t.me/{BOT_USERNAME}/{MINIAPP_SHORT_NAME}"
+    if start_param:
+        return f"{base}?startapp={quote(start_param)}"
+    return base
+
+
+def _build_webapp_button(text: str, url: str):
+    if KeyboardButtonWebView is not None and url.startswith("https://"):
+        try:
+            return KeyboardButtonWebView(text=text, url=url)
+        except Exception:
+            pass
+    return Button.url(text, url)
+
+
+def _verify_telegram_init_data(init_data: str, *, max_age_seconds: int = 7 * 86400) -> dict[str, Any] | None:
+    raw = (init_data or "").strip()
+    if not raw or not BOT_TOKEN:
+        return None
+    try:
+        pairs = parse_qsl(raw, keep_blank_values=True)
+    except Exception:
+        return None
+    data_map: dict[str, str] = {}
+    provided_hash = ""
+    for k, v in pairs:
+        if k == "hash":
+            provided_hash = v
+        else:
+            data_map[k] = v
+    if not provided_hash:
+        return None
+
+    check_lines = "\n".join(f"{k}={data_map[k]}" for k in sorted(data_map.keys()))
+    secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode("utf-8"), hashlib.sha256).digest()
+    expected_hash = hmac.new(secret_key, check_lines.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected_hash.lower(), provided_hash.lower()):
+        return None
+
+    auth_date_raw = data_map.get("auth_date") or ""
+    if auth_date_raw.isdigit() and max_age_seconds > 0:
+        if (time.time() - int(auth_date_raw)) > max_age_seconds:
+            return None
+    return data_map
+
+
+_MINIAPP_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html")
+
+
+async def handle_miniapp(request):
+    """Serve the Telegram Mini App HTML page."""
+    try:
+        with open(_MINIAPP_HTML_PATH, "r", encoding="utf-8") as f:
+            page_html = f.read()
+    except FileNotFoundError:
+        return web.Response(status=404, text="miniapp.html not found")
+
+    return web.Response(
+        status=200,
+        content_type="text/html",
+        charset="utf-8",
+        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        text=page_html,
+    )
+
+
+async def handle_miniapp_catalog(request):
+    """Return live catalog JSON for the Telegram Mini App."""
+    init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
+    if init_data and _verify_telegram_init_data(init_data) is None:
+        return web.json_response({"error": "Invalid Telegram initData"}, status=401)
+
+    try:
+        await asyncio.wait_for(await_startup_sync(), timeout=15.0)
+    except Exception:
+        pass
+
+    q = request.query
+    search_q = (q.get("q") or "").strip().lower()
+    type_filter = (q.get("type") or "").strip() or None
+
+    all_items = _build_site_catalog_items(include_unbound=True, type_filter=type_filter)
+    if search_q:
+        all_items = [
+            it
+            for it in all_items
+            if search_q in f"{it.get('title') or ''} {it.get('year') or ''} {' '.join(it.get('genres') or [])}".lower()
+        ]
+
+    return web.json_response(
+        {
+            "items": all_items,
+            "total": len(all_items),
+            "generated_at": _utc_now_iso(),
+        },
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def _configure_telegram_menu_button() -> None:
+    """Register the persistent Mini App Menu Button in Telegram DM chat."""
+    if not BOT_TOKEN or not FQDN.startswith("https://"):
+        return
+    api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/setChatMenuButton"
+    payload = {
+        "menu_button": {
+            "type": "web_app",
+            "text": "🎬 Кинотека",
+            "web_app": {"url": f"{FQDN}/app"},
+        }
+    }
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(api_url, json=payload, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+                if resp.status == 200:
+                    logger.info(f"Configured Telegram Mini App Menu Button -> {FQDN}/app")
+                else:
+                    body = await resp.text()
+                    logger.warning(f"setChatMenuButton returned {resp.status}: {body[:200]}")
+    except Exception as e:
+        logger.warning(f"Failed configuring Telegram Menu Button: {e}")
+
+
 # ------------------------------------------------------------------------------
 # App Initialization & Unified Event Loop Run
 # ------------------------------------------------------------------------------
@@ -4736,9 +4896,12 @@ def create_app():
     app = web.Application()
     app.router.add_get("/", handle_index)
     app.router.add_get("/health", handle_health)
+    app.router.add_get("/app", handle_miniapp)
+    app.router.add_get("/miniapp", handle_miniapp)
     app.router.add_get("/watch/{message_id}", handle_watch)
     app.router.add_get("/api/catalog", handle_api_catalog)
     app.router.add_get("/api/title/{id}", handle_api_title)
+    app.router.add_get("/api/miniapp/catalog", handle_miniapp_catalog)
     
     # Stream routes (add_get automatically handles HEAD requests in aiohttp)
     app.router.add_get("/stream/{message_id}", handle_stream)
@@ -4772,6 +4935,7 @@ async def main():
     BOT_USERNAME = bot_info.username or ""
     BOT_SELF_ID = bot_info.id
     logger.info(f"Bot connected as @{BOT_USERNAME} ({bot_info.first_name})")
+    await _configure_telegram_menu_button()
 
     if user_client:
         try:
