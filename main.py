@@ -12,6 +12,7 @@ import json
 import html
 import logging
 import asyncio
+import gzip
 import hashlib
 import hmac
 import ipaddress
@@ -457,12 +458,15 @@ def load_catalog() -> dict[str, dict]:
     return result
 
 def save_catalog(catalog: dict[str, dict]) -> None:
+    global _catalog_version
+    _catalog_version += 1
     try:
         with open(CATALOG_FILE, "w", encoding="utf-8") as f:
             json.dump(dict(sorted(catalog.items())), f, ensure_ascii=False, indent=2)
     except Exception as e:
         logger.warning(f"Failed to save {CATALOG_FILE}: {e}")
 
+_catalog_version: int = 0
 CATALOG: dict[str, dict] = load_catalog()
 KP_STREAM_INDEX: dict[int, str] = {}
 _sync_task: asyncio.Task | None = None
@@ -1341,7 +1345,7 @@ async def _sync_single_storage_full(
     target_chat: int,
     max_scan_id: int | None = None,
 ) -> tuple[int, dict[str, dict], set[str], int, bool]:
-    global _forum_topics_scanned
+    global _forum_topics_scanned, _catalog_version
     max_known_id = max(
         [
             mid
@@ -1359,7 +1363,7 @@ async def _sync_single_storage_full(
         + ([max(FORUM_TOPICS.values(), default=0)] if storage == "forum" else [])
         + [0]
     )
-    batch_size = 100
+    batch_size = 200
     current_start = 1
     empty_batches = 0
     indexed_count = 0
@@ -1391,6 +1395,8 @@ async def _sync_single_storage_full(
 
         last_scanned_id = batch_end - 1
         found_in_batch = False
+        batch_entries: dict[str, dict] = {}
+        batch_disabled: set[str] = set()
         for msg in messages:
             if not msg:
                 continue
@@ -1413,19 +1419,27 @@ async def _sync_single_storage_full(
             s_key = make_storage_key(storage, msg.id)
             if DISABLED_MARKER in (msg.raw_text or ""):
                 fresh_disabled.add(s_key)
+                batch_disabled.add(s_key)
 
-            fresh_entries[s_key] = _build_catalog_entry_from_msg(msg, file_name, file_size, storage=storage)
+            entry = _build_catalog_entry_from_msg(msg, file_name, file_size, storage=storage)
+            fresh_entries[s_key] = entry
+            batch_entries[s_key] = entry
             indexed_count += 1
+
+        if batch_entries or batch_disabled:
+            CATALOG.update(batch_entries)
+            DISABLED_IDS.update(batch_disabled)
+            _catalog_version += 1
 
         if found_in_batch:
             empty_batches = 0
         else:
             empty_batches += 1
-            if not max_scan_id and current_start > max_known_id and empty_batches >= 3:
+            if not max_scan_id and current_start > max_known_id and empty_batches >= 2:
                 break
 
         current_start = batch_end
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.03)
 
     if last_scanned_id > 0:
         stale_keys = [
@@ -1440,8 +1454,11 @@ async def _sync_single_storage_full(
         for s_key in stale_keys:
             CATALOG.pop(s_key, None)
             DISABLED_IDS.discard(s_key)
+        if stale_keys:
+            _catalog_version += 1
     CATALOG.update(fresh_entries)
     DISABLED_IDS.update(fresh_disabled)
+    _catalog_version += 1
 
     if storage == "forum" and scan_completed and max_scan_id is None:
         FORUM_TOPICS.clear()
@@ -4812,55 +4829,125 @@ def _verify_telegram_init_data(init_data: str, *, max_age_seconds: int = 7 * 864
 
 
 _MINIAPP_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html")
+_MINIAPP_HTML_CACHE: dict[str, Any] = {"mtime": 0.0, "raw": b"", "gz": b""}
+_MINIAPP_CATALOG_CACHE: dict[str, Any] = {"key": None, "raw": b"", "gz": b""}
 
 
 async def handle_miniapp(request):
-    """Serve the Telegram Mini App HTML page."""
+    """Serve the Telegram Mini App HTML page (cached + gzipped)."""
     try:
-        with open(_MINIAPP_HTML_PATH, "r", encoding="utf-8") as f:
-            page_html = f.read()
+        st = os.stat(_MINIAPP_HTML_PATH)
     except FileNotFoundError:
         return web.Response(status=404, text="miniapp.html not found")
 
+    if st.st_mtime != _MINIAPP_HTML_CACHE["mtime"] or not _MINIAPP_HTML_CACHE["raw"]:
+        with open(_MINIAPP_HTML_PATH, "rb") as f:
+            raw_bytes = f.read()
+        _MINIAPP_HTML_CACHE["mtime"] = st.st_mtime
+        _MINIAPP_HTML_CACHE["raw"] = raw_bytes
+        _MINIAPP_HTML_CACHE["gz"] = gzip.compress(raw_bytes, compresslevel=5)
+
+    accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
+    if "gzip" in accept_enc:
+        return web.Response(
+            status=200,
+            body=_MINIAPP_HTML_CACHE["gz"],
+            content_type="text/html",
+            charset="utf-8",
+            headers={
+                "Content-Encoding": "gzip",
+                "Vary": "Accept-Encoding",
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+            },
+        )
     return web.Response(
         status=200,
+        body=_MINIAPP_HTML_CACHE["raw"],
         content_type="text/html",
         charset="utf-8",
-        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
-        text=page_html,
+        headers={
+            "Vary": "Accept-Encoding",
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+        },
     )
 
 
 async def handle_miniapp_catalog(request):
-    """Return live catalog JSON for the Telegram Mini App."""
+    """Return live catalog JSON for the Telegram Mini App (instant cached + gzipped)."""
     init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
     if init_data and _verify_telegram_init_data(init_data) is None:
         return web.json_response({"error": "Invalid Telegram initData"}, status=401)
 
-    try:
-        await asyncio.wait_for(await_startup_sync(), timeout=15.0)
-    except Exception:
-        pass
+    # Never block 15 seconds if CATALOG already has items; only wait briefly if completely empty at startup.
+    if not CATALOG and _sync_task is not None and not _sync_task.done():
+        for _ in range(25):
+            if CATALOG or _sync_task.done():
+                break
+            await asyncio.sleep(0.1)
 
     q = request.query
     search_q = (q.get("q") or "").strip().lower()
     type_filter = (q.get("type") or "").strip() or None
 
-    all_items = _build_site_catalog_items(include_unbound=True, type_filter=type_filter)
-    if search_q:
-        all_items = [
-            it
-            for it in all_items
-            if search_q in f"{it.get('title') or ''} {it.get('year') or ''} {' '.join(it.get('genres') or [])}".lower()
-        ]
+    cache_key = (_catalog_version, len(CATALOG), len(DISABLED_IDS))
+    if not search_q and not type_filter:
+        if _MINIAPP_CATALOG_CACHE["key"] != cache_key or not _MINIAPP_CATALOG_CACHE["raw"]:
+            all_items = _build_site_catalog_items(include_unbound=True)
+            payload_bytes = json.dumps(
+                {
+                    "items": all_items,
+                    "total": len(all_items),
+                    "generated_at": _utc_now_iso(),
+                },
+                ensure_ascii=False,
+                separators=(",", ":"),
+            ).encode("utf-8")
+            _MINIAPP_CATALOG_CACHE["key"] = cache_key
+            _MINIAPP_CATALOG_CACHE["raw"] = payload_bytes
+            _MINIAPP_CATALOG_CACHE["gz"] = gzip.compress(payload_bytes, compresslevel=5)
+        raw_bytes = _MINIAPP_CATALOG_CACHE["raw"]
+        gz_bytes = _MINIAPP_CATALOG_CACHE["gz"]
+    else:
+        all_items = _build_site_catalog_items(include_unbound=True, type_filter=type_filter)
+        if search_q:
+            all_items = [
+                it
+                for it in all_items
+                if search_q in f"{it.get('title') or ''} {it.get('year') or ''} {' '.join(it.get('genres') or [])}".lower()
+            ]
+        raw_bytes = json.dumps(
+            {
+                "items": all_items,
+                "total": len(all_items),
+                "generated_at": _utc_now_iso(),
+            },
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        gz_bytes = None
 
-    return web.json_response(
-        {
-            "items": all_items,
-            "total": len(all_items),
-            "generated_at": _utc_now_iso(),
+    accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
+    if gz_bytes is not None and "gzip" in accept_enc:
+        return web.Response(
+            status=200,
+            body=gz_bytes,
+            content_type="application/json",
+            charset="utf-8",
+            headers={
+                "Content-Encoding": "gzip",
+                "Vary": "Accept-Encoding",
+                "Cache-Control": "no-store",
+            },
+        )
+    return web.Response(
+        status=200,
+        body=raw_bytes,
+        content_type="application/json",
+        charset="utf-8",
+        headers={
+            "Vary": "Accept-Encoding",
+            "Cache-Control": "no-store",
         },
-        headers={"Cache-Control": "no-store"},
     )
 
 
