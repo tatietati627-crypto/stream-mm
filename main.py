@@ -6282,13 +6282,67 @@ async def handle_watch(request):
     initial_video_src = intro_stream_url or stream_url
     intro_script = f"""  <script>
     (function () {{
+      var box = document.getElementById("watchPlayerBox");
       var v = document.getElementById("watchVideo");
       var badge = document.getElementById("watchIntroBadge");
       var skipBtn = document.getElementById("watchSkipIntroBtn");
+      var fsBtn = document.getElementById("watchFsBtn");
+      var zoomBtn = document.getElementById("watchZoomBtn");
       if (!v) return;
       var mainSrc = {json.dumps(stream_url)};
       var hasIntro = {json.dumps(bool(intro_stream_url))};
       var playingIntro = hasIntro;
+      var zoomed = false;
+      function syncFsBtns() {{
+        var isFs = Boolean((box && box.classList.contains("pseudo-fs")) || document.fullscreenElement || document.webkitFullscreenElement);
+        if (fsBtn) {{
+          fsBtn.classList.toggle("active", isFs);
+          fsBtn.textContent = isFs ? "Свернуть" : "На весь экран";
+        }}
+        if (zoomBtn) {{
+          zoomBtn.classList.toggle("active", zoomed);
+          zoomBtn.textContent = zoomed ? "Обычный" : "Масштаб";
+        }}
+        if (box) box.classList.toggle("zoomed", zoomed);
+      }}
+      function exitFs() {{
+        if (box) box.classList.remove("pseudo-fs");
+        try {{
+          if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {{}});
+          else if (document.webkitFullscreenElement && document.webkitExitFullscreen) document.webkitExitFullscreen();
+        }} catch (e) {{}}
+        syncFsBtns();
+      }}
+      function enterFs() {{
+        if (!box) return;
+        var reqFs = box.requestFullscreen || box.webkitRequestFullscreen || box.mozRequestFullScreen || box.msRequestFullscreen;
+        if (reqFs && document.fullscreenEnabled !== false) {{
+          try {{
+            var r = reqFs.call(box);
+            if (r && typeof r.then === "function") {{
+              r.then(syncFsBtns).catch(function () {{
+                box.classList.add("pseudo-fs");
+                syncFsBtns();
+              }});
+              return;
+            }}
+            syncFsBtns();
+            return;
+          }} catch (e) {{}}
+        }}
+        box.classList.add("pseudo-fs");
+        syncFsBtns();
+      }}
+      if (fsBtn) fsBtn.addEventListener("click", function () {{
+        var isFs = Boolean((box && box.classList.contains("pseudo-fs")) || document.fullscreenElement || document.webkitFullscreenElement);
+        if (isFs) exitFs(); else enterFs();
+      }});
+      if (zoomBtn) zoomBtn.addEventListener("click", function () {{
+        zoomed = !zoomed;
+        syncFsBtns();
+      }});
+      document.addEventListener("fullscreenchange", syncFsBtns);
+      document.addEventListener("webkitfullscreenchange", syncFsBtns);
       function switchToMovie() {{
         if (!playingIntro) return;
         playingIntro = false;
@@ -6333,18 +6387,24 @@ async def handle_watch(request):
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
     body {{ background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }}
     .wrap {{ width: 100%; max-width: 980px; }}
-    .watch-head {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }}
-    .watch-logo {{ height: 74px; width: auto; max-width: 270px; object-fit: contain; object-position: left center; display: block; }}
-    @media (min-width: 720px) {{ .watch-logo {{ height: 90px; max-width: 340px; }} }}
+    .watch-head {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }}
+    .watch-logo {{ height: 48px; width: auto; max-width: 195px; transform: scale(1.14); transform-origin: left center; object-fit: contain; object-position: left center; display: block; }}
+    @media (min-width: 720px) {{ .watch-logo {{ height: 52px; max-width: 215px; }} }}
     .logo-light {{ display: none; }}
     .watch-actions {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
     .watch-btn {{ display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 0 14px; border-radius: 999px; background: var(--card); border: 1px solid var(--hairline); color: var(--text); text-decoration: none; font-size: 13px; font-weight: 600; }}
     .watch-btn.primary {{ background: var(--accent); border-color: var(--accent); color: #ffffff; }}
     h1 {{ font-size: 18px; font-weight: 700; margin-bottom: 6px; line-height: 1.35; color: var(--text); }}
     .meta {{ font-size: 13px; color: var(--hint); margin-bottom: 14px; }}
-    .player-box {{ position: relative; width: 100%; }}
-    video {{ width: 100%; max-height: 78vh; background: #000; border-radius: 18px; border: 1px solid var(--hairline); outline: none; display: block; }}
-    .intro-badge {{ display: none; position: absolute; top: 14px; left: 14px; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; background: rgba(16, 16, 20, 0.78); border: 1px solid rgba(255, 255, 255, 0.14); font-size: 12px; font-weight: 700; color: #f5f5f7; pointer-events: none; }}
+    .player-box {{ position: relative; width: 100%; border-radius: 22px; overflow: hidden; background: #000; border: 1px solid var(--hairline); }}
+    .player-box.pseudo-fs {{ position: fixed; inset: 0; width: 100vw; height: 100dvh; border-radius: 0; border: none; z-index: 9999; }}
+    video {{ width: 100%; max-height: 78vh; background: #000; object-fit: contain; outline: none; display: block; }}
+    .player-box.pseudo-fs video, .player-box:fullscreen video {{ height: 100%; max-height: none; }}
+    .player-box.zoomed video {{ object-fit: cover; }}
+    .watch-top-ctrls {{ position: absolute; top: 10px; right: 10px; z-index: 6; display: flex; gap: 6px; }}
+    .watch-ctrl-pill {{ min-height: 34px; padding: 0 11px; border-radius: 999px; background: rgba(16, 16, 20, 0.78); border: 1px solid rgba(255, 255, 255, 0.2); color: #fff; font-size: 11.5px; font-weight: 700; cursor: pointer; }}
+    .watch-ctrl-pill.active {{ background: var(--accent); border-color: var(--accent); }}
+    .intro-badge {{ display: none; position: absolute; top: 12px; left: 12px; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; background: rgba(16, 16, 20, 0.78); border: 1px solid rgba(255, 255, 255, 0.14); font-size: 12px; font-weight: 700; color: #f5f5f7; pointer-events: none; }}
     .intro-badge::before {{ content: ""; width: 7px; height: 7px; border-radius: 999px; background: var(--accent); }}
     .skip-intro-btn {{ display: none; position: absolute; right: 14px; bottom: 54px; align-items: center; justify-content: center; min-height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(20, 20, 23, 0.86); border: 1px solid rgba(255, 255, 255, 0.22); color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; }}
     .skip-intro-btn:hover {{ background: var(--accent); border-color: var(--accent); }}
@@ -6364,8 +6424,12 @@ async def handle_watch(request):
     </div>
     <h1>{html.escape(title)}</h1>
     <div class="meta">{html.escape(meta_text)}</div>
-    <div class="player-box">
-      <video id="watchVideo" src="{html.escape(initial_video_src)}" controls playsinline autoplay preload="metadata"></video>
+    <div class="player-box" id="watchPlayerBox">
+      <video id="watchVideo" src="{html.escape(initial_video_src)}" controls playsinline webkit-playsinline x5-playsinline="true" x5-video-player-type="h5-page" x5-video-player-fullscreen="true" autoplay preload="metadata"></video>
+      <div class="watch-top-ctrls">
+        <button class="watch-ctrl-pill" id="watchZoomBtn" type="button">Масштаб</button>
+        <button class="watch-ctrl-pill" id="watchFsBtn" type="button">На весь экран</button>
+      </div>
       <div class="intro-badge" id="watchIntroBadge">Kino+ · Заставка</div>
       <button class="skip-intro-btn" id="watchSkipIntroBtn" type="button">Пропустить заставку ›</button>
     </div>

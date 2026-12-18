@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>Kino+</title>
   <meta name="theme-color" content="#000000" id="themeColorMeta" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -80,6 +80,7 @@
     button, input, select {
       font: inherit;
       color: inherit;
+      touch-action: manipulation;
     }
 
     a {
@@ -148,7 +149,7 @@
       padding-bottom: calc(70px + var(--safe-bottom));
     }
 
-    /* Sticky Top App Bar */
+    /* Sticky Top App Bar (compact height, crisp prominent logo) */
     .top-bar {
       position: sticky;
       top: 0;
@@ -157,7 +158,7 @@
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--hairline);
-      padding: calc(3px + var(--safe-top)) 16px 3px;
+      padding: calc(4px + var(--safe-top)) 16px 4px;
     }
 
     .top-bar-inner {
@@ -167,21 +168,27 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      min-height: 60px;
+      min-height: 44px;
+      height: 44px;
     }
 
     .brand-logo-link {
       display: inline-flex;
       align-items: center;
       flex-shrink: 0;
-      min-height: 60px;
+      height: 44px;
+      min-height: 44px;
+      overflow: visible;
       cursor: pointer;
     }
 
     .brand-logo {
-      height: 74px;
+      height: 50px;
       width: auto;
-      max-width: 270px;
+      max-width: 195px;
+      margin: -3px 0;
+      transform: scale(1.16);
+      transform-origin: left center;
       object-fit: contain;
       object-position: left center;
       display: block;
@@ -190,11 +197,14 @@
     @media (min-width: 720px) {
       .top-bar-inner,
       .brand-logo-link {
-        min-height: 70px;
+        min-height: 48px;
+        height: 48px;
       }
       .brand-logo {
-        height: 90px;
-        max-width: 340px;
+        height: 54px;
+        max-width: 220px;
+        margin: -3px 0;
+        transform: scale(1.18);
       }
     }
 
@@ -916,12 +926,12 @@
     .poster-preview-stage {
       position: relative;
       overflow: hidden;
-      border-radius: 24px;
+      border-radius: 26px;
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      padding: 18px;
-      margin-bottom: 16px;
-      animation: cardReveal 280ms var(--ease-out) both;
+      padding: 16px;
+      margin-bottom: 12px;
+      animation: cardReveal 320ms var(--ease-out) both;
     }
 
     .poster-preview-bg {
@@ -938,22 +948,22 @@
       position: relative;
       z-index: 1;
       display: grid;
-      grid-template-columns: 128px 1fr;
-      gap: 16px;
+      grid-template-columns: 118px 1fr;
+      gap: 14px;
       align-items: start;
     }
 
     @media (max-width: 390px) {
       .poster-preview-inner {
-        grid-template-columns: 108px 1fr;
+        grid-template-columns: 102px 1fr;
         gap: 12px;
       }
     }
 
     @media (min-width: 720px) {
       .poster-preview-inner {
-        grid-template-columns: 190px 1fr;
-        gap: 24px;
+        grid-template-columns: 174px 1fr;
+        gap: 22px;
       }
     }
 
@@ -963,12 +973,12 @@
       width: 100%;
       aspect-ratio: 2 / 3;
       height: auto;
-      border-radius: 16px;
+      border-radius: 18px;
       overflow: hidden;
       background: var(--tg-theme-bg-color);
       border: 1px solid var(--hairline-strong);
       box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
-      animation: playerReveal 300ms var(--ease-out) both;
+      animation: playerReveal 320ms var(--ease-out) both;
       flex-shrink: 0;
     }
 
@@ -977,7 +987,7 @@
     }
 
     .detail-title {
-      font-size: 20px;
+      font-size: 19px;
       font-weight: 800;
       line-height: 1.22;
       margin: 0 0 4px;
@@ -987,13 +997,13 @@
     .detail-orig-title {
       font-size: 12.5px;
       color: var(--tg-theme-hint-color);
-      margin: 0 0 7px;
+      margin: 0 0 6px;
     }
 
     .detail-meta {
       font-size: 12.5px;
       color: var(--tg-theme-hint-color);
-      margin-bottom: 11px;
+      margin-bottom: 12px;
       font-variant-numeric: tabular-nums;
     }
 
@@ -1001,8 +1011,9 @@
     .primary-facts-row {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 7px;
-      margin-bottom: 8px;
+      gap: 8px;
+      margin-bottom: 12px;
+      animation: cardReveal 340ms var(--ease-out) 40ms both;
     }
 
     .primary-fact-btn {
@@ -1011,15 +1022,15 @@
       align-items: center;
       justify-content: center;
       text-align: center;
-      min-height: 46px;
-      padding: 6px 8px;
-      border-radius: 18px;
+      min-height: 48px;
+      padding: 7px 10px;
+      border-radius: 20px;
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
       color: var(--tg-theme-text-color);
       cursor: pointer;
       min-width: 0;
-      transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+      transition: transform 160ms var(--ease-out), border-color 180ms var(--ease-out), background-color 180ms var(--ease-out);
     }
 
     .primary-fact-btn:active {
@@ -1066,11 +1077,110 @@
       color: var(--tg-theme-link-color);
     }
 
+    /* Smooth Collapsible Extra Info Drawer */
+    .details-toggle-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 48px;
+      padding: 10px 16px;
+      margin-top: 12px;
+      border-radius: 22px;
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      color: var(--tg-theme-text-color);
+      cursor: pointer;
+      text-align: left;
+      transition: transform 160ms var(--ease-out), border-color 180ms var(--ease-out), background-color 180ms var(--ease-out);
+      animation: cardReveal 360ms var(--ease-out) 90ms both;
+    }
+
+    .details-toggle-btn:active {
+      transform: scale(0.985);
+    }
+
+    .details-toggle-left {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .details-toggle-title {
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.25;
+      color: var(--tg-theme-text-color);
+    }
+
+    .details-toggle-sub {
+      font-size: 11.5px;
+      color: var(--tg-theme-hint-color);
+      margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .details-toggle-chevron {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--tg-theme-hint-color);
+      flex-shrink: 0;
+      transition: transform 300ms var(--ease-out), color 200ms var(--ease-out), background-color 200ms var(--ease-out);
+    }
+
+    .details-toggle-btn.open .details-toggle-chevron {
+      transform: rotate(180deg);
+      color: var(--tg-theme-button-color);
+    }
+
+    .details-collapse {
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: grid-template-rows 360ms var(--ease-out), opacity 260ms var(--ease-out), transform 320ms var(--ease-out);
+      pointer-events: none;
+    }
+
+    .details-collapse.open {
+      grid-template-rows: 1fr;
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+
+    .details-collapse-inner {
+      overflow: hidden;
+      min-height: 0;
+      padding-top: 0;
+      transition: padding-top 340ms var(--ease-out);
+    }
+
+    .details-collapse.open .details-collapse-inner {
+      padding-top: 12px;
+    }
+
+    .extra-meta-card {
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      border-radius: 22px;
+      padding: 13px 15px;
+      margin-bottom: 12px;
+    }
+
     /* Info Facts Grid (Compact Well-Rounded Metadata Badges) */
     .info-facts-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 7px;
+      gap: 8px;
       margin-bottom: 12px;
     }
 
@@ -1095,13 +1205,13 @@
     .info-fact {
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      border-radius: 18px;
-      padding: 7px 10px;
+      border-radius: 20px;
+      padding: 8px 11px;
       min-width: 0;
       display: flex;
       flex-direction: column;
       justify-content: center;
-      min-height: 44px;
+      min-height: 46px;
     }
 
     .info-fact.clickable {
@@ -1145,12 +1255,16 @@
 
     /* Video Player Stage (revealed smoothly when user presses Смотреть / picks an episode) */
     @keyframes playerFadeOnly {
-      from { opacity: 0; }
-      to { opacity: 1; }
+      from { opacity: 0; transform: scale(0.985); }
+      to { opacity: 1; transform: scale(1); }
     }
 
     @keyframes spin {
       to { transform: rotate(360deg); }
+    }
+
+    body.player-fs-lock {
+      overflow: hidden !important;
     }
 
     .player-stage {
@@ -1160,15 +1274,30 @@
       aspect-ratio: 16 / 9;
       max-height: 70vh;
       background: #000000;
-      border-radius: 22px;
+      border-radius: 24px;
       overflow: hidden;
       border: 1px solid var(--hairline);
-      margin-bottom: 10px;
+      margin-bottom: 12px;
     }
 
     .player-stage.active {
       display: block;
-      animation: playerFadeOnly 220ms var(--ease-out) both;
+      animation: playerFadeOnly 280ms var(--ease-out) both;
+    }
+
+    .player-stage.pseudo-fullscreen {
+      position: fixed !important;
+      inset: 0 !important;
+      width: 100vw !important;
+      height: 100vh !important;
+      height: 100dvh !important;
+      max-height: none !important;
+      aspect-ratio: auto !important;
+      border-radius: 0 !important;
+      border: none !important;
+      margin: 0 !important;
+      z-index: 9999 !important;
+      background: #000000 !important;
     }
 
     .player-stage video {
@@ -1176,7 +1305,63 @@
       height: 100%;
       display: block;
       background: #000000;
+      object-fit: contain;
       outline: none;
+      transition: transform 220ms var(--ease-out);
+    }
+
+    .player-stage.pseudo-fullscreen video,
+    .player-stage:fullscreen video,
+    .player-stage:-webkit-full-screen video {
+      width: 100%;
+      height: 100%;
+      max-height: none;
+    }
+
+    .player-stage.video-zoomed video {
+      object-fit: cover !important;
+    }
+
+    .player-top-controls {
+      position: absolute;
+      top: calc(10px + var(--safe-top));
+      right: 10px;
+      z-index: 7;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .player-stage:not(.pseudo-fullscreen) .player-top-controls {
+      top: 10px;
+    }
+
+    .player-ctrl-pill {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      min-height: 34px;
+      padding: 0 11px;
+      border-radius: 999px;
+      background: rgba(16, 16, 20, 0.76);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #ffffff;
+      font-size: 11.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+    }
+
+    .player-ctrl-pill:active {
+      transform: scale(0.94);
+    }
+
+    .player-ctrl-pill.active {
+      background: var(--tg-theme-button-color);
+      border-color: var(--tg-theme-button-color);
     }
 
     .player-overlay {
@@ -1414,12 +1599,13 @@
     .detail-desc-card {
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      border-radius: 22px;
-      padding: 13px 14px;
+      border-radius: 24px;
+      padding: 15px 16px;
+      animation: cardReveal 360ms var(--ease-out) 65ms both;
     }
 
     .detail-genres-line {
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       color: var(--tg-theme-link-color);
       margin: 0 0 8px;
@@ -1441,20 +1627,19 @@
     }
 
     .detail-desc {
-      font-size: 14px;
-      line-height: 1.6;
+      font-size: 13.5px;
+      line-height: 1.58;
       color: var(--tg-theme-hint-color);
       margin: 0;
     }
 
     /* Cast / Actors Strip */
     .cast-section {
-      margin-top: 12px;
+      margin-top: 0;
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      border-radius: 22px;
-      padding: 13px 14px 12px;
-      animation: cardReveal 260ms var(--ease-out) both;
+      border-radius: 24px;
+      padding: 14px 15px;
     }
 
     .cast-head {
@@ -1569,8 +1754,9 @@
     .episodes-panel {
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      border-radius: 22px;
-      padding: 13px 14px;
+      border-radius: 24px;
+      padding: 15px 16px;
+      animation: cardReveal 360ms var(--ease-out) 80ms both;
     }
 
     .episodes-panel-title {
@@ -2088,8 +2274,7 @@
               <div class="detail-actions">
                 <button class="primary-btn" id="playNowBtn" type="button">Смотреть</button>
                 <button class="secondary-btn" id="nextEpBtn" type="button" style="display:none;">Следующая серия</button>
-                <button class="secondary-btn" id="openSiteHeroBtn" type="button" style="display:none;">Открыть в браузере</button>
-                <button class="secondary-btn" id="trailerBtn" type="button" style="display:none;">Трейлер</button>
+                <button class="secondary-btn" id="openSiteHeroBtn" type="button" style="display:none;">В браузере</button>
               </div>
             </div>
           </div>
@@ -2103,8 +2288,14 @@
             playsinline
             webkit-playsinline
             x5-playsinline="true"
+            x5-video-player-type="h5-page"
+            x5-video-player-fullscreen="true"
             preload="auto"
           ></video>
+          <div class="player-top-controls" id="playerTopControls">
+            <button class="player-ctrl-pill" id="playerZoomBtn" type="button" aria-label="Масштаб видео">Масштаб</button>
+            <button class="player-ctrl-pill" id="playerFullscreenBtn" type="button" aria-label="На весь экран">На весь экран</button>
+          </div>
           <div class="player-intro-badge" id="playerIntroBadge">Kino+ · Заставка</div>
           <button class="skip-intro-btn" id="skipIntroBtn" type="button">Пропустить заставку ›</button>
           <div class="player-overlay" id="playerOverlay"></div>
@@ -2120,14 +2311,9 @@
         <!-- Primary 3-Button Row: Rating · KP ID · Our ID -->
         <div class="primary-facts-row" id="primaryFactsRow"></div>
 
-        <!-- Secondary Metadata Facts (IMDb, TMDB, Rotten Tomatoes, Age, Director, Runtime, Size) -->
-        <div class="info-facts-grid" id="infoFactsGrid"></div>
-
         <div class="detail-layout">
           <div class="detail-desc-card">
             <div class="detail-genres-line" id="detailGenresLine" style="display:none;"></div>
-            <div class="detail-tagline" id="detailTagline" style="display:none;"></div>
-            <div class="detail-credits-line" id="detailCreditsLine" style="display:none;"></div>
             <p class="detail-desc" id="detailDesc"></p>
           </div>
 
@@ -2139,13 +2325,40 @@
           </div>
         </div>
 
-        <section class="cast-section" id="castSection" style="display:none;">
-          <div class="cast-head">
-            <h3 class="cast-title">Актёры и создатели</h3>
-            <span class="cast-sub" id="castSub">Нажмите на актёра для поиска</span>
+        <!-- Collapsible Secondary Info (Ratings, IDs, Director, Tagline, Cast) -->
+        <button class="details-toggle-btn" id="detailsToggleBtn" type="button" aria-expanded="false">
+          <span class="details-toggle-left">
+            <span class="details-toggle-title" id="detailsToggleTitle">Подробнее о фильме</span>
+            <span class="details-toggle-sub" id="detailsToggleSub">Рейтинги · ID · Актёры</span>
+          </span>
+          <span class="details-toggle-chevron" aria-hidden="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9"></polyline>
+            </svg>
+          </span>
+        </button>
+
+        <div class="details-collapse" id="detailsCollapse">
+          <div class="details-collapse-inner">
+            <div class="info-facts-grid" id="infoFactsGrid"></div>
+
+            <div class="extra-meta-card" id="extraMetaCard" style="display:none;">
+              <div class="detail-tagline" id="detailTagline" style="display:none;"></div>
+              <div class="detail-credits-line" id="detailCreditsLine" style="display:none;"></div>
+              <div style="margin-top:8px;display:none;" id="trailerBtnWrap">
+                <button class="secondary-btn" id="trailerBtn" type="button" style="min-height:40px;padding:0 16px;font-size:13px;">Смотреть трейлер</button>
+              </div>
+            </div>
+
+            <section class="cast-section" id="castSection" style="display:none;">
+              <div class="cast-head">
+                <h3 class="cast-title">Актёры и создатели</h3>
+                <span class="cast-sub" id="castSub">Нажмите на актёра для поиска</span>
+              </div>
+              <div class="cast-scroller" id="castScroller"></div>
+            </section>
           </div>
-          <div class="cast-scroller" id="castScroller"></div>
-        </section>
+        </div>
       </section>
     </main>
 
@@ -2410,6 +2623,8 @@
         visibleCount: PAGE_SIZE,
         selectedItem: null,
         detailStageMode: "preview", // "preview" (Poster + Info first) | "player"
+        detailsExpanded: false,
+        playerZoomed: false,
         selectedSeasonIdx: 0,
         selectedEpisodeIdx: 0,
         deepLinkHandled: false,
@@ -3024,11 +3239,117 @@
         }
       }
 
+      function setDetailsExpanded(expanded) {
+        state.detailsExpanded = Boolean(expanded);
+        const btn = document.getElementById("detailsToggleBtn");
+        const box = document.getElementById("detailsCollapse");
+        const titleEl = document.getElementById("detailsToggleTitle");
+        if (btn) {
+          btn.classList.toggle("open", state.detailsExpanded);
+          btn.setAttribute("aria-expanded", state.detailsExpanded ? "true" : "false");
+        }
+        if (box) {
+          box.classList.toggle("open", state.detailsExpanded);
+        }
+        if (titleEl) {
+          titleEl.textContent = state.detailsExpanded ? "Скрыть подробности" : "Подробнее о фильме";
+        }
+      }
+
+      function isPlayerFullscreenActive() {
+        const stage = document.getElementById("playerStage");
+        const fsEl = document.fullscreenElement || document.webkitFullscreenElement || null;
+        return Boolean((stage && stage.classList.contains("pseudo-fullscreen")) || (fsEl && stage && (fsEl === stage || fsEl === document.getElementById("videoPlayer"))));
+      }
+
+      function syncPlayerControlButtons() {
+        const stage = document.getElementById("playerStage");
+        const fsBtn = document.getElementById("playerFullscreenBtn");
+        const zoomBtn = document.getElementById("playerZoomBtn");
+        const isFs = isPlayerFullscreenActive();
+        if (fsBtn) {
+          fsBtn.classList.toggle("active", isFs);
+          fsBtn.textContent = isFs ? "Свернуть" : "На весь экран";
+        }
+        if (zoomBtn) {
+          zoomBtn.classList.toggle("active", state.playerZoomed);
+          zoomBtn.textContent = state.playerZoomed ? "Обычный" : "Масштаб";
+        }
+        if (stage) {
+          stage.classList.toggle("video-zoomed", state.playerZoomed);
+        }
+      }
+
+      function exitPlayerFullscreen() {
+        const stage = document.getElementById("playerStage");
+        if (stage) stage.classList.remove("pseudo-fullscreen");
+        document.body.classList.remove("player-fs-lock");
+        try {
+          if (document.fullscreenElement && document.exitFullscreen) {
+            document.exitFullscreen().catch(function () {});
+          } else if (document.webkitFullscreenElement && document.webkitExitFullscreen) {
+            document.webkitExitFullscreen();
+          }
+        } catch (e) {}
+        try {
+          if (screen.orientation && typeof screen.orientation.unlock === "function") {
+            screen.orientation.unlock();
+          }
+        } catch (e) {}
+        syncPlayerControlButtons();
+      }
+
+      function enterPlayerFullscreen() {
+        const stage = document.getElementById("playerStage");
+        const video = document.getElementById("videoPlayer");
+        if (!stage) return;
+        if (tg && typeof tg.expand === "function") {
+          try { tg.expand(); } catch (e) {}
+        }
+        // Try native container fullscreen first (desktop & Android browsers);
+        // fall back cleanly to CSS fixed pseudo-fullscreen when Android WebView / Telegram blocks it!
+        const reqFs = stage.requestFullscreen || stage.webkitRequestFullscreen || stage.mozRequestFullScreen || stage.msRequestFullscreen;
+        if (reqFs && document.fullscreenEnabled !== false) {
+          try {
+            const res = reqFs.call(stage);
+            if (res && typeof res.then === "function") {
+              res.then(function () {
+                try {
+                  if (screen.orientation && typeof screen.orientation.lock === "function") {
+                    screen.orientation.lock("landscape").catch(function () {});
+                  }
+                } catch (e) {}
+                syncPlayerControlButtons();
+              }).catch(function () {
+                stage.classList.add("pseudo-fullscreen");
+                document.body.classList.add("player-fs-lock");
+                syncPlayerControlButtons();
+              });
+              return;
+            }
+            syncPlayerControlButtons();
+            return;
+          } catch (e) {}
+        }
+        if (video && typeof video.webkitEnterFullscreen === "function" && /iP(hone|ad|od)/i.test(navigator.userAgent)) {
+          try {
+            video.webkitEnterFullscreen();
+            return;
+          } catch (e) {}
+        }
+        stage.classList.add("pseudo-fullscreen");
+        document.body.classList.add("player-fs-lock");
+        syncPlayerControlButtons();
+      }
+
       function openDetail(item, opts) {
         haptic("light");
         state.selectedItem = item;
         // Show Poster + Info FIRST by default; only jump straight to player if explicitly requested
         state.detailStageMode = (opts && opts.autoplay) ? "player" : "preview";
+        setDetailsExpanded(false);
+        state.playerZoomed = false;
+        exitPlayerFullscreen();
 
         const prog = state.progressMap[item.bot_id];
         let sIdx = 0;
@@ -3241,6 +3562,9 @@
       }
 
       function closeDetail() {
+        exitPlayerFullscreen();
+        state.playerZoomed = false;
+        syncPlayerControlButtons();
         const video = document.getElementById("videoPlayer");
         savePlaybackProgress();
         clearIntroPlaybackState();
@@ -3254,6 +3578,7 @@
 
         state.selectedItem = null;
         state.detailStageMode = "preview";
+        setDetailsExpanded(false);
         document.getElementById("detailView").classList.remove("active");
         document.getElementById("catalogView").classList.remove("hidden");
 
@@ -3310,8 +3635,13 @@
         document.getElementById("detailMeta").textContent = itemMetaLine(item, false);
 
         const trailerBtn = document.getElementById("trailerBtn");
+        const trailerBtnWrap = document.getElementById("trailerBtnWrap");
+        const hasTrailer = Boolean(item.trailer_url);
         if (trailerBtn) {
-          trailerBtn.style.display = item.trailer_url ? "inline-flex" : "none";
+          trailerBtn.style.display = hasTrailer ? "inline-flex" : "none";
+        }
+        if (trailerBtnWrap) {
+          trailerBtnWrap.style.display = hasTrailer ? "block" : "none";
         }
 
         const genresLine = document.getElementById("detailGenresLine");
@@ -3323,16 +3653,19 @@
         }
 
         const taglineEl = document.getElementById("detailTagline");
+        let hasTagline = false;
         if (taglineEl) {
           if (item.tagline) {
             taglineEl.textContent = "«" + item.tagline + "»";
             taglineEl.style.display = "block";
+            hasTagline = true;
           } else {
             taglineEl.style.display = "none";
           }
         }
 
         const creditsEl = document.getElementById("detailCreditsLine");
+        let hasCredits = false;
         if (creditsEl) {
           const creditParts = [];
           if (item.director) creditParts.push("Режиссёр: " + item.director);
@@ -3340,9 +3673,15 @@
           if (creditParts.length) {
             creditsEl.textContent = creditParts.join(" · ");
             creditsEl.style.display = "block";
+            hasCredits = true;
           } else {
             creditsEl.style.display = "none";
           }
+        }
+
+        const extraMetaCard = document.getElementById("extraMetaCard");
+        if (extraMetaCard) {
+          extraMetaCard.style.display = (hasTagline || hasCredits || hasTrailer) ? "block" : "none";
         }
 
         document.getElementById("detailDesc").textContent =
@@ -3505,6 +3844,17 @@
         });
 
         renderCastSection(item);
+
+        const subParts = [];
+        if (typeof item.rating_imdb === "number" || typeof item.rating_tmdb === "number") subParts.push("Рейтинги");
+        if (item.imdb_id || item.tmdb_id) subParts.push("ID");
+        if (Array.isArray(item.cast) && item.cast.length) subParts.push("Актёры (" + item.cast.length + ")");
+        else subParts.push("Актёры");
+        if (item.director) subParts.push("Создатели");
+        const detailsSub = document.getElementById("detailsToggleSub");
+        if (detailsSub) {
+          detailsSub.textContent = subParts.slice(0, 4).join(" · ");
+        }
 
         if (isSeriesView) {
           seasonTabs.innerHTML = "";
@@ -4201,17 +4551,30 @@
         });
       });
 
-      document.getElementById("backBtn").addEventListener("click", closeDetail);
+      document.getElementById("backBtn").addEventListener("click", function () {
+        if (isPlayerFullscreenActive()) {
+          exitPlayerFullscreen();
+          return;
+        }
+        closeDetail();
+      });
 
       if (tg && tg.BackButton) {
         try {
-          tg.BackButton.onClick(closeDetail);
+          tg.BackButton.onClick(function () {
+            if (isPlayerFullscreenActive()) {
+              exitPlayerFullscreen();
+              return;
+            }
+            closeDetail();
+          });
         } catch (e) {}
       }
 
       document.getElementById("togglePosterModeBtn").addEventListener("click", function () {
         if (!state.selectedItem) return;
         haptic("light");
+        exitPlayerFullscreen();
         const video = document.getElementById("videoPlayer");
         savePlaybackProgress();
         clearIntroPlaybackState();
@@ -4220,6 +4583,41 @@
         renderDetail(false);
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
+
+      const detailsToggleBtn = document.getElementById("detailsToggleBtn");
+      if (detailsToggleBtn) {
+        detailsToggleBtn.addEventListener("click", function () {
+          haptic("light");
+          setDetailsExpanded(!state.detailsExpanded);
+        });
+      }
+
+      const playerFsBtn = document.getElementById("playerFullscreenBtn");
+      if (playerFsBtn) {
+        playerFsBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          haptic("light");
+          if (isPlayerFullscreenActive()) {
+            exitPlayerFullscreen();
+          } else {
+            enterPlayerFullscreen();
+          }
+        });
+      }
+
+      const playerZoomBtn = document.getElementById("playerZoomBtn");
+      if (playerZoomBtn) {
+        playerZoomBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          haptic("light");
+          state.playerZoomed = !state.playerZoomed;
+          syncPlayerControlButtons();
+          showToast(state.playerZoomed ? "Видео растянуто на экран" : "Исходный масштаб");
+        });
+      }
+
+      document.addEventListener("fullscreenchange", syncPlayerControlButtons);
+      document.addEventListener("webkitfullscreenchange", syncPlayerControlButtons);
 
       document.getElementById("favToggleBtn").addEventListener("click", function () {
         const item = state.selectedItem;
@@ -4296,7 +4694,10 @@
         if (e.target === this) closeShareSheet();
       });
       document.addEventListener("keydown", function (e) {
-        if (e.key === "Escape") closeShareSheet();
+        if (e.key === "Escape") {
+          closeShareSheet();
+          if (isPlayerFullscreenActive()) exitPlayerFullscreen();
+        }
       });
 
       document.getElementById("openSiteHeroBtn").addEventListener("click", function () {
