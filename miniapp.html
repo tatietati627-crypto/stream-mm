@@ -3,22 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <title>Кинотека</title>
+  <title>Kino+</title>
+  <meta name="theme-color" content="#000000" id="themeColorMeta" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <style>
     :root {
-      --tg-theme-bg-color: #0f1115;
-      --tg-theme-text-color: #f3f4f6;
-      --tg-theme-hint-color: #9ca3af;
-      --tg-theme-button-color: #3b82f6;
+      --tg-theme-bg-color: #000000;
+      --tg-theme-text-color: #f5f5f7;
+      --tg-theme-hint-color: #8e8e93;
+      --tg-theme-button-color: #df4872;
       --tg-theme-button-text-color: #ffffff;
-      --tg-theme-secondary-bg-color: #181b22;
-      --tg-theme-link-color: #60a5fa;
-      --tg-theme-header-bg-color: #0f1115;
+      --tg-theme-secondary-bg-color: #141417;
+      --tg-theme-link-color: #df4872;
+      --tg-theme-header-bg-color: rgba(20, 20, 24, 0.94);
 
-      --hairline: rgba(128, 128, 128, 0.16);
-      --hairline-strong: rgba(128, 128, 128, 0.28);
-      --surface-soft: rgba(128, 128, 128, 0.08);
+      --hairline: rgba(255, 255, 255, 0.08);
+      --hairline-strong: rgba(255, 255, 255, 0.16);
+      --surface-soft: rgba(255, 255, 255, 0.06);
       --safe-top: env(safe-area-inset-top, 0px);
       --safe-bottom: env(safe-area-inset-bottom, 0px);
       --radius-card: 22px;
@@ -26,6 +27,28 @@
       --radius-control: 16px;
       --radius-pill: 999px;
       --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    :root[data-theme="light"] {
+      --tg-theme-bg-color: #f4f4f7;
+      --tg-theme-text-color: #111827;
+      --tg-theme-hint-color: #6b7280;
+      --tg-theme-button-color: #d63663;
+      --tg-theme-button-text-color: #ffffff;
+      --tg-theme-secondary-bg-color: #ffffff;
+      --tg-theme-link-color: #d63663;
+      --tg-theme-header-bg-color: rgba(255, 255, 255, 0.94);
+    }
+
+    :root[data-theme="dark"] {
+      --tg-theme-bg-color: #000000;
+      --tg-theme-text-color: #f5f5f7;
+      --tg-theme-hint-color: #8e8e93;
+      --tg-theme-button-color: #df4872;
+      --tg-theme-button-text-color: #ffffff;
+      --tg-theme-secondary-bg-color: #141417;
+      --tg-theme-link-color: #df4872;
+      --tg-theme-header-bg-color: rgba(20, 20, 24, 0.94);
     }
 
     @supports (color: color-mix(in srgb, red 50%, transparent)) {
@@ -131,6 +154,8 @@
       top: 0;
       z-index: 30;
       background: var(--tg-theme-header-bg-color);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--hairline);
       padding: calc(8px + var(--safe-top)) 16px 8px;
     }
@@ -145,13 +170,54 @@
       min-height: 36px;
     }
 
-    .brand {
-      font-size: 18px;
+    .brand-logo-link {
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+      min-height: 36px;
+      cursor: pointer;
+    }
+
+    .brand-logo {
+      height: 28px;
+      width: auto;
+      max-width: 136px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .brand-fallback {
+      font-size: 19px;
       font-weight: 800;
       letter-spacing: -0.02em;
       color: var(--tg-theme-text-color);
       white-space: nowrap;
+    }
+
+    .top-right-controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
       flex-shrink: 0;
+    }
+
+    .theme-toggle-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--hairline);
+      background: var(--tg-theme-secondary-bg-color);
+      color: var(--tg-theme-text-color);
+      cursor: pointer;
+      padding: 0;
+      transition: transform 140ms var(--ease-out);
+    }
+
+    .theme-toggle-btn:active {
+      transform: scale(0.92);
     }
 
     .top-count {
@@ -752,6 +818,22 @@
       color: var(--tg-theme-link-color);
     }
 
+    @media (max-width: 480px) {
+      #shareFilmBtn {
+        width: 42px;
+        padding: 0;
+      }
+      #shareFilmBtn span {
+        display: none;
+      }
+      .back-btn,
+      .fav-btn,
+      .mode-switch-btn {
+        padding: 0 12px;
+        font-size: 12.5px;
+      }
+    }
+
     /* Poster Preview Stage (shown FIRST when clicking a poster) */
     .poster-preview-stage {
       position: relative;
@@ -833,7 +915,74 @@
       font-variant-numeric: tabular-nums;
     }
 
-    /* Info Facts Grid (Rating, IDs, Format, Size) */
+    /* Primary 3-Button Facts Row (Rating · KP ID · Our ID) */
+    .primary-facts-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .primary-fact-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      min-height: 58px;
+      padding: 9px 10px;
+      border-radius: 16px;
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      color: var(--tg-theme-text-color);
+      cursor: pointer;
+      min-width: 0;
+      transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out), background-color 140ms var(--ease-out);
+    }
+
+    .primary-fact-btn:active {
+      transform: scale(0.96);
+    }
+
+    .primary-fact-btn.muted {
+      cursor: default;
+      opacity: 0.72;
+    }
+
+    .primary-fact-btn.muted:active {
+      transform: none;
+    }
+
+    .primary-fact-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--tg-theme-hint-color);
+      margin-bottom: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .primary-fact-val {
+      font-size: 14px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    .primary-fact-val.rating {
+      color: #f59e0b;
+    }
+
+    .primary-fact-val.linkish {
+      color: var(--tg-theme-link-color);
+    }
+
+    /* Info Facts Grid (Secondary Metadata: IMDb, TMDB, Age, Director, Runtime, Size) */
     .info-facts-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -882,7 +1031,7 @@
     }
 
     .info-fact-value.rating {
-      color: #fbbf24;
+      color: #f59e0b;
     }
 
     .info-fact-value.linkish {
@@ -1033,13 +1182,6 @@
       display: grid;
       grid-template-columns: 1fr;
       gap: 16px;
-    }
-
-    @media (min-width: 900px) {
-      .detail-layout {
-        grid-template-columns: 1.35fr 1fr;
-        align-items: start;
-      }
     }
 
     .detail-actions {
@@ -1495,6 +1637,147 @@
       margin-top: 18px;
     }
 
+    /* Share Sheet Modal */
+    .share-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 80;
+      background: rgba(8, 10, 14, 0.56);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 12px;
+    }
+
+    @media (min-width: 640px) {
+      .share-backdrop {
+        align-items: center;
+      }
+    }
+
+    .share-backdrop.visible {
+      display: flex;
+      animation: playerFadeOnly 180ms var(--ease-out);
+    }
+
+    .share-sheet {
+      width: 100%;
+      max-width: 440px;
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline-strong);
+      border-radius: 24px;
+      padding: 14px 16px calc(16px + var(--safe-bottom));
+      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.35);
+      animation: detailSlideUp 220ms var(--ease-out);
+    }
+
+    .share-handle {
+      width: 38px;
+      height: 4px;
+      border-radius: var(--radius-pill);
+      background: var(--hairline-strong);
+      margin: 0 auto 12px;
+    }
+
+    @media (min-width: 640px) {
+      .share-handle { display: none; }
+      .share-sheet { padding-bottom: 18px; }
+    }
+
+    .share-sheet-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .share-sheet-title {
+      font-size: 16px;
+      font-weight: 800;
+      color: var(--tg-theme-text-color);
+      margin: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .share-close-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--hairline);
+      background: var(--tg-theme-bg-color);
+      color: var(--tg-theme-hint-color);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .share-actions-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .share-option-btn {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      width: 100%;
+      min-height: 52px;
+      padding: 10px 14px;
+      border-radius: 16px;
+      border: 1px solid var(--hairline);
+      background: var(--tg-theme-bg-color);
+      color: var(--tg-theme-text-color);
+      text-align: left;
+      cursor: pointer;
+      transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out);
+    }
+
+    .share-option-btn:active {
+      transform: scale(0.98);
+    }
+
+    .share-option-btn.primary {
+      background: var(--tg-theme-button-color);
+      border-color: var(--tg-theme-button-color);
+      color: var(--tg-theme-button-text-color);
+    }
+
+    .share-option-icon {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .share-option-text {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .share-option-title {
+      font-size: 14px;
+      font-weight: 700;
+      line-height: 1.25;
+    }
+
+    .share-option-sub {
+      font-size: 12px;
+      opacity: 0.78;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after {
         animation: none !important;
@@ -1510,8 +1793,20 @@
   <div class="app-shell">
     <header class="top-bar">
       <div class="top-bar-inner">
-        <span class="brand" id="appBrand">Кинотека</span>
-        <span class="top-count" id="topCount"></span>
+        <a class="brand-logo-link" id="brandLogoLink" href="/" aria-label="Kino+">
+          <img
+            id="brandLogoImg"
+            class="brand-logo"
+            src="https://i.postimg.cc/6pq1Zc7t/image-997d2509-Photoroom.png"
+            alt="Kino+"
+            referrerpolicy="no-referrer"
+          />
+          <span class="brand-fallback" id="brandFallback" style="display:none;">Kino+</span>
+        </a>
+        <div class="top-right-controls">
+          <span class="top-count" id="topCount"></span>
+          <button class="theme-toggle-btn" id="themeToggleBtn" type="button" aria-label="Переключить тему" style="display:none;"></button>
+        </div>
       </div>
     </header>
 
@@ -1579,6 +1874,16 @@
           </button>
           <div class="detail-topbar-right">
             <button class="mode-switch-btn" id="togglePosterModeBtn" type="button" style="display:none;">Постер и инфо</button>
+            <button class="fav-btn" id="shareFilmBtn" type="button" aria-label="Поделиться">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="18" cy="5" r="3"></circle>
+                <circle cx="6" cy="12" r="3"></circle>
+                <circle cx="18" cy="19" r="3"></circle>
+                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
+                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+              </svg>
+              <span>Поделиться</span>
+            </button>
             <button class="fav-btn" id="favToggleBtn" type="button">В избранное</button>
           </div>
         </div>
@@ -1595,6 +1900,7 @@
               <div class="detail-actions">
                 <button class="primary-btn" id="playNowBtn" type="button">Смотреть</button>
                 <button class="secondary-btn" id="nextEpBtn" type="button" style="display:none;">Следующая серия</button>
+                <button class="secondary-btn" id="openSiteHeroBtn" type="button" style="display:none;">Открыть в браузере</button>
                 <button class="secondary-btn" id="trailerBtn" type="button" style="display:none;">Трейлер</button>
               </div>
             </div>
@@ -1614,14 +1920,17 @@
           <div class="player-overlay" id="playerOverlay"></div>
         </div>
         <div class="player-fallback-bar" id="playerFallbackBar">
-          <span class="player-fallback-hint">Не играет или чёрный экран?</span>
+          <span class="player-fallback-hint">Не играет или удобнее в браузере?</span>
           <div class="player-fallback-btns">
             <button class="mini-pill-btn" id="openWatchBtn" type="button">Открыть в браузере</button>
             <button class="mini-pill-btn" id="openInBotBtn" type="button">Смотреть в чате бота</button>
           </div>
         </div>
 
-        <!-- Structured Metadata Facts (Ratings, KP ID, TMDB ID, IMDb ID, Stream ID, Runtime) -->
+        <!-- Primary 3-Button Row: Rating · KP ID · Our ID -->
+        <div class="primary-facts-row" id="primaryFactsRow"></div>
+
+        <!-- Secondary Metadata Facts (IMDb, TMDB, Rotten Tomatoes, Age, Director, Runtime, Size) -->
         <div class="info-facts-grid" id="infoFactsGrid"></div>
 
         <div class="detail-layout">
@@ -1632,6 +1941,7 @@
             <p class="detail-desc" id="detailDesc"></p>
           </div>
 
+          <!-- Full-Width Seasons & Episodes Strip -->
           <div class="episodes-panel" id="episodesPanel" style="display:none;">
             <div class="episodes-panel-title">Сезоны и серии</div>
             <div class="season-tabs" id="seasonTabs"></div>
@@ -1650,6 +1960,23 @@
     </main>
 
     <div class="toast" id="toastEl" role="status" aria-live="polite"></div>
+
+    <!-- Share Bottom Sheet Modal -->
+    <div class="share-backdrop" id="shareBackdrop" role="dialog" aria-modal="true" aria-labelledby="shareSheetTitle">
+      <div class="share-sheet" id="shareSheet">
+        <div class="share-handle"></div>
+        <div class="share-sheet-head">
+          <h3 class="share-sheet-title" id="shareSheetTitle">Поделиться фильмом</h3>
+          <button class="share-close-btn" id="closeShareBtn" type="button" aria-label="Закрыть">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <div class="share-actions-list" id="shareActionsList"></div>
+      </div>
+    </div>
 
     <nav class="bottom-nav" id="bottomNav" aria-label="Навигация">
       <div class="bottom-nav-inner">
@@ -1680,10 +2007,99 @@
 
   <script>
     (function () {
+      const LOGO_DARK_BG = "https://i.postimg.cc/6pq1Zc7t/image-997d2509-Photoroom.png";
+      const LOGO_LIGHT_BG = "https://i.postimg.cc/Jz0dXxyr/image-f7b6c4b6-Photoroom.png";
+      const LS_THEME = "kinoplus_browser_theme_v1";
+
       const tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+      const isTelegramEnv = Boolean(tg && tg.initData);
+
+      function parseCssColorRgb(val) {
+        const s = String(val || "").trim();
+        if (!s) return null;
+        if (s.charAt(0) === "#") {
+          let hex = s.slice(1);
+          if (hex.length === 3) {
+            hex = hex.split("").map(function (c) { return c + c; }).join("");
+          }
+          if (hex.length >= 6) {
+            return [
+              parseInt(hex.slice(0, 2), 16),
+              parseInt(hex.slice(2, 4), 16),
+              parseInt(hex.slice(4, 6), 16),
+            ];
+          }
+        }
+        const m = s.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+        if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
+        return null;
+      }
+
+      function isDarkThemeActive() {
+        if (isTelegramEnv && tg) {
+          if (tg.themeParams && tg.themeParams.bg_color) {
+            const rgb = parseCssColorRgb(tg.themeParams.bg_color);
+            if (rgb) {
+              const lum = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+              return lum < 0.55;
+            }
+          }
+          if (tg.colorScheme) {
+            return tg.colorScheme === "dark";
+          }
+        }
+        const forced = document.documentElement.getAttribute("data-theme");
+        if (forced === "light") return false;
+        if (forced === "dark") return true;
+        const bgComputed = getComputedStyle(document.documentElement).getPropertyValue("--tg-theme-bg-color");
+        const rgbComp = parseCssColorRgb(bgComputed);
+        if (rgbComp) {
+          const lumComp = (0.299 * rgbComp[0] + 0.587 * rgbComp[1] + 0.114 * rgbComp[2]) / 255;
+          return lumComp < 0.55;
+        }
+        return true;
+      }
+
+      function syncAdaptiveLogoAndThemeUi() {
+        const isDark = isDarkThemeActive();
+        const logoImg = document.getElementById("brandLogoImg");
+        const fallbackEl = document.getElementById("brandFallback");
+        if (logoImg) {
+          const desiredSrc = isDark ? LOGO_DARK_BG : LOGO_LIGHT_BG;
+          if (logoImg.getAttribute("src") !== desiredSrc) {
+            logoImg.src = desiredSrc;
+          }
+          logoImg.onerror = function () {
+            logoImg.style.display = "none";
+            if (fallbackEl) fallbackEl.style.display = "inline";
+          };
+          logoImg.onload = function () {
+            logoImg.style.display = "block";
+            if (fallbackEl) fallbackEl.style.display = "none";
+          };
+        }
+        const metaTheme = document.getElementById("themeColorMeta");
+        if (metaTheme) {
+          const bgVal = getComputedStyle(document.documentElement).getPropertyValue("--tg-theme-bg-color").trim();
+          metaTheme.setAttribute("content", bgVal || (isDark ? "#000000" : "#f4f4f7"));
+        }
+        const toggleBtn = document.getElementById("themeToggleBtn");
+        if (toggleBtn) {
+          toggleBtn.style.display = isTelegramEnv ? "none" : "inline-flex";
+          if (!isTelegramEnv) {
+            toggleBtn.title = isDark ? "Включить светлую тему" : "Включить тёмную тему";
+            toggleBtn.innerHTML = isDark
+              ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>'
+              : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
+          }
+        }
+      }
 
       function applyTelegramTheme() {
-        if (!tg) return;
+        if (!tg) {
+          syncAdaptiveLogoAndThemeUi();
+          return;
+        }
         const root = document.documentElement;
         const p = tg.themeParams || {};
         const mapping = {
@@ -1712,6 +2128,16 @@
             tg.setBackgroundColor(p.bg_color || "bg_color");
           }
         } catch (e) {}
+        syncAdaptiveLogoAndThemeUi();
+      }
+
+      if (!isTelegramEnv) {
+        try {
+          const savedTheme = localStorage.getItem(LS_THEME);
+          if (savedTheme === "light" || savedTheme === "dark") {
+            document.documentElement.setAttribute("data-theme", savedTheme);
+          }
+        } catch (e) {}
       }
 
       if (tg) {
@@ -1720,6 +2146,19 @@
           tg.expand();
           applyTelegramTheme();
           tg.onEvent("themeChanged", applyTelegramTheme);
+        } catch (e) {
+          syncAdaptiveLogoAndThemeUi();
+        }
+      } else {
+        syncAdaptiveLogoAndThemeUi();
+      }
+
+      if (window.matchMedia) {
+        try {
+          const mq = window.matchMedia("(prefers-color-scheme: light)");
+          if (typeof mq.addEventListener === "function") {
+            mq.addEventListener("change", syncAdaptiveLogoAndThemeUi);
+          }
         } catch (e) {}
       }
 
@@ -1766,6 +2205,7 @@
         requiresVerification: false,
         verifyUrl: "",
         botUsername: "",
+        miniappShortName: "films",
         tmdbEnabled: false,
         omdbEnabled: false,
         tmdbChecked: {},
@@ -2414,6 +2854,16 @@
         state.selectedSeasonIdx = sIdx;
         state.selectedEpisodeIdx = eIdx;
 
+        if (!isTelegramEnv && window.history && typeof window.history.replaceState === "function") {
+          try {
+            const shareParam = getFilmShareToken(item);
+            if (shareParam) {
+              window.history.replaceState(null, "", "/?id=" + encodeURIComponent(shareParam));
+            }
+          } catch (e) {}
+        }
+        document.title = (item.title ? (item.title + " — Kino+") : "Kino+");
+
         document.getElementById("catalogView").classList.add("hidden");
         const detailView = document.getElementById("detailView");
         detailView.classList.remove("active");
@@ -2599,6 +3049,15 @@
         document.getElementById("detailView").classList.remove("active");
         document.getElementById("catalogView").classList.remove("hidden");
 
+        if (!isTelegramEnv && window.history && typeof window.history.replaceState === "function") {
+          try {
+            if (window.location.search || window.location.pathname.indexOf("/film/") === 0) {
+              window.history.replaceState(null, "", "/");
+            }
+          } catch (e) {}
+        }
+        document.title = "Kino+";
+
         if (tg && tg.BackButton) {
           try {
             tg.BackButton.hide();
@@ -2703,41 +3162,101 @@
         const curEpisodes = (curSeason && Array.isArray(curSeason.episodes)) ? curSeason.episodes : [];
         const curEp = curEpisodes[state.selectedEpisodeIdx] || curEpisodes[0];
 
-        // Structured Metadata Facts Grid (Ratings KP & TMDB, KP ID, TMDB ID, IMDb ID, Stream ID, Runtime/Size)
-        const factsGrid = document.getElementById("infoFactsGrid");
-        factsGrid.innerHTML = "";
         const streamCode = (curEp && (curEp.code || curEp.stream_id)) || item.code || item.bot_id || "—";
         const kpLabel = item.kp_id ? ("kp" + item.kp_id) : "";
         const tmdbLabel = item.tmdb_id ? ("tmdb" + item.tmdb_id) : "";
         const epSize = (curEp && curEp.size) || item.size || "—";
         const rtLabel = formatRuntimeLabel(item.runtime);
 
-        const facts = [];
-        if (typeof item.rating_kp === "number" && item.rating_kp > 0) {
-          facts.push({ label: "Оценка КП", value: "★ " + item.rating_kp.toFixed(1), cls: "rating" });
+        // Primary 3-Button Row: Rating · KP ID · Our ID
+        const primaryRow = document.getElementById("primaryFactsRow");
+        if (primaryRow) {
+          primaryRow.innerHTML = "";
+
+          let primaryRatingVal = "—";
+          let primaryRatingLabel = "Оценка";
+          if (typeof item.rating_kp === "number" && item.rating_kp > 0) {
+            primaryRatingVal = "★ " + item.rating_kp.toFixed(1);
+            primaryRatingLabel = "Оценка КП";
+          } else if (typeof item.rating_imdb === "number" && item.rating_imdb > 0) {
+            primaryRatingVal = "★ " + item.rating_imdb.toFixed(1);
+            primaryRatingLabel = "Оценка IMDb";
+          } else if (typeof item.rating_tmdb === "number" && item.rating_tmdb > 0) {
+            primaryRatingVal = "★ " + item.rating_tmdb.toFixed(1);
+            primaryRatingLabel = "Оценка TMDB";
+          }
+
+          const allRatingsParts = [];
+          if (typeof item.rating_kp === "number" && item.rating_kp > 0) allRatingsParts.push("КП " + item.rating_kp.toFixed(1));
+          if (typeof item.rating_imdb === "number" && item.rating_imdb > 0) allRatingsParts.push("IMDb " + item.rating_imdb.toFixed(1));
+          if (typeof item.rating_tmdb === "number" && item.rating_tmdb > 0) allRatingsParts.push("TMDB " + item.rating_tmdb.toFixed(1));
+          if (item.rotten_tomatoes) allRatingsParts.push("RT " + item.rotten_tomatoes);
+
+          const primaryBtns = [
+            {
+              label: primaryRatingLabel,
+              value: primaryRatingVal,
+              cls: primaryRatingVal !== "—" ? "rating" : "",
+              onClick: allRatingsParts.length ? function () {
+                haptic("light");
+                showToast("Рейтинг: " + allRatingsParts.join(" · "));
+              } : null,
+            },
+            {
+              label: "ID КП",
+              value: kpLabel || "—",
+              cls: kpLabel ? "linkish" : "",
+              onClick: kpLabel ? function () {
+                copyText(kpLabel, "ID КП");
+              } : null,
+            },
+            {
+              label: "Наш ID",
+              value: streamCode,
+              cls: streamCode !== "—" ? "linkish" : "",
+              onClick: streamCode !== "—" ? function () {
+                copyText(streamCode, "Наш ID");
+              } : null,
+            },
+          ];
+
+          primaryBtns.forEach(function (cfg) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "primary-fact-btn" + (cfg.onClick ? "" : " muted");
+            btn.innerHTML =
+              '<span class="primary-fact-label">' + escapeHtml(cfg.label) + "</span>" +
+              '<span class="primary-fact-val ' + escapeHtml(cfg.cls) + '">' + escapeHtml(cfg.value) + "</span>";
+            if (cfg.onClick) {
+              btn.addEventListener("click", cfg.onClick);
+            }
+            primaryRow.appendChild(btn);
+          });
         }
+
+        // Secondary Metadata Facts Grid (IMDb, TMDB, Rotten Tomatoes, Age, Director, Runtime, Size)
+        const factsGrid = document.getElementById("infoFactsGrid");
+        factsGrid.innerHTML = "";
+        const facts = [];
         if (typeof item.rating_imdb === "number" && item.rating_imdb > 0) {
-          facts.push({ label: "Оценка IMDb", value: "★ " + item.rating_imdb.toFixed(1), cls: "rating" });
+          facts.push({ label: "IMDb", value: "★ " + item.rating_imdb.toFixed(1), cls: "rating" });
         }
         if (typeof item.rating_tmdb === "number" && item.rating_tmdb > 0) {
-          facts.push({ label: "Оценка TMDB", value: "★ " + item.rating_tmdb.toFixed(1), cls: "rating" });
+          facts.push({ label: "TMDB", value: "★ " + item.rating_tmdb.toFixed(1), cls: "rating" });
         }
         if (item.rotten_tomatoes) {
           facts.push({ label: "Rotten Tomatoes", value: item.rotten_tomatoes, cls: "" });
         }
-        if (kpLabel) {
-          facts.push({ label: "ID Кинопоиск", value: kpLabel, cls: "linkish", copyVal: kpLabel });
+        if (item.imdb_id) {
+          facts.push({ label: "IMDb ID", value: item.imdb_id, cls: "linkish", copyVal: item.imdb_id });
         }
         if (tmdbLabel) {
           facts.push({
-            label: "ID TMDB",
+            label: "TMDB ID",
             value: tmdbLabel + (item.tmdb_type ? (" · " + item.tmdb_type) : ""),
             cls: "linkish",
             copyVal: String(item.tmdb_id),
           });
-        }
-        if (item.imdb_id) {
-          facts.push({ label: "IMDb ID", value: item.imdb_id, cls: "linkish", copyVal: item.imdb_id });
         }
         if (item.age_rating) {
           facts.push({ label: "Возраст", value: item.age_rating, cls: "" });
@@ -2753,12 +3272,6 @@
         if (rtLabel) {
           facts.push({ label: "Длительность", value: rtLabel, cls: "" });
         }
-        facts.push({
-          label: "Код потока",
-          value: streamCode,
-          cls: streamCode !== "—" ? "linkish" : "",
-          copyVal: streamCode !== "—" ? streamCode : "",
-        });
         facts.push({
           label: isSeriesView ? "Формат / Серий" : "Размер файла",
           value: isSeriesView ? (seasons.length + " сез. · " + totalEps + " сер.") : epSize,
@@ -2854,9 +3367,21 @@
 
         const video = document.getElementById("videoPlayer");
         const fallbackUrls = getCurrentEpisodeUrls();
+        const openSiteHeroBtn = document.getElementById("openSiteHeroBtn");
         const openWatchBtn = document.getElementById("openWatchBtn");
         const openInBotBtn = document.getElementById("openInBotBtn");
-        if (openWatchBtn) openWatchBtn.style.display = fallbackUrls.watchUrl ? "inline-flex" : "none";
+        if (openSiteHeroBtn) {
+          openSiteHeroBtn.style.display = (isTelegramEnv && fallbackUrls.siteFilmUrl) ? "inline-flex" : "none";
+        }
+        if (openWatchBtn) {
+          if (isTelegramEnv) {
+            openWatchBtn.textContent = "Открыть в браузере";
+            openWatchBtn.style.display = fallbackUrls.siteFilmUrl ? "inline-flex" : "none";
+          } else {
+            openWatchBtn.textContent = "Плеер в новой вкладке";
+            openWatchBtn.style.display = fallbackUrls.watchUrl ? "inline-flex" : "none";
+          }
+        }
         if (openInBotBtn) openInBotBtn.style.display = fallbackUrls.botUrl ? "inline-flex" : "none";
 
         if (isPlayerMode) {
@@ -2908,9 +3433,19 @@
         }
       }
 
+      function getFilmShareToken(item, curEp) {
+        if (!item) return "";
+        if (item.kp_id) return "kp" + item.kp_id;
+        if (item.code) return String(item.code);
+        if (curEp && curEp.code) return String(curEp.code);
+        if (curEp && curEp.stream_id) return String(curEp.stream_id);
+        if (item.imdb_id) return String(item.imdb_id);
+        return String(item.bot_id || "");
+      }
+
       function getCurrentEpisodeUrls() {
         const item = state.selectedItem;
-        if (!item) return { watchUrl: "", botUrl: "" };
+        if (!item) return { watchUrl: "", siteFilmUrl: "", miniAppFilmUrl: "", botUrl: "" };
         const seasons = Array.isArray(item.seasons) ? item.seasons : [];
         const curSeason = seasons[state.selectedSeasonIdx] || seasons[0];
         const curEpisodes = (curSeason && Array.isArray(curSeason.episodes)) ? curSeason.episodes : [];
@@ -2927,6 +3462,11 @@
         } else if (normUrl && normUrl.indexOf("/stream/") !== -1) {
           watchUrl = normUrl.replace("/stream/", "/watch/");
         }
+        const filmToken = getFilmShareToken(item, curEp);
+        let siteFilmUrl = window.location.origin + "/";
+        if (filmToken) {
+          siteFilmUrl = window.location.origin + "/?id=" + encodeURIComponent(filmToken);
+        }
         let startParam = "";
         if (streamId) {
           startParam = /^g\d+$/i.test(streamId)
@@ -2940,7 +3480,106 @@
         const botUrl = (state.botUsername && startParam)
           ? ("https://t.me/" + state.botUsername + "?start=" + encodeURIComponent(startParam))
           : "";
-        return { watchUrl: watchUrl, botUrl: botUrl };
+        const miniAppToken = filmToken || startParam;
+        const miniAppFilmUrl = (state.botUsername && state.miniappShortName && miniAppToken)
+          ? ("https://t.me/" + state.botUsername + "/" + state.miniappShortName + "?startapp=" + encodeURIComponent(miniAppToken))
+          : botUrl;
+        return {
+          watchUrl: watchUrl,
+          siteFilmUrl: siteFilmUrl,
+          miniAppFilmUrl: miniAppFilmUrl,
+          botUrl: botUrl,
+        };
+      }
+
+      function closeShareSheet() {
+        const bd = document.getElementById("shareBackdrop");
+        if (bd) bd.classList.remove("visible");
+      }
+
+      function openShareSheet() {
+        const item = state.selectedItem;
+        if (!item) return;
+        haptic("light");
+        const urls = getCurrentEpisodeUrls();
+        const bd = document.getElementById("shareBackdrop");
+        const titleEl = document.getElementById("shareSheetTitle");
+        const listEl = document.getElementById("shareActionsList");
+        if (!bd || !listEl) return;
+
+        const yearLabel = item.year ? (" (" + item.year + ")") : "";
+        const shareTitle = (item.title || "Фильм") + yearLabel + " — Kino+";
+        const ratingPart = itemBestRating(item) > 0 ? (" ★ " + itemBestRating(item).toFixed(1)) : "";
+        const shareText = "Смотреть «" + (item.title || "Фильм") + "»" + yearLabel + ratingPart + " в Kino+";
+        if (titleEl) titleEl.textContent = "Поделиться: " + (item.title || "Kino+");
+
+        const options = [];
+        if (urls.miniAppFilmUrl) {
+          options.push({
+            primary: true,
+            title: "Отправить в Telegram (Mini App)",
+            sub: "Откроется прямо внутри Telegram",
+            icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"></path><path d="M22 2 11 13"></path></svg>',
+            onClick: function () {
+              const tgShare = "https://t.me/share/url?url=" + encodeURIComponent(urls.miniAppFilmUrl) + "&text=" + encodeURIComponent(shareText);
+              closeShareSheet();
+              openTelegramUrl(tgShare);
+            },
+          });
+        }
+        options.push({
+          primary: !urls.miniAppFilmUrl,
+          title: "Поделиться ссылкой на сайт Kino+",
+          sub: urls.siteFilmUrl,
+          icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>',
+          onClick: function () {
+            closeShareSheet();
+            if (!isTelegramEnv && navigator.share) {
+              navigator.share({ title: shareTitle, text: shareText, url: urls.siteFilmUrl }).catch(function () {});
+            } else {
+              const tgShare = "https://t.me/share/url?url=" + encodeURIComponent(urls.siteFilmUrl) + "&text=" + encodeURIComponent(shareText);
+              openTelegramUrl(tgShare);
+            }
+          },
+        });
+        options.push({
+          primary: false,
+          title: "Скопировать ссылку на сайт",
+          sub: urls.siteFilmUrl,
+          icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>',
+          onClick: function () {
+            closeShareSheet();
+            copyText(urls.siteFilmUrl, "Ссылка на сайт");
+          },
+        });
+        if (urls.miniAppFilmUrl) {
+          options.push({
+            primary: false,
+            title: "Скопировать ссылку Mini App",
+            sub: urls.miniAppFilmUrl,
+            icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>',
+            onClick: function () {
+              closeShareSheet();
+              copyText(urls.miniAppFilmUrl, "Ссылка Mini App");
+            },
+          });
+        }
+
+        listEl.innerHTML = "";
+        options.forEach(function (opt) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "share-option-btn" + (opt.primary ? " primary" : "");
+          btn.innerHTML =
+            '<span class="share-option-icon">' + opt.icon + "</span>" +
+            '<span class="share-option-text">' +
+            '<div class="share-option-title">' + escapeHtml(opt.title) + "</div>" +
+            '<div class="share-option-sub">' + escapeHtml(opt.sub) + "</div>" +
+            "</span>";
+          btn.addEventListener("click", opt.onClick);
+          listEl.appendChild(btn);
+        });
+        bd.classList.add("visible");
       }
 
       function hidePlayerOverlay() {
@@ -2981,13 +3620,15 @@
         const ov = document.getElementById("playerOverlay");
         if (!ov || state.detailStageMode !== "player") return;
         const urls = getCurrentEpisodeUrls();
+        const extUrl = isTelegramEnv ? urls.siteFilmUrl : urls.watchUrl;
+        const extLabel = isTelegramEnv ? "На сайте в браузере" : "Открыть отдельно";
         ov.className = "player-overlay visible";
         ov.innerHTML =
           '<div class="player-overlay-title">Плеер не смог воспроизвести видео</div>' +
           '<div class="player-overlay-sub">' + escapeHtml(reasonText || "Формат файла (MKV / H.265) может не поддерживаться встроенным окном Telegram.") + "</div>" +
           '<div class="player-overlay-actions">' +
           '<button class="secondary-btn" id="retryStreamBtn" type="button" style="min-height:40px;padding:0 16px;font-size:13px;">Повторить</button>' +
-          (urls.watchUrl ? '<button class="primary-btn" id="ovWatchBtn" type="button" style="min-height:40px;padding:0 16px;font-size:13px;">В браузере</button>' : "") +
+          (extUrl ? '<button class="primary-btn" id="ovWatchBtn" type="button" style="min-height:40px;padding:0 16px;font-size:13px;">' + extLabel + "</button>" : "") +
           (urls.botUrl ? '<button class="secondary-btn" id="ovBotBtn" type="button" style="min-height:40px;padding:0 16px;font-size:13px;">В чате бота</button>' : "") +
           "</div>";
         const rBtn = document.getElementById("retryStreamBtn");
@@ -2999,9 +3640,9 @@
           });
         }
         const wBtn = document.getElementById("ovWatchBtn");
-        if (wBtn && urls.watchUrl) {
+        if (wBtn && extUrl) {
           wBtn.addEventListener("click", function () {
-            openExternalUrl(urls.watchUrl);
+            openExternalUrl(extUrl);
           });
         }
         const bBtn = document.getElementById("ovBotBtn");
@@ -3065,10 +3706,20 @@
       function handleDeepLinkIfNeeded() {
         if (state.deepLinkHandled || state.requiresVerification || !state.items.length) return;
         const urlParams = new URLSearchParams(window.location.search);
+        let pathId = "";
+        const filmPathMatch = window.location.pathname.match(/^\/film\/([^/?#]+)/);
+        if (filmPathMatch) {
+          try {
+            pathId = decodeURIComponent(filmPathMatch[1]);
+          } catch (e) {
+            pathId = filmPathMatch[1];
+          }
+        }
         const startParam =
           (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ||
           urlParams.get("startapp") ||
           urlParams.get("id") ||
+          pathId ||
           "";
         if (!startParam) {
           state.deepLinkHandled = true;
@@ -3087,10 +3738,12 @@
         let matchedSeasonIdx = 0;
         let matchedEpIdx = 0;
         const pImdb = pLow.replace(/^imdb_/, "");
+        const pKpClean = pLow.replace(/^kp_?/, "");
         const found = state.items.find(function (it) {
           if (String(it.bot_id).toLowerCase() === pLow) return true;
           if (it.code && String(it.code).toLowerCase() === pLow) return true;
-          if (it.kp_id && ("kp" + it.kp_id === pLow || String(it.kp_id) === pLow)) return true;
+          if (it.kp_id && String(it.kp_id) === pKpClean && /^kp/.test(pLow)) return true;
+          if (it.kp_id && String(it.kp_id) === pLow) return true;
           if (it.tmdb_id && ("tmdb" + it.tmdb_id === pLow || "tmdb_" + it.tmdb_id === pLow || String(it.tmdb_id) === pLow)) return true;
           if (it.imdb_id && String(it.imdb_id).toLowerCase() === pImdb) return true;
           if (Array.isArray(it.seasons)) {
@@ -3133,11 +3786,13 @@
             state.requiresVerification = true;
             state.verifyUrl = data.verify_url || "";
             state.botUsername = data.bot_username || "";
+            state.miniappShortName = data.miniapp_short_name || "films";
             renderCatalog();
             return;
           }
           state.requiresVerification = false;
           state.botUsername = data.bot_username || "";
+          state.miniappShortName = data.miniapp_short_name || "films";
           state.tmdbEnabled = Boolean(data.tmdb_enabled);
           state.omdbEnabled = Boolean(data.omdb_enabled);
           const freshItems = Array.isArray(data.items) ? data.items : [];
@@ -3284,9 +3939,54 @@
         openExternalUrl(state.selectedItem.trailer_url);
       });
 
+      document.getElementById("brandLogoLink").addEventListener("click", function (e) {
+        e.preventDefault();
+        haptic("light");
+        if (state.selectedItem) {
+          closeDetail();
+        }
+        state.tab = "catalog";
+        state.category = "all";
+        state.query = "";
+        state.visibleCount = PAGE_SIZE;
+        searchInput.value = "";
+        clearSearchBtn.classList.remove("visible");
+        document.querySelectorAll(".nav-tab").forEach(function (el) {
+          el.classList.toggle("active", el.getAttribute("data-tab") === "catalog");
+        });
+        renderCatalog();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+
+      const themeToggleBtn = document.getElementById("themeToggleBtn");
+      if (themeToggleBtn) {
+        themeToggleBtn.addEventListener("click", function () {
+          if (isTelegramEnv) return;
+          const next = isDarkThemeActive() ? "light" : "dark";
+          document.documentElement.setAttribute("data-theme", next);
+          try { localStorage.setItem(LS_THEME, next); } catch (e) {}
+          syncAdaptiveLogoAndThemeUi();
+        });
+      }
+
+      document.getElementById("shareFilmBtn").addEventListener("click", openShareSheet);
+      document.getElementById("closeShareBtn").addEventListener("click", closeShareSheet);
+      document.getElementById("shareBackdrop").addEventListener("click", function (e) {
+        if (e.target === this) closeShareSheet();
+      });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") closeShareSheet();
+      });
+
+      document.getElementById("openSiteHeroBtn").addEventListener("click", function () {
+        const urls = getCurrentEpisodeUrls();
+        if (urls.siteFilmUrl) openExternalUrl(urls.siteFilmUrl);
+      });
+
       document.getElementById("openWatchBtn").addEventListener("click", function () {
         const urls = getCurrentEpisodeUrls();
-        if (urls.watchUrl) openExternalUrl(urls.watchUrl);
+        const target = isTelegramEnv ? urls.siteFilmUrl : urls.watchUrl;
+        if (target) openExternalUrl(target);
       });
 
       document.getElementById("openInBotBtn").addEventListener("click", function () {

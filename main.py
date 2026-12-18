@@ -5408,15 +5408,8 @@ async def handle_media(event):
 # aiohttp Web Server (Stream Endpoint with Range Requests)
 # ------------------------------------------------------------------------------
 async def handle_index(request):
-    """Root info endpoint."""
-    return web.json_response({
-        "service": "Telegram Video Streamer Bot",
-        "status": "online",
-        "fqdn": FQDN,
-        "bin_channel": BIN_CHANNEL,
-        "forum_group": FORUM_GROUP,
-        "docs": "Send a video to the Telegram bot to generate stream URLs."
-    })
+    """Serve the unified Kino+ catalog and cinema player in browser."""
+    return await handle_miniapp(request)
 
 async def handle_health(request):
     """Railway health check endpoint."""
@@ -5647,6 +5640,8 @@ async def handle_watch(request):
         meta_parts.append(f"tmdb{meta['tmdb_id']}")
     if meta.get("imdb_id"):
         meta_parts.append(meta["imdb_id"])
+    site_param = f"kp{resolved_kp}" if resolved_kp else code_id
+    site_film_url = f"/?id={quote(str(site_param))}"
     meta_text = " · ".join(meta_parts)
 
     page_html = f"""<!doctype html>
@@ -5654,18 +5649,42 @@ async def handle_watch(request):
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>{html.escape(title)}</title>
+  <title>{html.escape(title)} — Kino+</title>
   <style>
+    :root {{
+      --bg: #000000;
+      --card: #141417;
+      --text: #f5f5f7;
+      --hint: #8e8e93;
+      --accent: #df4872;
+      --hairline: rgba(255, 255, 255, 0.08);
+    }}
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
-    body {{ background: #090b10; color: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }}
-    .wrap {{ width: 100%; max-width: 960px; }}
-    h1 {{ font-size: 16px; font-weight: 600; margin-bottom: 12px; line-height: 1.4; color: #e2e8f0; }}
-    .meta {{ font-size: 12px; color: #94a3b8; margin-bottom: 12px; }}
-    video {{ width: 100%; max-height: 80vh; background: #000; border-radius: 12px; outline: none; }}
+    body {{ background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }}
+    .wrap {{ width: 100%; max-width: 980px; }}
+    .watch-head {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }}
+    .watch-logo {{ height: 28px; width: auto; display: block; }}
+    .logo-light {{ display: none; }}
+    .watch-actions {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
+    .watch-btn {{ display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 0 14px; border-radius: 999px; background: var(--card); border: 1px solid var(--hairline); color: var(--text); text-decoration: none; font-size: 13px; font-weight: 600; }}
+    .watch-btn.primary {{ background: var(--accent); border-color: var(--accent); color: #ffffff; }}
+    h1 {{ font-size: 18px; font-weight: 700; margin-bottom: 6px; line-height: 1.35; color: var(--text); }}
+    .meta {{ font-size: 13px; color: var(--hint); margin-bottom: 14px; }}
+    video {{ width: 100%; max-height: 78vh; background: #000; border-radius: 18px; border: 1px solid var(--hairline); outline: none; }}
   </style>
 </head>
 <body>
   <div class="wrap">
+    <div class="watch-head">
+      <a href="/" aria-label="Kino+">
+        <img class="watch-logo logo-dark" src="https://i.postimg.cc/6pq1Zc7t/image-997d2509-Photoroom.png" alt="Kino+" referrerpolicy="no-referrer" />
+        <img class="watch-logo logo-light" src="https://i.postimg.cc/Jz0dXxyr/image-f7b6c4b6-Photoroom.png" alt="Kino+" referrerpolicy="no-referrer" />
+      </a>
+      <div class="watch-actions">
+        <a class="watch-btn primary" href="{html.escape(site_film_url)}">Открыть фильм на сайте</a>
+        <a class="watch-btn" href="/">Весь каталог</a>
+      </div>
+    </div>
     <h1>{html.escape(title)}</h1>
     <div class="meta">{html.escape(meta_text)}</div>
     <video src="{html.escape(stream_url)}" controls playsinline autoplay preload="metadata"></video>
@@ -5923,7 +5942,7 @@ async def handle_miniapp_catalog(request):
     search_q = (q.get("q") or "").strip().lower()
     type_filter = (q.get("type") or "").strip() or None
 
-    cache_key = ("v4", _catalog_version, len(CATALOG), len(DISABLED_IDS))
+    cache_key = ("v5", _catalog_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME)
     if not search_q and not type_filter:
         if _MINIAPP_CATALOG_CACHE["key"] != cache_key or not _MINIAPP_CATALOG_CACHE["raw"]:
             all_items = _build_site_catalog_items(include_unbound=True)
@@ -5931,6 +5950,7 @@ async def handle_miniapp_catalog(request):
                 {
                     "requires_verification": False,
                     "bot_username": BOT_USERNAME,
+                    "miniapp_short_name": MINIAPP_SHORT_NAME,
                     "tmdb_enabled": tmdb_client.is_configured(),
                     "omdb_enabled": omdb_client.is_configured(),
                     "items": all_items,
@@ -5972,6 +5992,7 @@ async def handle_miniapp_catalog(request):
             {
                 "requires_verification": False,
                 "bot_username": BOT_USERNAME,
+                "miniapp_short_name": MINIAPP_SHORT_NAME,
                 "tmdb_enabled": tmdb_client.is_configured(),
                 "omdb_enabled": omdb_client.is_configured(),
                 "items": all_items,
@@ -6166,7 +6187,7 @@ async def _configure_telegram_menu_button() -> None:
     payload = {
         "menu_button": {
             "type": "web_app",
-            "text": "🎬 Кинотека",
+            "text": "🎬 Kino+",
             "web_app": {"url": f"{FQDN}/app"},
         }
     }
@@ -6192,6 +6213,7 @@ def create_app():
     app.router.add_get("/health", handle_health)
     app.router.add_get("/app", handle_miniapp)
     app.router.add_get("/miniapp", handle_miniapp)
+    app.router.add_get("/film/{id}", handle_miniapp)
     app.router.add_get("/watch/{message_id}", handle_watch)
     app.router.add_get("/api/catalog", handle_api_catalog)
     app.router.add_get("/api/title/{id}", handle_api_title)
