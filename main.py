@@ -483,11 +483,81 @@ CATALOG: dict[str, dict] = load_catalog()
 KP_STREAM_INDEX: dict[int, str] = {}
 IMDB_STREAM_INDEX: dict[str, str] = {}
 _sync_task: asyncio.Task | None = None
+_bot_ready_event: asyncio.Event | None = None
+_bot_startup_error: str = ""
+_STREAM_MSG_CACHE: dict[str, tuple[float, Any]] = {}
+_STREAM_MSG_CACHE_TTL: float = 90.0
+_VERIFIED_TARGET_CACHE: dict[str, float] = {}
+_VERIFIED_TARGET_TTL: float = 120.0
 BOT_USERNAME: str = ""
 BOT_SELF_ID: int | None = None
 INLINE_SELECTION_CACHE: dict[tuple[int, str], dict] = {}
 DELIVERED_INLINE_CACHE: dict[tuple[int, str], float] = {}
 POSTER_TEXT_RE = re.compile(r"🖼\s*Постер:\s*(https?://\S+)", re.IGNORECASE)
+
+
+def _invalidate_storage_msg_cache(storage: str, msg_id: int) -> None:
+    s_key = make_storage_key(storage, msg_id)
+    _STREAM_MSG_CACHE.pop(s_key, None)
+    _VERIFIED_TARGET_CACHE.pop(s_key, None)
+
+
+async def _ensure_bot_ready(timeout: float = 15.0) -> bool:
+    """Wait briefly for Telegram bot connection on cold start and auto-reconnect if needed."""
+    global _bot_ready_event
+    if _bot_ready_event is not None and not _bot_ready_event.is_set():
+        try:
+            await asyncio.wait_for(_bot_ready_event.wait(), timeout=timeout)
+        except asyncio.TimeoutError:
+            return False
+    try:
+        is_conn = getattr(bot, "is_connected", None)
+        if callable(is_conn) and not is_conn():
+            await asyncio.wait_for(bot.connect(), timeout=min(timeout, 12.0))
+    except Exception as e:
+        logger.warning(f"Bot reconnect attempt failed: {e}")
+        return False
+    return True
+
+
+async def _get_storage_message(storage: str, msg_id: int, *, force_refresh: bool = False):
+    """Fetch storage message with short-TTL cache & reconnect retry so rapid HTTP Range probes never 502."""
+    s_key = make_storage_key(storage, msg_id)
+    now = time.monotonic()
+    if not force_refresh:
+        cached = _STREAM_MSG_CACHE.get(s_key)
+        if cached is not None and (now - cached[0]) < _STREAM_MSG_CACHE_TTL:
+            return cached[1]
+
+    if not await _ensure_bot_ready(timeout=15.0):
+        raise ConnectionError(_bot_startup_error or "Telegram client is not connected yet")
+
+    target_chat = get_chat_for_storage(storage)
+    last_err: Exception | None = None
+    for attempt in range(2):
+        try:
+            msg = await asyncio.wait_for(bot.get_messages(target_chat, ids=msg_id), timeout=15.0)
+            if len(_STREAM_MSG_CACHE) >= 256:
+                oldest_key = min(_STREAM_MSG_CACHE.items(), key=lambda kv: kv[1][0])[0]
+                _STREAM_MSG_CACHE.pop(oldest_key, None)
+            _STREAM_MSG_CACHE[s_key] = (time.monotonic(), msg)
+            return msg
+        except FloodWaitError as fw:
+            if fw.seconds <= 5 and attempt == 0:
+                await asyncio.sleep(fw.seconds + 0.5)
+                continue
+            last_err = fw
+            break
+        except Exception as e:
+            last_err = e
+            if attempt == 0:
+                try:
+                    if not bot.is_connected():
+                        await asyncio.wait_for(bot.connect(), timeout=10.0)
+                except Exception:
+                    pass
+                await asyncio.sleep(0.3)
+    raise last_err or RuntimeError("Failed fetching message from Telegram")
 
 # ------------------------------------------------------------------------------
 # Brand Pre-Roll Intro Management (Admin upload via bot + auto-play before movies)
@@ -2170,15 +2240,23 @@ async def resolve_stream_target(raw_id: str, request=None) -> tuple[str, int, in
         target = _lookup_cached_kp_target(kp_id, season=season, episode=episode)
         if target:
             t_key = make_storage_key(*target)
-            live_keys, _ = await verify_catalog_ids_in_channel([t_key])
-            if t_key in live_keys:
+            cached_v = _VERIFIED_TARGET_CACHE.get(t_key)
+            if cached_v and (time.monotonic() - cached_v) < _VERIFIED_TARGET_TTL:
                 return target[0], target[1], kp_id
-            target = _lookup_cached_kp_target(kp_id, season=season, episode=episode)
-            if target:
-                t_key = make_storage_key(*target)
+            if await _ensure_bot_ready(timeout=8.0):
                 live_keys, _ = await verify_catalog_ids_in_channel([t_key])
                 if t_key in live_keys:
+                    _VERIFIED_TARGET_CACHE[t_key] = time.monotonic()
                     return target[0], target[1], kp_id
+                target = _lookup_cached_kp_target(kp_id, season=season, episode=episode)
+                if target:
+                    t_key = make_storage_key(*target)
+                    live_keys, _ = await verify_catalog_ids_in_channel([t_key])
+                    if t_key in live_keys:
+                        _VERIFIED_TARGET_CACHE[t_key] = time.monotonic()
+                        return target[0], target[1], kp_id
+            else:
+                return target[0], target[1], kp_id
 
         if _sync_task is not None and not _sync_task.done():
             try:
@@ -2188,14 +2266,21 @@ async def resolve_stream_target(raw_id: str, request=None) -> tuple[str, int, in
             target = _lookup_cached_kp_target(kp_id, season=season, episode=episode)
             if target:
                 t_key = make_storage_key(*target)
-                live_keys, _ = await verify_catalog_ids_in_channel([t_key])
-                if t_key in live_keys:
+                if await _ensure_bot_ready(timeout=8.0):
+                    live_keys, _ = await verify_catalog_ids_in_channel([t_key])
+                    if t_key in live_keys:
+                        _VERIFIED_TARGET_CACHE[t_key] = time.monotonic()
+                        return target[0], target[1], kp_id
+                else:
                     return target[0], target[1], kp_id
 
-        target = await grabber.grab_single_kp_on_demand(kp_id, season=season, episode=episode)
-        if target:
-            KP_STREAM_INDEX.setdefault(kp_id, make_storage_key(*target))
-            return target[0], target[1], kp_id
+        if await _ensure_bot_ready(timeout=10.0):
+            target = await grabber.grab_single_kp_on_demand(kp_id, season=season, episode=episode)
+            if target:
+                t_key = make_storage_key(*target)
+                KP_STREAM_INDEX.setdefault(kp_id, t_key)
+                _VERIFIED_TARGET_CACHE[t_key] = time.monotonic()
+                return target[0], target[1], kp_id
 
         raise LookupError(f"Kinopoisk video kp{kp_id} not found")
 
@@ -2208,8 +2293,17 @@ async def resolve_stream_target(raw_id: str, request=None) -> tuple[str, int, in
         target = _lookup_cached_imdb_target(imdb_id, season=season, episode=episode)
         if target:
             t_key = make_storage_key(*target)
-            live_keys, _ = await verify_catalog_ids_in_channel([t_key])
-            if t_key in live_keys:
+            cached_v = _VERIFIED_TARGET_CACHE.get(t_key)
+            if cached_v and (time.monotonic() - cached_v) < _VERIFIED_TARGET_TTL:
+                item_kp = (CATALOG.get(t_key) or {}).get("kp_id")
+                return target[0], target[1], (int(item_kp) if item_kp else None)
+            if await _ensure_bot_ready(timeout=8.0):
+                live_keys, _ = await verify_catalog_ids_in_channel([t_key])
+                if t_key in live_keys:
+                    _VERIFIED_TARGET_CACHE[t_key] = time.monotonic()
+                    item_kp = (CATALOG.get(t_key) or {}).get("kp_id")
+                    return target[0], target[1], (int(item_kp) if item_kp else None)
+            else:
                 item_kp = (CATALOG.get(t_key) or {}).get("kp_id")
                 return target[0], target[1], (int(item_kp) if item_kp else None)
 
@@ -2221,17 +2315,24 @@ async def resolve_stream_target(raw_id: str, request=None) -> tuple[str, int, in
             target = _lookup_cached_imdb_target(imdb_id, season=season, episode=episode)
             if target:
                 t_key = make_storage_key(*target)
-                live_keys, _ = await verify_catalog_ids_in_channel([t_key])
-                if t_key in live_keys:
+                if await _ensure_bot_ready(timeout=8.0):
+                    live_keys, _ = await verify_catalog_ids_in_channel([t_key])
+                    if t_key in live_keys:
+                        _VERIFIED_TARGET_CACHE[t_key] = time.monotonic()
+                        item_kp = (CATALOG.get(t_key) or {}).get("kp_id")
+                        return target[0], target[1], (int(item_kp) if item_kp else None)
+                else:
                     item_kp = (CATALOG.get(t_key) or {}).get("kp_id")
                     return target[0], target[1], (int(item_kp) if item_kp else None)
 
-        target = await grabber.grab_single_imdb_on_demand(imdb_id, season=season, episode=episode)
-        if target:
-            t_key = make_storage_key(*target)
-            IMDB_STREAM_INDEX.setdefault(imdb_id, t_key)
-            item_kp = (CATALOG.get(t_key) or {}).get("kp_id")
-            return target[0], target[1], (int(item_kp) if item_kp else None)
+        if await _ensure_bot_ready(timeout=10.0):
+            target = await grabber.grab_single_imdb_on_demand(imdb_id, season=season, episode=episode)
+            if target:
+                t_key = make_storage_key(*target)
+                IMDB_STREAM_INDEX.setdefault(imdb_id, t_key)
+                _VERIFIED_TARGET_CACHE[t_key] = time.monotonic()
+                item_kp = (CATALOG.get(t_key) or {}).get("kp_id")
+                return target[0], target[1], (int(item_kp) if item_kp else None)
 
         raise LookupError(f"IMDb video {imdb_id} not found")
 
@@ -5963,19 +6064,31 @@ async def handle_stream(request):
             text="Stream link is disabled"
         )
 
-    target_chat = get_chat_for_storage(storage)
     try:
-        msg = await bot.get_messages(target_chat, ids=msg_id)
+        msg = await _get_storage_message(storage, msg_id)
+    except ConnectionError as ce:
+        logger.warning(f"Stream requested while Telegram connecting ({s_key}): {ce}")
+        return web.Response(
+            status=503,
+            headers={**common_cors, "Retry-After": "3", "Cache-Control": "no-store"},
+            text="Streaming service warming up, please retry in a moment",
+        )
     except Exception as e:
         logger.error(f"Failed to fetch message {s_key} from storage: {e}")
-        return web.Response(status=502, headers=common_cors, text="Telegram Gateway Error")
+        return web.Response(
+            status=503,
+            headers={**common_cors, "Retry-After": "2", "Cache-Control": "no-store"},
+            text="Telegram temporary connection error",
+        )
 
     if not msg or not msg.media:
+        _invalidate_storage_msg_cache(storage, msg_id)
         return web.Response(status=404, headers=common_cors, text="Video message not found or deleted")
 
     if DISABLED_MARKER in (msg.raw_text or ""):
         DISABLED_IDS.add(s_key)
         save_disabled_ids(DISABLED_IDS)
+        _invalidate_storage_msg_cache(storage, msg_id)
         return web.Response(
             status=403,
             headers={**common_cors, "Cache-Control": "no-cache, no-store, must-revalidate"},
@@ -6080,35 +6193,49 @@ async def handle_stream(request):
     # and align offset to chunk_size so Telegram upload.getFile never rejects unaligned offsets.
     chunk_size = 4096 if content_length <= 65536 else 512 * 1024
     aligned_offset = (start // chunk_size) * chunk_size
-    skip_bytes = start - aligned_offset
     bytes_remaining = content_length
 
-    try:
-        async for chunk in bot.iter_download(
-            msg.media,
-            offset=aligned_offset,
-            request_size=chunk_size
-        ):
-            if bytes_remaining <= 0:
-                break
+    for dl_attempt in range(2):
+        skip_bytes = start - aligned_offset
+        bytes_written = 0
+        try:
+            async for chunk in bot.iter_download(
+                msg.media,
+                offset=aligned_offset,
+                request_size=chunk_size
+            ):
+                if bytes_remaining <= 0:
+                    break
 
-            if skip_bytes > 0:
-                if len(chunk) <= skip_bytes:
-                    skip_bytes -= len(chunk)
-                    continue
-                chunk = chunk[skip_bytes:]
-                skip_bytes = 0
+                if skip_bytes > 0:
+                    if len(chunk) <= skip_bytes:
+                        skip_bytes -= len(chunk)
+                        continue
+                    chunk = chunk[skip_bytes:]
+                    skip_bytes = 0
 
-            if len(chunk) > bytes_remaining:
-                chunk = chunk[:bytes_remaining]
+                if len(chunk) > bytes_remaining:
+                    chunk = chunk[:bytes_remaining]
 
-            await response.write(chunk)
-            bytes_remaining -= len(chunk)
-
-    except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
-        logger.debug(f"Client disconnected during stream for message {msg_id} (range {start}-{end})")
-    except Exception as e:
-        logger.error(f"Error during chunk streaming for message {msg_id}: {e}")
+                await response.write(chunk)
+                bytes_written += len(chunk)
+                bytes_remaining -= len(chunk)
+            break
+        except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
+            logger.debug(f"Client disconnected during stream for message {msg_id} (range {start}-{end})")
+            break
+        except Exception as e:
+            if dl_attempt == 0 and bytes_written == 0 and "filereferenceexpired" in type(e).__name__.lower():
+                logger.info(f"Refreshing expired file reference for {s_key}...")
+                try:
+                    refreshed = await _get_storage_message(storage, msg_id, force_refresh=True)
+                    if refreshed and refreshed.media:
+                        msg = refreshed
+                        continue
+                except Exception:
+                    pass
+            logger.error(f"Error during chunk streaming for message {msg_id}: {e}")
+            break
 
     return response
 
@@ -6768,9 +6895,24 @@ async def _configure_telegram_menu_button() -> None:
 # ------------------------------------------------------------------------------
 # App Initialization & Unified Event Loop Run
 # ------------------------------------------------------------------------------
+@web.middleware
+async def _http_error_safety_middleware(request, handler):
+    try:
+        return await handler(request)
+    except web.HTTPException:
+        raise
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        logger.error(f"Unhandled HTTP error on {request.method} {request.path}: {exc}", exc_info=True)
+        if request.path.startswith("/api/"):
+            return web.json_response({"error": "Internal server error"}, status=500)
+        return web.Response(status=500, text="Internal Server Error")
+
+
 def create_app():
     """Create aiohttp application with routes."""
-    app = web.Application()
+    app = web.Application(middlewares=[_http_error_safety_middleware])
     app.router.add_get("/", handle_index)
     app.router.add_get("/health", handle_health)
     app.router.add_get("/app", handle_miniapp)
@@ -6791,36 +6933,59 @@ def create_app():
 
     return app
 
-async def main():
-    """Start Bot and Web Server in the same asyncio loop."""
-    logger.info("Starting Telegram Bot...")
-    try:
-        await bot.start(bot_token=BOT_TOKEN)
-    except FloodWaitError as e:
-        logger.error("=" * 60)
-        logger.error(f"❌ TELEGRAM API FLOOD WAIT: Telegram требует подождать {e.seconds} секунд ({e.seconds // 60} минут).")
-        logger.error("💡 КАК ИСПРАВИТЬ ПРЯМО СЕЙЧАС (БЕЗ ОЖИДАНИЯ):")
-        logger.error("   1. Откройте @BotFather в Telegram")
-        logger.error("   2. Выберите вашего бота -> API Token -> Revoke (Сбросить токен)")
-        logger.error("   3. Скопируйте НОВЫЙ BOT_TOKEN и обновите переменную в Railway!")
-        logger.error("=" * 60)
-        sys.exit(1)
-    except (ApiIdInvalidError, TokenInvalidError) as e:
-        logger.error(f"❌ Неверный API_ID, API_HASH или BOT_TOKEN: {e}")
-        sys.exit(1)
 
-    bot_info = await bot.get_me()
-    global BOT_USERNAME, BOT_SELF_ID
-    BOT_USERNAME = bot_info.username or ""
-    BOT_SELF_ID = bot_info.id
-    logger.info(f"Bot connected as @{BOT_USERNAME} ({bot_info.first_name})")
-    await _configure_telegram_menu_button()
+async def _bootstrap_telegram_clients() -> None:
+    """Connect Telegram clients and run channel/topic sync in background so HTTP server binds instantly."""
+    global BOT_USERNAME, BOT_SELF_ID, _sync_task, _bot_startup_error
+
+    attempt = 0
+    while True:
+        attempt += 1
+        logger.info("Starting Telegram Bot...")
+        try:
+            await bot.start(bot_token=BOT_TOKEN)
+            _bot_startup_error = ""
+            break
+        except FloodWaitError as e:
+            _bot_startup_error = f"Telegram FloodWait {e.seconds}s"
+            logger.error("=" * 60)
+            logger.error(f"❌ TELEGRAM API FLOOD WAIT: Telegram требует подождать {e.seconds} секунд ({e.seconds // 60} минут).")
+            logger.error("💡 КАК ИСПРАВИТЬ ПРЯМО СЕЙЧАС (БЕЗ ОЖИДАНИЯ):")
+            logger.error("   1. Откройте @BotFather в Telegram")
+            logger.error("   2. Выберите вашего бота -> API Token -> Revoke (Сбросить токен)")
+            logger.error("   3. Скопируйте НОВЫЙ BOT_TOKEN и обновите переменную в Railway!")
+            logger.error("=" * 60)
+            await asyncio.sleep(min(int(e.seconds) + 2, 300))
+        except (ApiIdInvalidError, TokenInvalidError) as e:
+            _bot_startup_error = str(e)
+            logger.error(f"❌ Неверный API_ID, API_HASH или BOT_TOKEN: {e}")
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            _bot_startup_error = str(e)
+            delay = min(30, 3 * attempt)
+            logger.warning(f"Telegram bot.start() failed (attempt {attempt}): {e}. Retrying in {delay}s...")
+            await asyncio.sleep(delay)
+
+    try:
+        bot_info = await bot.get_me()
+        BOT_USERNAME = bot_info.username or ""
+        BOT_SELF_ID = bot_info.id
+        logger.info(f"Bot connected as @{BOT_USERNAME} ({bot_info.first_name})")
+    except Exception as e:
+        logger.warning(f"Failed bot.get_me(): {e}")
+
+    if _bot_ready_event is not None:
+        _bot_ready_event.set()
+
+    asyncio.create_task(_configure_telegram_menu_button())
 
     if user_client:
         try:
-            await user_client.connect()
-            if await user_client.is_user_authorized():
-                u_me = await user_client.get_me()
+            await asyncio.wait_for(user_client.connect(), timeout=20.0)
+            if await asyncio.wait_for(user_client.is_user_authorized(), timeout=15.0):
+                u_me = await asyncio.wait_for(user_client.get_me(), timeout=15.0)
                 grabber.user_self_id = u_me.id
                 logger.info(f"User client connected as @{u_me.username or u_me.id} (mass grabber ready)")
             else:
@@ -6828,20 +6993,32 @@ async def main():
         except Exception as ue:
             logger.warning(f"Failed to connect user_client: {ue}")
 
+    # Run full channel sync first (it discovers FORUM_TOPICS in the same pass without scanning twice!)
+    _sync_task = asyncio.create_task(sync_catalog_from_channel())
+    try:
+        await _sync_task
+    except Exception as se:
+        logger.warning(f"Initial catalog sync error: {se}")
+
     if FORUM_GROUP:
         try:
-            topics_map = await ensure_all_forum_topics()
-            logger.info(f"FORUM_GROUP topics ready: {topics_map}")
+            for t_name in DEFAULT_FORUM_TOPICS:
+                if t_name not in FORUM_TOPICS:
+                    await ensure_forum_topic(t_name)
+            logger.info(f"FORUM_GROUP topics ready: {FORUM_TOPICS}")
         except Exception as te:
             logger.warning(f"Failed ensuring FORUM_GROUP topics at startup: {te}")
 
-    global _sync_task
-    _sync_task = asyncio.create_task(sync_catalog_from_channel())
+
+async def main():
+    """Start Web Server immediately and bootstrap Telegram Bot + Sync in background."""
+    global _bot_ready_event
+    _bot_ready_event = asyncio.Event()
 
     app = create_app()
-    runner = web.AppRunner(app)
+    runner = web.AppRunner(app, shutdown_timeout=30.0)
     await runner.setup()
-    site = web.TCPSite(runner, "0.0.0.0", PORT)
+    site = web.TCPSite(runner, "0.0.0.0", PORT, reuse_address=True)
     await site.start()
     logger.info(f"aiohttp Web Server running on port {PORT}")
     logger.info(
@@ -6849,12 +7026,16 @@ async def main():
         f"{FQDN}/stream/{FORUM_ID_PREFIX}{{message_id}} | {FQDN}/stream/kp{{kp_id}}"
     )
 
+    bootstrap_task = asyncio.create_task(_bootstrap_telegram_clients())
+
     # Keep running until interrupted
     try:
         await asyncio.Event().wait()
     except (KeyboardInterrupt, SystemExit):
         logger.info("Shutting down service...")
     finally:
+        if not bootstrap_task.done():
+            bootstrap_task.cancel()
         if grabber.is_running() and grabber.current_task:
             grabber.stop_event.set()
             grabber.current_task.cancel()
