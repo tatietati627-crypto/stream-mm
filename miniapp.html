@@ -387,12 +387,26 @@
       position: relative;
       z-index: 1;
       width: 112px;
-      aspect-ratio: 2 / 3;
-      border-radius: 16px;
+      height: 0;
+      padding-bottom: 150%;
+      border-radius: 18px;
       overflow: hidden;
       background: var(--tg-theme-bg-color);
       border: 1px solid var(--hairline);
       flex-shrink: 0;
+      align-self: start;
+    }
+
+    .featured-poster-wrap > .poster-box,
+    .detail-poster-box > .poster-box {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      padding-bottom: 0;
+      margin: 0;
+      border: none;
+      border-radius: 0;
     }
 
     .featured-info {
@@ -466,6 +480,7 @@
       }
       .featured-poster-wrap {
         width: 152px;
+        padding-bottom: 150%;
       }
       .featured-title {
         font-size: 22px;
@@ -538,10 +553,12 @@
     }
 
     .shelf-card {
-      flex: 0 0 132px;
+      flex: 0 0 128px;
       scroll-snap-align: start;
       display: flex;
       flex-direction: column;
+      justify-content: flex-start;
+      align-items: stretch;
       background: transparent;
       border: none;
       padding: 0;
@@ -552,7 +569,7 @@
 
     @media (min-width: 720px) {
       .shelf-card {
-        flex: 0 0 154px;
+        flex: 0 0 152px;
       }
     }
 
@@ -615,6 +632,7 @@
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 12px;
+      align-items: start;
     }
 
     @media (min-width: 520px) {
@@ -640,6 +658,8 @@
     .movie-card {
       display: flex;
       flex-direction: column;
+      justify-content: flex-start;
+      align-items: stretch;
       background: transparent;
       border: none;
       padding: 0;
@@ -656,7 +676,9 @@
     .poster-box {
       position: relative;
       width: 100%;
-      aspect-ratio: 2 / 3;
+      height: 0;
+      padding-bottom: 150%;
+      flex-shrink: 0;
       border-radius: var(--radius-poster);
       overflow: hidden;
       background: var(--tg-theme-secondary-bg-color);
@@ -665,9 +687,12 @@
     }
 
     .poster-img {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       object-fit: cover;
+      object-position: center;
       display: block;
       opacity: 0;
       transition: opacity 240ms var(--ease-out), transform 260ms var(--ease-out);
@@ -681,6 +706,7 @@
       position: absolute;
       top: 8px;
       left: 8px;
+      z-index: 2;
       padding: 3px 8px;
       border-radius: var(--radius-pill);
       background: rgba(12, 14, 18, 0.78);
@@ -695,6 +721,8 @@
     }
 
     .poster-fallback {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       display: flex;
@@ -880,14 +908,17 @@
     }
 
     .detail-poster-box {
+      position: relative;
       width: 100%;
-      aspect-ratio: 2 / 3;
+      height: 0;
+      padding-bottom: 150%;
       border-radius: 18px;
       overflow: hidden;
       background: var(--tg-theme-bg-color);
       border: 1px solid var(--hairline-strong);
       box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
       animation: playerReveal 300ms var(--ease-out) both;
+      flex-shrink: 0;
     }
 
     .detail-hero-head {
@@ -895,7 +926,7 @@
     }
 
     .detail-title {
-      font-size: 21px;
+      font-size: 20px;
       font-weight: 800;
       line-height: 1.22;
       margin: 0 0 4px;
@@ -903,15 +934,15 @@
     }
 
     .detail-orig-title {
-      font-size: 13px;
+      font-size: 12.5px;
       color: var(--tg-theme-hint-color);
-      margin: 0 0 8px;
+      margin: 0 0 7px;
     }
 
     .detail-meta {
-      font-size: 13px;
+      font-size: 12.5px;
       color: var(--tg-theme-hint-color);
-      margin-bottom: 12px;
+      margin-bottom: 11px;
       font-variant-numeric: tabular-nums;
     }
 
@@ -919,8 +950,8 @@
     .primary-facts-row {
       display: grid;
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 8px;
-      margin-bottom: 12px;
+      gap: 7px;
+      margin-bottom: 8px;
     }
 
     .primary-fact-btn {
@@ -929,9 +960,9 @@
       align-items: center;
       justify-content: center;
       text-align: center;
-      min-height: 58px;
-      padding: 9px 10px;
-      border-radius: 16px;
+      min-height: 46px;
+      padding: 6px 8px;
+      border-radius: 18px;
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
       color: var(--tg-theme-text-color);
@@ -954,8 +985,9 @@
     }
 
     .primary-fact-label {
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 600;
+      line-height: 1.15;
       color: var(--tg-theme-hint-color);
       margin-bottom: 2px;
       white-space: nowrap;
@@ -965,8 +997,9 @@
     }
 
     .primary-fact-val {
-      font-size: 14px;
+      font-size: 12.5px;
       font-weight: 800;
+      line-height: 1.2;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
       overflow: hidden;
@@ -982,26 +1015,42 @@
       color: var(--tg-theme-link-color);
     }
 
-    /* Info Facts Grid (Secondary Metadata: IMDb, TMDB, Age, Director, Runtime, Size) */
+    /* Info Facts Grid (Compact Well-Rounded Metadata Badges) */
     .info-facts-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 8px;
-      margin-bottom: 14px;
+      gap: 7px;
+      margin-bottom: 12px;
     }
 
-    @media (min-width: 720px) {
+    @media (min-width: 360px) {
+      .info-facts-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 680px) {
       .info-facts-grid {
         grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 960px) {
+      .info-facts-grid {
+        grid-template-columns: repeat(5, minmax(0, 1fr));
       }
     }
 
     .info-fact {
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      border-radius: 16px;
-      padding: 10px 12px;
+      border-radius: 18px;
+      padding: 7px 10px;
       min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 44px;
     }
 
     .info-fact.clickable {
@@ -1014,15 +1063,20 @@
     }
 
     .info-fact-label {
-      font-size: 11px;
+      font-size: 10px;
       font-weight: 600;
+      line-height: 1.15;
       color: var(--tg-theme-hint-color);
       margin-bottom: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .info-fact-value {
-      font-size: 14px;
+      font-size: 12.5px;
       font-weight: 700;
+      line-height: 1.2;
       color: var(--tg-theme-text-color);
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
@@ -1238,8 +1292,8 @@
     .detail-desc-card {
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      border-radius: var(--radius-card);
-      padding: 15px 16px;
+      border-radius: 22px;
+      padding: 13px 14px;
     }
 
     .detail-genres-line {
@@ -1273,11 +1327,11 @@
 
     /* Cast / Actors Strip */
     .cast-section {
-      margin-top: 16px;
+      margin-top: 12px;
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      border-radius: var(--radius-card);
-      padding: 15px 15px 14px;
+      border-radius: 22px;
+      padding: 13px 14px 12px;
       animation: cardReveal 260ms var(--ease-out) both;
     }
 
@@ -1337,7 +1391,8 @@
     .cast-photo-wrap {
       width: 94px;
       height: 118px;
-      border-radius: 14px;
+      flex-shrink: 0;
+      border-radius: 16px;
       overflow: hidden;
       background: var(--tg-theme-bg-color);
       border: 1px solid var(--hairline);
@@ -1392,8 +1447,8 @@
     .episodes-panel {
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      border-radius: var(--radius-card);
-      padding: 15px;
+      border-radius: 22px;
+      padding: 13px 14px;
     }
 
     .episodes-panel-title {
@@ -1418,13 +1473,13 @@
     }
 
     .season-tab {
-      min-height: 40px;
-      padding: 0 16px;
+      min-height: 38px;
+      padding: 0 15px;
       border-radius: var(--radius-pill);
       border: 1px solid var(--hairline);
       background: var(--tg-theme-bg-color);
       color: var(--tg-theme-text-color);
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 600;
       white-space: nowrap;
       flex-shrink: 0;
@@ -1444,20 +1499,20 @@
 
     .episodes-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(74px, 1fr));
-      gap: 8px;
+      grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+      gap: 7px;
       max-height: 300px;
       overflow-y: auto;
     }
 
     .ep-btn {
-      min-height: 44px;
+      min-height: 40px;
       padding: 0 8px;
       border-radius: 14px;
       border: 1px solid var(--hairline);
       background: var(--tg-theme-bg-color);
       color: var(--tg-theme-text-color);
-      font-size: 13px;
+      font-size: 12.5px;
       font-weight: 700;
       font-variant-numeric: tabular-nums;
       cursor: pointer;
@@ -1531,7 +1586,8 @@
 
     .skeleton-poster {
       width: 100%;
-      aspect-ratio: 2 / 3;
+      height: 0;
+      padding-bottom: 150%;
       border-radius: var(--radius-poster);
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
@@ -3088,9 +3144,6 @@
         const posterBox = document.getElementById("detailPosterBox");
         posterBox.innerHTML = "";
         const posterContent = createPosterNode(item, "poster-box", true);
-        posterContent.style.height = "100%";
-        posterContent.style.marginBottom = "0";
-        posterContent.style.border = "none";
         posterBox.appendChild(posterContent);
 
         document.getElementById("detailTitle").textContent = item.title || "Без названия";
