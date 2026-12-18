@@ -39,6 +39,8 @@ from telethon.errors import (
 )
 
 from kinopoisk import KinopoiskClient, KinopoiskMedia, parse_kp_id
+from omdb import OmdbClient, OmdbMedia, parse_imdb_id
+from tmdb import TmdbClient, TmdbMedia
 
 logger = logging.getLogger("telegram_streamer.grabber")
 
@@ -219,6 +221,7 @@ def _make_site_catalog_id(
     original_title: str = "",
     year: str = "",
     kp_id: int | None = None,
+    imdb_id: str | None = None,
     used_ids: set[str] | None = None,
     fallback_idx: int = 1,
 ) -> str:
@@ -227,7 +230,7 @@ def _make_site_catalog_id(
     has_ascii_orig = bool(clean_orig and re.search(r"[a-zA-Z]{2,}", clean_orig))
     slug = _translit_to_snake(clean_orig if has_ascii_orig else clean_ru)
     if not slug:
-        slug = f"kp_{kp_id}" if kp_id else f"item_{fallback_idx}"
+        slug = f"kp_{kp_id}" if kp_id else (imdb_id if imdb_id else f"item_{fallback_idx}")
     elif slug[0].isdigit():
         slug = f"m_{slug}"
 
@@ -391,18 +394,36 @@ def convert_record_to_site_catalog_entry(
     rec: dict[str, Any],
     *,
     kp_meta: KinopoiskMedia | None = None,
+    tmdb_meta: TmdbMedia | None = None,
+    omdb_meta: OmdbMedia | None = None,
     used_ids: set[str] | None = None,
     fallback_idx: int = 1,
 ) -> dict[str, Any]:
     raw_kp = rec.get("kp_id") or (kp_meta.kp_id if kp_meta else None)
     kp_id = int(raw_kp) if raw_kp and str(raw_kp).isdigit() else None
 
+    raw_tmdb = rec.get("tmdb_id") or (tmdb_meta.tmdb_id if tmdb_meta else None)
+    tmdb_id = int(raw_tmdb) if raw_tmdb and str(raw_tmdb).isdigit() else None
+    tmdb_type = rec.get("tmdb_type") or (tmdb_meta.media_type if tmdb_meta else None)
+    imdb_id = (
+        parse_imdb_id(str(rec.get("imdb_id") or ""))
+        or parse_imdb_id(tmdb_meta.imdb_id if tmdb_meta else "")
+        or parse_imdb_id(omdb_meta.imdb_id if omdb_meta else "")
+    )
+
     raw_title = (
         (kp_meta.title if kp_meta and kp_meta.title and not kp_meta.title.startswith("kp") else "")
+        or (tmdb_meta.title if tmdb_meta and tmdb_meta.title else "")
         or str(rec.get("title") or "")
-        or (f"kp{kp_id}" if kp_id else f"Title {fallback_idx}")
+        or (omdb_meta.title if omdb_meta and omdb_meta.title else "")
+        or (f"kp{kp_id}" if kp_id else (imdb_id or f"Title {fallback_idx}"))
     )
-    known_year = (kp_meta.year if kp_meta and kp_meta.year else None) or rec.get("year")
+    known_year = (
+        (kp_meta.year if kp_meta and kp_meta.year else None)
+        or (tmdb_meta.year if tmdb_meta and tmdb_meta.year else None)
+        or (omdb_meta.year if omdb_meta and omdb_meta.year else None)
+        or rec.get("year")
+    )
     clean_title, year_str = _extract_clean_title_and_year(raw_title, known_year=known_year)
     if not clean_title:
         clean_title = raw_title.strip() or f"Title {fallback_idx}"
@@ -441,7 +462,15 @@ def convert_record_to_site_catalog_entry(
     )
     category_site = "series" if is_series_like else "movies"
 
-    raw_genres = list(kp_meta.genres) if (kp_meta and kp_meta.genres) else list(rec.get("genres") or [])
+    raw_genres = (
+        list(kp_meta.genres)
+        if (kp_meta and kp_meta.genres)
+        else (
+            list(tmdb_meta.genres)
+            if (tmdb_meta and tmdb_meta.genres)
+            else list(rec.get("genres") or [])
+        )
+    )
     genres = _build_site_catalog_genres(
         raw_type=raw_type,
         kp_genres=raw_genres,
@@ -452,19 +481,80 @@ def convert_record_to_site_catalog_entry(
     poster_url = (
         str(rec.get("posterUrl") or rec.get("poster") or "").strip()
         or (kp_meta.poster_url.strip() if kp_meta and kp_meta.poster_url else "")
+        or (tmdb_meta.poster_url.strip() if tmdb_meta and tmdb_meta.poster_url else "")
+        or (omdb_meta.poster_url.strip() if omdb_meta and omdb_meta.poster_url else "")
     )
-    raw_desc = str(rec.get("description") or "").strip() or (kp_meta.description.strip() if kp_meta and kp_meta.description else "")
+    raw_desc = (
+        str(rec.get("description") or "").strip()
+        or (kp_meta.description.strip() if kp_meta and kp_meta.description else "")
+        or (tmdb_meta.overview.strip() if tmdb_meta and tmdb_meta.overview else "")
+        or (omdb_meta.plot.strip() if omdb_meta and omdb_meta.plot else "")
+    )
     description = _condense_description(raw_desc, title=clean_title, year=year_str)
 
-    orig_title = kp_meta.original_title if kp_meta else str(rec.get("original_title") or "")
+    orig_title = (
+        (kp_meta.original_title.strip() if kp_meta and kp_meta.original_title else "")
+        or (tmdb_meta.original_title.strip() if tmdb_meta and tmdb_meta.original_title else "")
+        or (omdb_meta.title.strip() if omdb_meta and omdb_meta.title else "")
+        or str(rec.get("original_title") or "")
+    )
     item_id = _make_site_catalog_id(
         clean_title,
         original_title=orig_title,
         year=year_str,
         kp_id=kp_id,
+        imdb_id=imdb_id,
         used_ids=used_ids,
         fallback_idx=fallback_idx,
     )
+
+    rating_kp = (kp_meta.rating_kp if kp_meta and kp_meta.rating_kp else None) or rec.get("rating_kp")
+    rating_tmdb = (tmdb_meta.rating_tmdb if tmdb_meta and tmdb_meta.rating_tmdb else None) or rec.get("rating_tmdb")
+    rating_imdb = (omdb_meta.rating_imdb if omdb_meta and omdb_meta.rating_imdb else None) or rec.get("rating_imdb")
+    rotten_tomatoes = (omdb_meta.rotten_tomatoes if omdb_meta and omdb_meta.rotten_tomatoes else None) or rec.get("rotten_tomatoes")
+    metascore = (omdb_meta.metascore if omdb_meta and omdb_meta.metascore else None) or rec.get("metascore")
+    age_rating = (omdb_meta.rated if omdb_meta and omdb_meta.rated else None) or rec.get("age_rating")
+
+    director = (
+        (tmdb_meta.director if tmdb_meta and tmdb_meta.director else "")
+        or (omdb_meta.director if omdb_meta and omdb_meta.director else "")
+        or str(rec.get("director") or "")
+    )
+    runtime = (
+        (tmdb_meta.runtime if tmdb_meta and tmdb_meta.runtime else None)
+        or (omdb_meta.runtime if omdb_meta and omdb_meta.runtime else None)
+        or rec.get("runtime")
+    )
+    countries = (
+        list(tmdb_meta.countries)
+        if (tmdb_meta and tmdb_meta.countries)
+        else (list(omdb_meta.countries) if (omdb_meta and omdb_meta.countries) else list(rec.get("countries") or []))
+    )
+
+    actors_out: list[dict[str, Any]] = []
+    if tmdb_meta and tmdb_meta.cast:
+        for actor in tmdb_meta.cast[:14]:
+            if actor.get("name"):
+                actors_out.append(
+                    {
+                        "name": actor["name"],
+                        "character": actor.get("character") or "",
+                        "photoUrl": actor.get("photo") or "",
+                    }
+                )
+    elif omdb_meta and omdb_meta.actors:
+        for nm in omdb_meta.actors[:12]:
+            actors_out.append({"name": nm, "character": "", "photoUrl": ""})
+    elif rec.get("cast"):
+        for actor in (rec.get("cast") or [])[:14]:
+            if isinstance(actor, dict) and actor.get("name"):
+                actors_out.append(
+                    {
+                        "name": actor["name"],
+                        "character": actor.get("character") or "",
+                        "photoUrl": actor.get("photo") or actor.get("photoUrl") or "",
+                    }
+                )
 
     out: dict[str, Any] = {
         "id": item_id,
@@ -475,6 +565,48 @@ def convert_record_to_site_catalog_entry(
         "posterUrl": poster_url,
         "description": description,
     }
+    if orig_title:
+        out["originalTitle"] = orig_title
+    if kp_id:
+        out["kpId"] = kp_id
+    if tmdb_id:
+        out["tmdbId"] = tmdb_id
+        if tmdb_type:
+            out["tmdbType"] = tmdb_type
+    if imdb_id:
+        out["imdbId"] = imdb_id
+
+    ratings_obj: dict[str, Any] = {}
+    if rating_kp:
+        ratings_obj["kp"] = round(float(rating_kp), 1)
+    if rating_tmdb:
+        ratings_obj["tmdb"] = round(float(rating_tmdb), 1)
+    if rating_imdb:
+        ratings_obj["imdb"] = round(float(rating_imdb), 1)
+    if rotten_tomatoes:
+        ratings_obj["rottenTomatoes"] = rotten_tomatoes
+    if metascore:
+        ratings_obj["metascore"] = int(metascore)
+    if ratings_obj:
+        out["ratings"] = ratings_obj
+
+    if age_rating:
+        out["ageRating"] = age_rating
+    if runtime:
+        out["runtime"] = int(runtime)
+    if director:
+        out["director"] = director
+    if countries:
+        out["countries"] = countries[:4]
+    if tmdb_meta and tmdb_meta.tagline:
+        out["tagline"] = tmdb_meta.tagline
+    if tmdb_meta and tmdb_meta.backdrop_url:
+        out["backdropUrl"] = tmdb_meta.backdrop_url
+    if tmdb_meta and tmdb_meta.trailer_url:
+        out["trailerUrl"] = tmdb_meta.trailer_url
+    if actors_out:
+        out["actors"] = actors_out
+
     if category_site == "movies":
         single_url = ""
         if rec.get("streamUrl"):
@@ -723,6 +855,8 @@ class GrabberManager:
         fqdn: str,
         id_prefix: str,
         kinopoisk: KinopoiskClient | None,
+        tmdb: TmdbClient | None = None,
+        omdb: OmdbClient | None = None,
         send_poster_to_bin: bool,
         get_file_info_fn: Callable[[Any], tuple[str, int, str]],
         human_readable_size_fn: Callable[[int], str],
@@ -751,6 +885,8 @@ class GrabberManager:
         self.forum_group = forum_group
         self.forum_id_prefix = (forum_id_prefix or "g").strip() or "g"
         self.kinopoisk = kinopoisk
+        self.tmdb = tmdb
+        self.omdb = omdb
         self.send_poster_to_bin = send_poster_to_bin
         self.get_file_info = get_file_info_fn
         self.human_readable_size = human_readable_size_fn
@@ -773,8 +909,9 @@ class GrabberManager:
         self._bot_username: str | None = None
         self._relay_future: asyncio.Future | None = None
         self._relay_lock = asyncio.Lock()
-        self._on_demand_tasks: dict[int, asyncio.Task] = {}
+        self._on_demand_tasks: dict[Any, asyncio.Task] = {}
         self._negative_kp_cache: dict[int, float] = {}
+        self._negative_imdb_cache: dict[str, float] = {}
 
         self.progress: dict[str, Any] = {
             "mode": "",
@@ -789,6 +926,7 @@ class GrabberManager:
 
         self.grabbed_keys: set[str] = set()
         self.grabbed_kp_ids: set[int] = set()
+        self.grabbed_imdb_ids: set[str] = set()
         self.grabbed_items: list[dict[str, Any]] = []
         self.export_records: list[dict[str, Any]] = []
         self._load_grabbed()
@@ -809,8 +947,12 @@ class GrabberManager:
                     keys = data.get("keys", [])
                     items = data.get("items", [])
                     kp_ids = data.get("kp_ids", [])
+                    imdb_ids = data.get("imdb_ids", [])
                     self.grabbed_keys = {_normalize_key(str(x)) for x in keys if str(x).strip()}
                     self.grabbed_kp_ids = {int(x) for x in kp_ids if str(x).isdigit()}
+                    self.grabbed_imdb_ids = {
+                        parsed for x in imdb_ids if (parsed := parse_imdb_id(str(x))) is not None
+                    }
                     self.grabbed_items = items if isinstance(items, list) else []
                     for item in self.grabbed_items:
                         if isinstance(item, dict):
@@ -823,10 +965,15 @@ class GrabberManager:
                                 kid_int = int(kid)
                                 self.grabbed_kp_ids.add(kid_int)
                                 self.grabbed_keys.add(f"kp{kid_int}")
+                            iid = parse_imdb_id(str(item.get("imdb_id") or ""))
+                            if iid:
+                                self.grabbed_imdb_ids.add(iid)
+                                self.grabbed_keys.add(iid)
         except Exception as e:
             logger.warning(f"Failed to load {GRABBED_FILE}: {e}")
             self.grabbed_keys = set()
             self.grabbed_kp_ids = set()
+            self.grabbed_imdb_ids = set()
             self.grabbed_items = []
 
     def _save_grabbed(self) -> None:
@@ -834,6 +981,7 @@ class GrabberManager:
             payload = {
                 "keys": sorted(self.grabbed_keys),
                 "kp_ids": sorted(self.grabbed_kp_ids),
+                "imdb_ids": sorted(self.grabbed_imdb_ids),
                 "items": self.grabbed_items,
             }
             with open(GRABBED_FILE, "w", encoding="utf-8") as f:
@@ -854,6 +1002,7 @@ class GrabberManager:
 
     def _append_to_export_file(self, record: dict[str, Any]) -> None:
         kp_id = record.get("kp_id")
+        imdb_id = parse_imdb_id(str(record.get("imdb_id") or ""))
         norm_title = _normalize_key(str(record.get("title", "")))
         replaced = False
         for i, existing in enumerate(self.export_records):
@@ -861,7 +1010,12 @@ class GrabberManager:
                 self.export_records[i] = record
                 replaced = True
                 break
-            if not kp_id and norm_title and _normalize_key(str(existing.get("title", ""))) == norm_title:
+            ex_imdb = parse_imdb_id(str(existing.get("imdb_id") or ""))
+            if imdb_id and ex_imdb and ex_imdb == imdb_id:
+                self.export_records[i] = record
+                replaced = True
+                break
+            if not kp_id and not imdb_id and norm_title and _normalize_key(str(existing.get("title", ""))) == norm_title:
                 self.export_records[i] = record
                 replaced = True
                 break
@@ -899,7 +1053,7 @@ class GrabberManager:
         if not m:
             return None
         token = re.sub(r"\.(?:mp4|m4v|mov|webm|mkv)$", "", m.group(1).strip(), flags=re.IGNORECASE)
-        if not token or token.lower().startswith("kp"):
+        if not token or token.lower().startswith("kp") or parse_imdb_id(token) is not None:
             return None
         f_pref = self.forum_id_prefix.lower()
         b_pref = self.id_prefix.lower()
@@ -923,11 +1077,17 @@ class GrabberManager:
         *,
         entry_title: str,
         entry_kp_id: Any,
+        entry_imdb_id: Any = None,
         target_kp: int | None,
+        target_imdb: str | None = None,
         queries: list[str],
     ) -> bool:
         entry_kp_int = int(entry_kp_id) if entry_kp_id and str(entry_kp_id).isdigit() else None
         if target_kp and entry_kp_int and entry_kp_int == target_kp:
+            return True
+
+        entry_imdb = parse_imdb_id(str(entry_imdb_id or ""))
+        if target_imdb and entry_imdb and entry_imdb == target_imdb:
             return True
 
         entry_base = _normalize_key(_strip_episode_suffix(entry_title))
@@ -937,6 +1097,8 @@ class GrabberManager:
             if not q:
                 continue
             if target_kp and entry_kp_int and entry_kp_int != target_kp:
+                continue
+            if target_imdb and entry_imdb and entry_imdb != target_imdb:
                 continue
             q_base = _normalize_key(_strip_episode_suffix(q))
             if q_base and entry_base and q_base == entry_base:
@@ -953,16 +1115,23 @@ class GrabberManager:
         query: str = "",
         title: str = "",
         kp_id: int | None = None,
+        imdb_id: str | None = None,
     ) -> list[str]:
         target_kp = int(kp_id) if kp_id else (parse_kp_id(query) or parse_kp_id(title))
-        text_queries = [s for s in (title, query) if s and parse_kp_id(s) is None]
+        target_imdb = parse_imdb_id(imdb_id or "") or parse_imdb_id(query) or parse_imdb_id(title)
+        text_queries = [
+            s for s in (title, query)
+            if s and parse_kp_id(s) is None and parse_imdb_id(s) is None
+        ]
 
         found: set[str] = set()
         for s_key, item in self.catalog.items():
             if self._entry_matches(
                 entry_title=str(item.get("title") or ""),
                 entry_kp_id=item.get("kp_id"),
+                entry_imdb_id=item.get("imdb_id"),
                 target_kp=target_kp,
+                target_imdb=target_imdb,
                 queries=text_queries,
             ):
                 found.add(str(s_key))
@@ -971,7 +1140,9 @@ class GrabberManager:
             if self._entry_matches(
                 entry_title=str(rec.get("title") or ""),
                 entry_kp_id=rec.get("kp_id"),
+                entry_imdb_id=rec.get("imdb_id"),
                 target_kp=target_kp,
+                target_imdb=target_imdb,
                 queries=text_queries,
             ):
                 for s in rec.get("seasons") or []:
@@ -988,9 +1159,15 @@ class GrabberManager:
         query: str = "",
         title: str = "",
         kp_id: int | None = None,
+        imdb_id: str | None = None,
     ) -> bool:
         """Check whether a movie/series actually exists right now in BIN_CHANNEL or FORUM_GROUP."""
-        candidate_keys = self._find_candidate_storage_keys(query=query, title=title, kp_id=kp_id)
+        candidate_keys = self._find_candidate_storage_keys(
+            query=query,
+            title=title,
+            kp_id=kp_id,
+            imdb_id=imdb_id,
+        )
         if not candidate_keys:
             return False
 
@@ -1005,6 +1182,9 @@ class GrabberManager:
         kid = record.get("kp_id")
         if kid and str(kid).isdigit():
             return f"kp:{int(kid)}"
+        iid = parse_imdb_id(str(record.get("imdb_id") or ""))
+        if iid:
+            return f"imdb:{iid}"
         t_key = _title_match_key(str(record.get("title") or ""))
         if t_key:
             return f"t:{t_key}"
@@ -1051,6 +1231,7 @@ class GrabberManager:
         query: str = "",
         title: str = "",
         kp_id: int | None = None,
+        imdb_id: str | None = None,
         kp_meta: KinopoiskMedia | None = None,
     ) -> dict[str, Any] | None:
         """
@@ -1058,6 +1239,7 @@ class GrabberManager:
         that already exists in BIN_CHANNEL / FORUM_GROUP so /grab returns its links in the output file.
         """
         resolved_kp = int(kp_id) if kp_id else (kp_meta.kp_id if kp_meta else (parse_kp_id(query) or parse_kp_id(title)))
+        resolved_imdb = parse_imdb_id(imdb_id or "") or parse_imdb_id(query) or parse_imdb_id(title)
         query_variants: list[str] = []
         for candidate_q in (
             title,
@@ -1066,13 +1248,19 @@ class GrabberManager:
             kp_meta.title if kp_meta else "",
             kp_meta.original_title if kp_meta else "",
         ):
-            if candidate_q and parse_kp_id(candidate_q) is None and candidate_q not in query_variants:
+            if (
+                candidate_q
+                and parse_kp_id(candidate_q) is None
+                and parse_imdb_id(candidate_q) is None
+                and candidate_q not in query_variants
+            ):
                 query_variants.append(candidate_q)
 
         candidate_keys = self._find_candidate_storage_keys(
             query=query or (kp_meta.title if kp_meta else ""),
             title=title or (kp_meta.display_title() if kp_meta else ""),
             kp_id=resolved_kp,
+            imdb_id=resolved_imdb,
         )
         catalog_items = [
             self.catalog[k]
@@ -1086,7 +1274,9 @@ class GrabberManager:
             if self._entry_matches(
                 entry_title=str(rec.get("title") or ""),
                 entry_kp_id=rec.get("kp_id"),
+                entry_imdb_id=rec.get("imdb_id"),
                 target_kp=resolved_kp,
+                target_imdb=resolved_imdb,
                 queries=query_variants,
             ):
                 matched_export = rec
@@ -1110,6 +1300,9 @@ class GrabberManager:
                 record["kp_id"] = int(matched_export["kp_id"])
             elif resolved_kp:
                 record["kp_id"] = int(resolved_kp)
+            ex_imdb = parse_imdb_id(str(matched_export.get("imdb_id") or "")) or resolved_imdb
+            if ex_imdb:
+                record["imdb_id"] = ex_imdb
             if matched_export.get("year"):
                 record["year"] = int(matched_export["year"])
             elif kp_meta and kp_meta.year:
@@ -1134,6 +1327,12 @@ class GrabberManager:
                         if ik and str(ik).isdigit():
                             record["kp_id"] = int(ik)
                             break
+                if not record.get("imdb_id"):
+                    for item in catalog_items:
+                        ii = parse_imdb_id(str(item.get("imdb_id") or ""))
+                        if ii:
+                            record["imdb_id"] = ii
+                            break
 
             if not record["poster"] and kp_meta and kp_meta.poster_url:
                 record["poster"] = kp_meta.poster_url
@@ -1155,6 +1354,12 @@ class GrabberManager:
                 ik = item.get("kp_id")
                 if ik and str(ik).isdigit():
                     resolved_kp = int(ik)
+                    break
+        if not resolved_imdb:
+            for item in catalog_items:
+                ii = parse_imdb_id(str(item.get("imdb_id") or ""))
+                if ii:
+                    resolved_imdb = ii
                     break
 
         poster_url = ""
@@ -1199,6 +1404,8 @@ class GrabberManager:
         }
         if resolved_kp:
             record["kp_id"] = int(resolved_kp)
+        if resolved_imdb:
+            record["imdb_id"] = resolved_imdb
         if year_val:
             record["year"] = int(year_val)
 
@@ -1372,8 +1579,10 @@ class GrabberManager:
         title: str,
         media_type: str,
         kp_id: int | None = None,
+        imdb_id: str | None = None,
     ) -> None:
-        self.unmark_grabbed(title=title, kp_id=kp_id)
+        clean_imdb = parse_imdb_id(imdb_id or "")
+        self.unmark_grabbed(title=title, kp_id=kp_id, imdb_id=clean_imdb)
         q_key = _normalize_key(query)
         t_key = _normalize_key(title)
         if q_key:
@@ -1383,6 +1592,9 @@ class GrabberManager:
         if kp_id:
             self.grabbed_kp_ids.add(int(kp_id))
             self.grabbed_keys.add(f"kp{int(kp_id)}")
+        if clean_imdb:
+            self.grabbed_imdb_ids.add(clean_imdb)
+            self.grabbed_keys.add(clean_imdb)
         entry: dict[str, Any] = {
             "query": query,
             "title": title,
@@ -1391,11 +1603,14 @@ class GrabberManager:
         }
         if kp_id:
             entry["kp_id"] = int(kp_id)
+        if clean_imdb:
+            entry["imdb_id"] = clean_imdb
         self.grabbed_items.append(entry)
         self._save_grabbed()
 
-    def unmark_grabbed(self, *, title: str = "", kp_id: int | None = None) -> int:
-        """Remove a title / kp_id from grabbed.json so it can be cleanly re-grabbed."""
+    def unmark_grabbed(self, *, title: str = "", kp_id: int | None = None, imdb_id: str | None = None) -> int:
+        """Remove a title / kp_id / imdb_id from grabbed.json so it can be cleanly re-grabbed."""
+        clean_imdb = parse_imdb_id(imdb_id or "")
         norm_title = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", title or ""))
         norm_full = _normalize_key(title or "")
         removed = 0
@@ -1403,6 +1618,9 @@ class GrabberManager:
         if kp_id:
             self.grabbed_kp_ids.discard(int(kp_id))
             self.grabbed_keys.discard(f"kp{int(kp_id)}")
+        if clean_imdb:
+            self.grabbed_imdb_ids.discard(clean_imdb)
+            self.grabbed_keys.discard(clean_imdb)
         for k in (norm_title, norm_full):
             if k:
                 self.grabbed_keys.discard(k)
@@ -1413,10 +1631,13 @@ class GrabberManager:
                 kept_items.append(item)
                 continue
             item_kp = item.get("kp_id")
+            item_imdb = parse_imdb_id(str(item.get("imdb_id") or ""))
             item_t = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", str(item.get("title") or "")))
             item_q = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", str(item.get("query") or "")))
             matched = False
             if kp_id and item_kp and int(item_kp) == int(kp_id):
+                matched = True
+            elif clean_imdb and item_imdb and item_imdb == clean_imdb:
                 matched = True
             elif norm_title and (item_t == norm_title or item_q == norm_title):
                 matched = True
@@ -1425,6 +1646,9 @@ class GrabberManager:
                 if item_kp:
                     self.grabbed_kp_ids.discard(int(item_kp))
                     self.grabbed_keys.discard(f"kp{int(item_kp)}")
+                if item_imdb:
+                    self.grabbed_imdb_ids.discard(item_imdb)
+                    self.grabbed_keys.discard(item_imdb)
                 for field in ("query", "title"):
                     val = _normalize_key(str(item.get(field) or ""))
                     if val:
@@ -1436,15 +1660,21 @@ class GrabberManager:
         self._save_grabbed()
         return removed
 
-    def remove_export_record(self, *, title: str = "", kp_id: int | None = None) -> int:
-        """Remove a title / kp_id from grabbed_export.json."""
+    def remove_export_record(self, *, title: str = "", kp_id: int | None = None, imdb_id: str | None = None) -> int:
+        """Remove a title / kp_id / imdb_id from grabbed_export.json."""
+        clean_imdb = parse_imdb_id(imdb_id or "")
         norm_title = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", title or ""))
         kept: list[dict[str, Any]] = []
         removed = 0
         for rec in self.export_records:
             rec_kp = rec.get("kp_id")
+            rec_imdb = parse_imdb_id(str(rec.get("imdb_id") or ""))
             rec_t = _normalize_key(re.sub(r"\s*\(\d{4}(?:\s*[–-]\s*(?:\d{4}|\.\.\.))?\)\s*$", "", str(rec.get("title") or "")))
-            if (kp_id and rec_kp and int(rec_kp) == int(kp_id)) or (norm_title and rec_t == norm_title):
+            if (
+                (kp_id and rec_kp and int(rec_kp) == int(kp_id))
+                or (clean_imdb and rec_imdb and rec_imdb == clean_imdb)
+                or (norm_title and rec_t == norm_title)
+            ):
                 removed += 1
             else:
                 kept.append(rec)
@@ -1847,13 +2077,16 @@ class GrabberManager:
             await self._sleep_interruptible(2.0)
         return None, latest_incoming
 
-    async def _send_kp_id_and_get_media(self, kp_id: int) -> tuple[Any, Any]:
-        """Send kp{kp_id} directly to SOURCE_BOT DM and return (media_message, chat_peer)."""
+    async def _send_source_id_and_get_media(self, source_token: str) -> tuple[Any, Any]:
+        """Send kp{id} or tt{id} directly to SOURCE_BOT DM and return (media_message, chat_peer)."""
+        token = (source_token or "").strip()
+        if not token:
+            raise SourceNotFoundError("Пустой идентификатор источника.")
         source_entity = await self._get_source_entity()
         before_id = await self._ensure_dm_started(source_entity)
 
         await self._call_with_flood_wait(
-            lambda: self.user_client.send_message(source_entity, f"kp{kp_id}")
+            lambda: self.user_client.send_message(source_entity, token)
         )
         await self._sleep_interruptible(STEP_DELAY_SECONDS)
 
@@ -1896,9 +2129,13 @@ class GrabberManager:
 
         reply_hint = (getattr(latest_incoming, "raw_text", None) or "").strip() if latest_incoming else ""
         raise SourceNotFoundError(
-            f"Бот @{self.source_bot} не выдал видео по kp{kp_id}."
+            f"Бот @{self.source_bot} не выдал видео по {token}."
             + (f" Ответ: «{reply_hint[:140]}»" if reply_hint else "")
         )
+
+    async def _send_kp_id_and_get_media(self, kp_id: int) -> tuple[Any, Any]:
+        """Backward-compatible wrapper for kp{kp_id}."""
+        return await self._send_source_id_and_get_media(f"kp{int(kp_id)}")
 
     async def _send_inline_and_get_media(self, inline_res: Any) -> tuple[Any, Any]:
         """Click inline result inside SOURCE_BOT DM and return (media_message, chat_peer)."""
@@ -2043,12 +2280,14 @@ class GrabberManager:
         display_title: str,
         *,
         kp_id: int | None = None,
+        imdb_id: str | None = None,
         poster_url: str = "",
         category: str = "Фильм",
     ) -> tuple[int, str, str]:
         if not _has_video_media(msg):
             raise RuntimeError("Сообщение не содержит видео/документ для выгрузки.")
 
+        clean_imdb = parse_imdb_id(imdb_id)
         target_storage = self._active_storage()
         target_chat = self._active_chat()
         target_prefix = self._active_prefix()
@@ -2107,6 +2346,7 @@ class GrabberManager:
             display_title,
             self.human_readable_size(file_size),
             kp_id=kp_id,
+            imdb_id=clean_imdb,
             poster_url=poster_url,
             storage=target_storage,
         )
@@ -2118,6 +2358,8 @@ class GrabberManager:
         ]
         if kp_id:
             caption_lines.append(f"🎞 <b>KP:</b> <code>kp{int(kp_id)}</code>")
+        if clean_imdb:
+            caption_lines.append(f"🎬 <b>IMDb:</b> <code>{html.escape(clean_imdb)}</code>")
         if poster_url:
             caption_lines.append(f"🖼 <b>Постер:</b> <code>{html.escape(poster_url)}</code>")
         caption_lines.append(f"🔗 <code>{html.escape(stream_url)}</code>")
@@ -2194,14 +2436,16 @@ class GrabberManager:
         title: str,
         category: str,
         kp_id: int | None,
+        imdb_id: str | None = None,
         poster_url: str,
         poster_bytes: bytes | None,
         first_code_id: str,
     ) -> None:
-        """Send poster photo + kp_id metadata once per title to FORUM_GROUP (Постеры topic) or BIN_CHANNEL, and PUBLIC_CHANNEL."""
+        """Send poster photo + kp_id/imdb_id metadata once per title to FORUM_GROUP (Постеры topic) or BIN_CHANNEL, and PUBLIC_CHANNEL."""
         if not poster_url and not poster_bytes:
             return
 
+        clean_imdb = parse_imdb_id(imdb_id or "")
         if not poster_bytes and poster_url:
             poster_bytes = await self._download_url_bytes(poster_url)
 
@@ -2226,6 +2470,8 @@ class GrabberManager:
             ]
             if kp_id:
                 bin_lines.append(f"🎞 <b>KP ID:</b> <code>kp{int(kp_id)}</code>")
+            if clean_imdb:
+                bin_lines.append(f"🎬 <b>IMDb ID:</b> <code>{html.escape(clean_imdb)}</code>")
             if poster_url:
                 bin_lines.append(f"🔗 <b>Постер:</b> <code>{html.escape(poster_url)}</code>")
 
@@ -2273,6 +2519,8 @@ class GrabberManager:
             ]
             if kp_id:
                 pub_lines.append(f"🎞 <b>KP:</b> <code>kp{int(kp_id)}</code>")
+            if clean_imdb:
+                pub_lines.append(f"🎬 <b>IMDb:</b> <code>{html.escape(clean_imdb)}</code>")
             if self.brand_footer:
                 pub_lines.append("")
                 pub_lines.append(html.escape(self.brand_footer))
@@ -2290,7 +2538,7 @@ class GrabberManager:
                 logger.warning(f"Failed to send poster to PUBLIC_CHANNEL for '{title}': {e}")
 
     # ------------------------------------------------------------------
-    # Core Episode / Season Scraper (Shared by KP ID & Inline Modes)
+    # Core Episode / Season Scraper (Shared by KP ID, IMDb ID & Inline Modes)
     # ------------------------------------------------------------------
     async def _scrape_all_episodes_and_report(
         self,
@@ -2301,6 +2549,7 @@ class GrabberManager:
         poster_url: str,
         poster_bytes: bytes | None,
         kp_id: int | None,
+        imdb_id: str | None = None,
         year: int | None,
         first_msg: Any,
         chat_peer: Any,
@@ -2310,6 +2559,7 @@ class GrabberManager:
         if not _has_video_media(first_msg):
             raise RuntimeError(f"Бот @{self.source_bot} не выдал видеофайл для «{title}».")
 
+        clean_imdb = parse_imdb_id(imdb_id or "")
         msg = first_msg
         has_fwd = _find_button(msg, _is_forward_button) is not None
         has_season_btn = _find_button(msg, _is_season_menu_button) is not None
@@ -2342,15 +2592,17 @@ class GrabberManager:
             msg,
             first_display,
             kp_id=kp_id,
+            imdb_id=clean_imdb,
             poster_url=poster_url,
             category=category,
         )
 
-        # Publish poster photo + kp_id to FORUM_GROUP (Постеры) / BIN_CHANNEL and PUBLIC_CHANNEL once per title
+        # Publish poster photo + kp_id/imdb_id to FORUM_GROUP (Постеры) / BIN_CHANNEL and PUBLIC_CHANNEL once per title
         await self._publish_poster_to_channels(
             title=title,
             category=category,
             kp_id=kp_id,
+            imdb_id=clean_imdb,
             poster_url=poster_url,
             poster_bytes=poster_bytes,
             first_code_id=first_code_id,
@@ -2371,6 +2623,8 @@ class GrabberManager:
             }
             if kp_id:
                 record["kp_id"] = int(kp_id)
+            if clean_imdb:
+                record["imdb_id"] = clean_imdb
             if year:
                 record["year"] = int(year)
             self._append_to_export_file(record)
@@ -2414,6 +2668,7 @@ class GrabberManager:
                     msg,
                     ep_display,
                     kp_id=kp_id,
+                    imdb_id=clean_imdb,
                     poster_url=poster_url,
                     category=category,
                 )
@@ -2479,6 +2734,7 @@ class GrabberManager:
                 msg,
                 ep_display,
                 kp_id=kp_id,
+                imdb_id=clean_imdb,
                 poster_url=poster_url,
                 category=category,
             )
@@ -2503,6 +2759,8 @@ class GrabberManager:
         }
         if kp_id:
             record["kp_id"] = int(kp_id)
+        if clean_imdb:
+            record["imdb_id"] = clean_imdb
         if year:
             record["year"] = int(year)
 
@@ -2511,6 +2769,7 @@ class GrabberManager:
             title=title,
             media_type=category,
             kp_id=kp_id,
+            imdb_id=clean_imdb,
         )
         self._append_to_export_file(record)
         if self.on_media_upserted is not None:
@@ -2523,8 +2782,53 @@ class GrabberManager:
         return {"status": "ok", "record": record}
 
     # ------------------------------------------------------------------
-    # Mode A: Kinopoisk Metadata + Direct kp{id}
+    # Mode A: Kinopoisk / IMDb Metadata + Direct kp{id} / tt{id}
     # ------------------------------------------------------------------
+    async def _resolve_imdb_for_kp(self, kp_meta: KinopoiskMedia) -> str | None:
+        if self.tmdb:
+            cached = self.tmdb.lookup_cached(
+                kp_id=kp_meta.kp_id,
+                title=kp_meta.title,
+                original_title=kp_meta.original_title,
+                year=kp_meta.year,
+                media_type=kp_meta.category,
+            )
+            if cached and cached.imdb_id:
+                return parse_imdb_id(cached.imdb_id)
+            if self.tmdb.is_configured():
+                tm = await self.tmdb.resolve_for_item(
+                    kp_id=kp_meta.kp_id,
+                    title=kp_meta.title,
+                    original_title=kp_meta.original_title,
+                    year=kp_meta.year,
+                    media_type=kp_meta.category,
+                    save_now=True,
+                )
+                if tm and tm.imdb_id:
+                    return parse_imdb_id(tm.imdb_id)
+        if self.omdb:
+            om = self.omdb.lookup_cached(
+                kp_id=kp_meta.kp_id,
+                title=kp_meta.title,
+                original_title=kp_meta.original_title,
+                year=kp_meta.year,
+                media_type=kp_meta.category,
+            )
+            if om and om.imdb_id:
+                return om.imdb_id
+            if self.omdb.is_configured() and kp_meta.original_title:
+                om = await self.omdb.resolve_for_item(
+                    kp_id=kp_meta.kp_id,
+                    title=kp_meta.title,
+                    original_title=kp_meta.original_title,
+                    year=kp_meta.year,
+                    media_type=kp_meta.category,
+                    save_now=True,
+                )
+                if om and om.imdb_id:
+                    return om.imdb_id
+        return None
+
     async def _process_kp_media(
         self,
         *,
@@ -2550,7 +2854,41 @@ class GrabberManager:
                 )
             return {"status": "duplicate", "title": title, "record": existing_rec}
 
-        msg, chat_peer = await self._send_kp_id_and_get_media(kp_meta.kp_id)
+        resolved_imdb: str | None = None
+        if self.tmdb:
+            tm_cached = self.tmdb.lookup_cached(
+                kp_id=kp_meta.kp_id,
+                title=kp_meta.title,
+                original_title=kp_meta.original_title,
+                year=kp_meta.year,
+                media_type=kp_meta.category,
+            )
+            if tm_cached and tm_cached.imdb_id:
+                resolved_imdb = parse_imdb_id(tm_cached.imdb_id)
+        if not resolved_imdb and self.omdb:
+            om_cached = self.omdb.lookup_cached(
+                kp_id=kp_meta.kp_id,
+                title=kp_meta.title,
+                original_title=kp_meta.original_title,
+                year=kp_meta.year,
+                media_type=kp_meta.category,
+            )
+            if om_cached and om_cached.imdb_id:
+                resolved_imdb = om_cached.imdb_id
+
+        try:
+            msg, chat_peer = await self._send_kp_id_and_get_media(kp_meta.kp_id)
+        except SourceNotFoundError:
+            # Automatically fall back to IMDb tt-ID if SOURCE_BOT doesn't know kp{id}
+            if not resolved_imdb:
+                resolved_imdb = await self._resolve_imdb_for_kp(kp_meta)
+            if resolved_imdb:
+                logger.info(
+                    f"kp{kp_meta.kp_id} not found in @{self.source_bot}, trying IMDb ID {resolved_imdb}"
+                )
+                msg, chat_peer = await self._send_source_id_and_get_media(resolved_imdb)
+            else:
+                raise
 
         poster_url = kp_meta.poster_url
         poster_bytes = await self._download_url_bytes(poster_url) if poster_url else None
@@ -2566,6 +2904,7 @@ class GrabberManager:
             poster_url=poster_url,
             poster_bytes=poster_bytes,
             kp_id=kp_meta.kp_id,
+            imdb_id=resolved_imdb,
             year=kp_meta.year,
             first_msg=msg,
             chat_peer=chat_peer,
@@ -2704,6 +3043,213 @@ class GrabberManager:
             self._negative_kp_cache[kp_id] = time.monotonic()
             return None
 
+    async def _process_imdb_media(
+        self,
+        *,
+        query_text: str,
+        imdb_id: str,
+        notify_duplicate: bool = True,
+        send_report: bool = True,
+        on_demand: bool = False,
+    ) -> dict[str, Any]:
+        iid = parse_imdb_id(imdb_id)
+        if not iid:
+            raise SourceNotFoundError(f"Некорректный IMDb ID: {imdb_id}")
+
+        omdb_meta: OmdbMedia | None = None
+        if self.omdb and self.omdb.is_configured():
+            omdb_meta = await self.omdb.get_by_imdb_id(iid)
+        elif self.omdb:
+            omdb_meta = self.omdb.lookup_cached(imdb_id=iid)
+
+        tmdb_meta: TmdbMedia | None = None
+        if self.tmdb and self.tmdb.is_configured():
+            tmdb_meta = await self.tmdb.get_by_imdb_id(iid)
+        elif self.tmdb:
+            tmdb_meta = self.tmdb.lookup_cached(imdb_id=iid)
+
+        kp_meta: KinopoiskMedia | None = None
+        search_q = (
+            (tmdb_meta.title if tmdb_meta and tmdb_meta.title else "")
+            or (omdb_meta.title if omdb_meta and omdb_meta.title else "")
+        )
+        if self.kinopoisk and self.kinopoisk.is_configured() and search_q:
+            try:
+                kp_meta = await self.kinopoisk.search_by_keyword(search_q)
+            except Exception as kp_err:
+                logger.debug(f"KP search skipped for IMDb {iid} ({search_q}): {kp_err}")
+
+        year = (
+            (kp_meta.year if kp_meta and kp_meta.year else None)
+            or (tmdb_meta.year if tmdb_meta and tmdb_meta.year else None)
+            or (omdb_meta.year if omdb_meta and omdb_meta.year else None)
+        )
+        base_title = (
+            (kp_meta.title if kp_meta and kp_meta.title else "")
+            or (tmdb_meta.title if tmdb_meta and tmdb_meta.title else "")
+            or (omdb_meta.title if omdb_meta and omdb_meta.title else "")
+            or iid
+        )
+        title = kp_meta.display_title() if kp_meta else (f"{base_title} ({year})" if year and f"({year})" not in base_title else base_title)
+        category = (
+            (kp_meta.category if kp_meta and kp_meta.category else "")
+            or ("Сериал" if ((tmdb_meta and tmdb_meta.media_type == "tv") or (omdb_meta and omdb_meta.media_type == "series")) else "Фильм")
+        )
+        kp_id_val = kp_meta.kp_id if kp_meta else None
+
+        if not on_demand and await self.is_in_channel(query=query_text, title=title, kp_id=kp_id_val, imdb_id=iid):
+            existing_rec = await self.get_existing_export_record(
+                query=query_text,
+                title=title,
+                kp_id=kp_id_val,
+                imdb_id=iid,
+                kp_meta=kp_meta,
+            )
+            if notify_duplicate:
+                suffix = " (добавлен в файл)" if existing_rec else ""
+                await self._notify_admin(
+                    f"⏭ Пропущено{suffix} — уже есть в канале: <b>{html.escape(title)}</b> (<code>{html.escape(iid)}</code>)",
+                    parse_mode="html",
+                )
+            return {"status": "duplicate", "title": title, "record": existing_rec}
+
+        try:
+            msg, chat_peer = await self._send_source_id_and_get_media(iid)
+        except SourceNotFoundError:
+            if kp_id_val:
+                logger.info(f"{iid} not found directly in @{self.source_bot}, trying kp{kp_id_val}")
+                msg, chat_peer = await self._send_kp_id_and_get_media(kp_id_val)
+            else:
+                raise
+
+        poster_url = (
+            (kp_meta.poster_url if kp_meta and kp_meta.poster_url else "")
+            or (tmdb_meta.poster_url if tmdb_meta and tmdb_meta.poster_url else "")
+            or (omdb_meta.poster_url if omdb_meta and omdb_meta.poster_url else "")
+        )
+        poster_bytes = await self._download_url_bytes(poster_url) if poster_url else None
+        if not poster_url:
+            thumb_bytes, fallback_url = await self._extract_thumb_bytes(None, sent_msg=msg)
+            poster_bytes = thumb_bytes
+            poster_url = await self._upload_to_imgbb(thumb_bytes, fallback_url)
+
+        return await self._scrape_all_episodes_and_report(
+            query_text=query_text,
+            title=title,
+            category=category,
+            poster_url=poster_url,
+            poster_bytes=poster_bytes,
+            kp_id=kp_id_val,
+            imdb_id=iid,
+            year=year,
+            first_msg=msg,
+            chat_peer=chat_peer,
+            send_report=send_report,
+            on_demand=on_demand,
+        )
+
+    def resolve_imdb_target(
+        self,
+        imdb_id: str,
+        season: int | None = None,
+        episode: int | None = None,
+    ) -> tuple[str, int] | None:
+        iid = parse_imdb_id(imdb_id)
+        if not iid:
+            return None
+        target_season = season or 1
+        target_episode = episode or 1
+        for rec in reversed(self.export_records):
+            if parse_imdb_id(str(rec.get("imdb_id") or "")) != iid:
+                continue
+            seasons = rec.get("seasons") or []
+            if not seasons:
+                continue
+            chosen_season = None
+            for s in seasons:
+                if s.get("season") == target_season:
+                    chosen_season = s
+                    break
+            if chosen_season is None and season is None:
+                chosen_season = seasons[0]
+            if not chosen_season:
+                continue
+            episodes = chosen_season.get("episodes") or []
+            chosen_ep = None
+            for ep in episodes:
+                if ep.get("number") == target_episode:
+                    chosen_ep = ep
+                    break
+            if chosen_ep is None and episode is None and episodes:
+                chosen_ep = episodes[0]
+            if not chosen_ep:
+                continue
+            parsed = self._extract_storage_from_url(str(chosen_ep.get("url") or ""))
+            if parsed:
+                return parsed
+        return None
+
+    async def grab_single_imdb_on_demand(
+        self,
+        imdb_id: str,
+        season: int | None = None,
+        episode: int | None = None,
+    ) -> tuple[str, int] | None:
+        iid = parse_imdb_id(imdb_id)
+        if not iid:
+            return None
+        existing = self.resolve_imdb_target(iid, season=season, episode=episode)
+        if existing:
+            s_key = f"{existing[0]}:{existing[1]}"
+            if self.verify_channel_ids is not None:
+                live_keys, _ = await self.verify_channel_ids([s_key])
+                if s_key in live_keys:
+                    return existing
+            else:
+                return existing
+
+        if season not in (None, 1) or episode not in (None, 1):
+            return None
+        if self.is_running():
+            return None
+
+        neg_ts = self._negative_imdb_cache.get(iid)
+        if neg_ts and (time.monotonic() - neg_ts) < 300:
+            return None
+
+        task_key = f"imdb:{iid}"
+        task = self._on_demand_tasks.get(task_key)
+        if task is None or task.done():
+            task = asyncio.create_task(self._do_on_demand_imdb(iid))
+            self._on_demand_tasks[task_key] = task
+        try:
+            return await task
+        finally:
+            if self._on_demand_tasks.get(task_key) is task and task.done():
+                self._on_demand_tasks.pop(task_key, None)
+
+    async def _do_on_demand_imdb(self, imdb_id: str) -> tuple[str, int] | None:
+        try:
+            ok, _ = await self._ensure_ready()
+            if not ok:
+                return None
+            self.stop_event.clear()
+            await self._process_imdb_media(
+                query_text=imdb_id,
+                imdb_id=imdb_id,
+                notify_duplicate=False,
+                send_report=False,
+                on_demand=True,
+            )
+            return self.resolve_imdb_target(imdb_id)
+        except BotCheckRequiredError as bc_err:
+            await self._notify_bot_check_on_demand(bc_err, context=imdb_id)
+            return None
+        except Exception as e:
+            logger.warning(f"On-demand grab failed for {imdb_id}: {e}")
+            self._negative_imdb_cache[imdb_id] = time.monotonic()
+            return None
+
     # ------------------------------------------------------------------
     # Mode B: Classic Inline Result
     # ------------------------------------------------------------------
@@ -2815,24 +3361,84 @@ class GrabberManager:
         """Convert internal records into src/catalog/*.json schema ({...} for 1 item, [...] for 2+)."""
         used_ids: set[str] = set()
         converted: list[dict[str, Any]] = []
+        fetch_extra = fetch_missing_kp and len(records) <= 30
         for idx, rec in enumerate(records, start=1):
             kp_meta: KinopoiskMedia | None = None
             raw_kp = rec.get("kp_id")
-            if raw_kp and str(raw_kp).isdigit():
-                kp_id = int(raw_kp)
-                if self.kinopoisk:
-                    if fetch_missing_kp and self.kinopoisk.is_configured():
-                        try:
-                            kp_meta = await self.kinopoisk.get_by_id(kp_id, refresh_if_missing_genres=True)
-                        except Exception as kp_err:
-                            logger.debug(f"KP metadata refresh failed for kp{kp_id}: {kp_err}")
-                            kp_meta = self.kinopoisk._cache_get(kp_id)
-                    else:
+            kp_id = int(raw_kp) if (raw_kp and str(raw_kp).isdigit()) else None
+            if kp_id and self.kinopoisk:
+                if fetch_missing_kp and self.kinopoisk.is_configured():
+                    try:
+                        kp_meta = await self.kinopoisk.get_by_id(kp_id, refresh_if_missing_genres=True)
+                    except Exception as kp_err:
+                        logger.debug(f"KP metadata refresh failed for kp{kp_id}: {kp_err}")
                         kp_meta = self.kinopoisk._cache_get(kp_id)
+                else:
+                    kp_meta = self.kinopoisk._cache_get(kp_id)
+
+            raw_title = (kp_meta.title if kp_meta else "") or str(rec.get("title") or "")
+            clean_t, year_str = _extract_clean_title_and_year(
+                raw_title,
+                known_year=(kp_meta.year if kp_meta else None) or rec.get("year"),
+            )
+            year_int = int(year_str) if year_str.isdigit() else None
+            orig_t = (kp_meta.original_title if kp_meta else "") or str(rec.get("original_title") or "")
+            kind_str = (kp_meta.category if kp_meta else "") or str(rec.get("type") or "")
+            rec_imdb = parse_imdb_id(str(rec.get("imdb_id") or ""))
+
+            tmdb_meta: TmdbMedia | None = None
+            if self.tmdb:
+                tmdb_meta = self.tmdb.lookup_cached(
+                    kp_id=kp_id,
+                    imdb_id=rec_imdb,
+                    title=clean_t,
+                    original_title=orig_t,
+                    year=year_int,
+                    media_type=kind_str,
+                )
+                if tmdb_meta is None and fetch_extra and self.tmdb.is_configured():
+                    try:
+                        tmdb_meta = await self.tmdb.resolve_for_item(
+                            kp_id=kp_id,
+                            imdb_id=rec_imdb,
+                            title=clean_t,
+                            original_title=orig_t,
+                            year=year_int,
+                            media_type=kind_str,
+                        )
+                    except Exception:
+                        pass
+
+            omdb_meta: OmdbMedia | None = None
+            eff_imdb = rec_imdb or (parse_imdb_id(tmdb_meta.imdb_id) if tmdb_meta and tmdb_meta.imdb_id else None)
+            if self.omdb:
+                omdb_meta = self.omdb.lookup_cached(
+                    imdb_id=eff_imdb,
+                    kp_id=kp_id,
+                    title=clean_t,
+                    original_title=orig_t or (tmdb_meta.original_title if tmdb_meta else ""),
+                    year=year_int or (tmdb_meta.year if tmdb_meta else None),
+                    media_type=kind_str,
+                )
+                if omdb_meta is None and fetch_extra and self.omdb.is_configured() and (eff_imdb or orig_t):
+                    try:
+                        omdb_meta = await self.omdb.resolve_for_item(
+                            imdb_id=eff_imdb,
+                            kp_id=kp_id,
+                            title=clean_t,
+                            original_title=orig_t or (tmdb_meta.original_title if tmdb_meta else ""),
+                            year=year_int or (tmdb_meta.year if tmdb_meta else None),
+                            media_type=kind_str,
+                        )
+                    except Exception:
+                        pass
+
             converted.append(
                 convert_record_to_site_catalog_entry(
                     rec,
                     kp_meta=kp_meta,
+                    tmdb_meta=tmdb_meta,
+                    omdb_meta=omdb_meta,
                     used_ids=used_ids,
                     fallback_idx=idx,
                 )
@@ -3183,6 +3789,7 @@ class GrabberManager:
                 for _attempt in range(5):
                     try:
                         direct_kp_id = None if force_inline else parse_kp_id(query_text)
+                        direct_imdb_id = None if force_inline else parse_imdb_id(query_text)
                         kp_meta: KinopoiskMedia | None = None
 
                         if direct_kp_id is not None:
@@ -3202,6 +3809,12 @@ class GrabberManager:
                             res = await self._process_kp_media(
                                 query_text=query_text,
                                 kp_meta=kp_meta,
+                                send_report=False,
+                            )
+                        elif direct_imdb_id is not None:
+                            res = await self._process_imdb_media(
+                                query_text=query_text,
+                                imdb_id=direct_imdb_id,
                                 send_report=False,
                             )
                         elif kp_enabled:

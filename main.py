@@ -50,6 +50,8 @@ from grabber import (
     _parse_se_from_text,
 )
 from kinopoisk import KinopoiskClient, parse_kp_id
+from omdb import OmdbClient, parse_imdb_id
+from tmdb import TmdbClient, parse_tmdb_id
 
 load_dotenv()
 
@@ -87,6 +89,8 @@ IMGBB_API_KEY = os.getenv("IMGBB_API_KEY", "").strip()
 ADMIN_ID_RAW = os.getenv("ADMIN_ID", "").strip()
 KINOPOISK_API_KEY = os.getenv("KINOPOISK_API_KEY", "").strip()
 KINOPOISK_API_PROVIDER = os.getenv("KINOPOISK_API_PROVIDER", "auto").strip()
+TMDB_API_KEY = os.getenv("TMDB_API_KEY", "").strip()
+OMDB_API_KEY = os.getenv("OMDB_API_KEY", "").strip()
 SEND_POSTER_TO_BIN = os.getenv("SEND_POSTER_TO_BIN", "true").strip().lower() not in ("0", "false", "no")
 API_SECRET = os.getenv("API_SECRET", "").strip()
 SITE_WEBHOOK_URL = os.getenv("SITE_WEBHOOK_URL", "").strip()
@@ -161,6 +165,10 @@ if SOURCE_BOT:
     logger.info(f"  SOURCE_BOT: @{SOURCE_BOT}")
 if KINOPOISK_API_KEY:
     logger.info(f"  KINOPOISK_API_KEY: configured (provider={KINOPOISK_API_PROVIDER})")
+if TMDB_API_KEY:
+    logger.info("  TMDB_API_KEY: configured")
+if OMDB_API_KEY:
+    logger.info("  OMDB_API_KEY: configured")
 
 # ------------------------------------------------------------------------------
 # Telethon Client Setup (Persistent Session to Avoid Authorization Loops)
@@ -322,6 +330,7 @@ def extract_clean_title(message, fallback_filename: str) -> str:
 
 KP_ID_TOKEN_RE = re.compile(r"^kp(\d+)$", re.IGNORECASE)
 KP_TEXT_RE = re.compile(r"\bkp(\d+)\b", re.IGNORECASE)
+IMDB_TEXT_RE = re.compile(r"\b(tt\d{6,10})\b", re.IGNORECASE)
 
 def make_storage_key(storage: str, msg_id: int) -> str:
     st = "forum" if storage == "forum" else "bin"
@@ -472,6 +481,7 @@ def save_catalog(catalog: dict[str, dict]) -> None:
 _catalog_version: int = 0
 CATALOG: dict[str, dict] = load_catalog()
 KP_STREAM_INDEX: dict[int, str] = {}
+IMDB_STREAM_INDEX: dict[str, str] = {}
 _sync_task: asyncio.Task | None = None
 BOT_USERNAME: str = ""
 BOT_SELF_ID: int | None = None
@@ -671,6 +681,7 @@ def upsert_catalog_entry(
     title: str,
     size_str: str,
     kp_id: int | None = None,
+    imdb_id: str | None = None,
     poster_url: str = "",
     storage: str = "bin",
 ) -> None:
@@ -688,6 +699,10 @@ def upsert_catalog_entry(
     if resolved_kp:
         entry["kp_id"] = int(resolved_kp)
         KP_STREAM_INDEX.setdefault(int(resolved_kp), s_key)
+    resolved_imdb = parse_imdb_id(imdb_id) or parse_imdb_id(prev.get("imdb_id"))
+    if resolved_imdb:
+        entry["imdb_id"] = resolved_imdb
+        IMDB_STREAM_INDEX.setdefault(resolved_imdb, s_key)
     resolved_poster = (poster_url or prev.get("poster") or "").strip()
     if resolved_poster:
         entry["poster"] = resolved_poster
@@ -696,6 +711,9 @@ def upsert_catalog_entry(
     save_catalog(CATALOG)
 
 kinopoisk_client = KinopoiskClient(KINOPOISK_API_KEY, provider=KINOPOISK_API_PROVIDER)
+tmdb_client = TmdbClient(TMDB_API_KEY)
+omdb_client = OmdbClient(OMDB_API_KEY)
+_tmdb_enrich_task: asyncio.Task | None = None
 
 grabber = GrabberManager(
     bot=bot,
@@ -709,6 +727,8 @@ grabber = GrabberManager(
     fqdn=FQDN,
     id_prefix=ID_PREFIX,
     kinopoisk=kinopoisk_client,
+    tmdb=tmdb_client,
+    omdb=omdb_client,
     send_poster_to_bin=SEND_POSTER_TO_BIN,
     get_file_info_fn=get_file_info,
     human_readable_size_fn=human_readable_size,
@@ -731,22 +751,31 @@ def _extract_storage_keys_from_export_record(rec: dict) -> list[str]:
 
 def rebuild_kp_stream_index() -> None:
     KP_STREAM_INDEX.clear()
+    IMDB_STREAM_INDEX.clear()
     for s_key, item in sorted(CATALOG.items()):
         kid = item.get("kp_id")
         if kid and str(kid).isdigit():
             KP_STREAM_INDEX.setdefault(int(kid), s_key)
+        iid = parse_imdb_id(item.get("imdb_id"))
+        if iid:
+            IMDB_STREAM_INDEX.setdefault(iid, s_key)
     for rec in grabber.export_records:
         kid = rec.get("kp_id")
-        if not kid or not str(kid).isdigit():
-            continue
-        kid_int = int(kid)
-        if kid_int in KP_STREAM_INDEX:
-            continue
-        target = grabber.resolve_kp_target(kid_int)
-        if target:
-            s_key = make_storage_key(*target)
-            if s_key in CATALOG:
-                KP_STREAM_INDEX[kid_int] = s_key
+        if kid and str(kid).isdigit():
+            kid_int = int(kid)
+            if kid_int not in KP_STREAM_INDEX:
+                target = grabber.resolve_kp_target(kid_int)
+                if target:
+                    s_key = make_storage_key(*target)
+                    if s_key in CATALOG:
+                        KP_STREAM_INDEX[kid_int] = s_key
+        iid = parse_imdb_id(rec.get("imdb_id"))
+        if iid and iid not in IMDB_STREAM_INDEX:
+            target = grabber.resolve_imdb_target(iid)
+            if target:
+                s_key = make_storage_key(*target)
+                if s_key in CATALOG:
+                    IMDB_STREAM_INDEX[iid] = s_key
 
 def build_stream_token(storage: str, msg_id: int) -> str:
     return f"{FORUM_ID_PREFIX}{int(msg_id)}" if storage == "forum" else str(int(msg_id))
@@ -817,16 +846,22 @@ def _build_site_catalog_items(
     *,
     include_unbound: bool = False,
     kp_id_filter: int | None = None,
+    tmdb_id_filter: int | None = None,
+    imdb_id_filter: str | None = None,
     stream_id_filter: str | None = None,
     bot_id_filter: str | None = None,
     type_filter: str | None = None,
     since_iso: str | None = None,
 ) -> list[dict[str, Any]]:
     export_by_kp: dict[int, dict[str, Any]] = {}
+    export_by_imdb: dict[str, dict[str, Any]] = {}
     for rec in grabber.export_records:
         rk = rec.get("kp_id")
         if rk and str(rk).isdigit():
             export_by_kp[int(rk)] = rec
+        ri = parse_imdb_id(rec.get("imdb_id"))
+        if ri:
+            export_by_imdb[ri] = rec
 
     grouped: dict[str, dict[str, Any]] = {}
     for s_key, entry in sorted(
@@ -838,8 +873,9 @@ def _build_site_catalog_items(
         st, mid = parse_storage_key(s_key)
         raw_kp = entry.get("kp_id")
         kp_val = int(raw_kp) if (raw_kp and str(raw_kp).isdigit()) else None
+        imdb_val = parse_imdb_id(entry.get("imdb_id"))
 
-        if kp_val is None and not include_unbound:
+        if kp_val is None and imdb_val is None and not include_unbound:
             continue
 
         stream_tok = build_stream_token(st, mid)
@@ -848,6 +884,9 @@ def _build_site_catalog_items(
         if kp_val is not None:
             g_key = f"kp:{kp_val}"
             bot_id = f"kp_{kp_val}"
+        elif imdb_val is not None:
+            g_key = f"imdb:{imdb_val}"
+            bot_id = imdb_val
         else:
             raw_base = _series_base_title(raw_entry_title)
             clean_q, _ = _prepare_enrich_query(raw_base)
@@ -862,9 +901,12 @@ def _build_site_catalog_items(
             grp = {
                 "bot_id": bot_id,
                 "kp_id": kp_val,
+                "imdb_id": imdb_val,
                 "entries": [],
             }
             grouped[g_key] = grp
+        elif imdb_val and not grp.get("imdb_id"):
+            grp["imdb_id"] = imdb_val
         grp["entries"].append((st, mid, stream_tok, entry))
 
     items: list[dict[str, Any]] = []
@@ -872,9 +914,11 @@ def _build_site_catalog_items(
     norm_stream_filter = (stream_id_filter or "").strip().lower()
     norm_bot_filter = (bot_id_filter or "").strip().lower()
     norm_type_filter = (type_filter or "").strip().lower()
+    clean_imdb_filter = parse_imdb_id(imdb_id_filter)
 
     for grp in grouped.values():
         kp_val = grp["kp_id"]
+        entry_imdb = grp.get("imdb_id")
         bot_id = grp["bot_id"]
         if kp_id_filter is not None and kp_val != kp_id_filter:
             continue
@@ -887,7 +931,10 @@ def _build_site_catalog_items(
                 continue
 
         kp_meta = kinopoisk_client._cache_get(kp_val) if kp_val else None
-        exp_rec = export_by_kp.get(kp_val) if kp_val else None
+        exp_rec = (export_by_kp.get(kp_val) if kp_val else None) or (
+            export_by_imdb.get(entry_imdb) if entry_imdb else None
+        )
+        known_imdb = entry_imdb or (parse_imdb_id(exp_rec.get("imdb_id")) if exp_rec else None)
 
         latest_updated = ""
         poster_val = ""
@@ -923,6 +970,7 @@ def _build_site_catalog_items(
             or bot_id
         )
         clean_title, year_val = _split_title_year_for_site(source_title, known_year=known_year)
+        orig_title = (kp_meta.original_title.strip() if kp_meta and kp_meta.original_title else "") or None
 
         seasons_map: dict[int, dict[int, dict[str, Any]]] = {}
         has_explicit_se = False
@@ -972,8 +1020,66 @@ def _build_site_catalog_items(
         if since_iso and updated_at < since_iso:
             continue
 
-        desc_val = (kp_meta.description.strip() if kp_meta and kp_meta.description else "") or None
-        genres_val = list(kp_meta.genres) if (kp_meta and kp_meta.genres) else []
+        tmdb_meta = tmdb_client.lookup_cached(
+            kp_id=kp_val,
+            imdb_id=known_imdb,
+            title=clean_title,
+            original_title=orig_title or "",
+            year=year_val,
+            media_type=media_type,
+        )
+        if tmdb_id_filter is not None and (not tmdb_meta or tmdb_meta.tmdb_id != tmdb_id_filter):
+            continue
+        if tmdb_meta:
+            if not poster_val and tmdb_meta.poster_url:
+                poster_val = tmdb_meta.poster_url
+            if not year_val and tmdb_meta.year:
+                year_val = tmdb_meta.year
+            if not orig_title and tmdb_meta.original_title:
+                orig_title = tmdb_meta.original_title
+
+        resolved_imdb = known_imdb or (
+            parse_imdb_id(tmdb_meta.imdb_id) if tmdb_meta and tmdb_meta.imdb_id else None
+        )
+        omdb_meta = omdb_client.lookup_cached(
+            imdb_id=resolved_imdb,
+            title=clean_title,
+            original_title=orig_title or "",
+            year=year_val,
+            media_type=media_type,
+        )
+        if omdb_meta:
+            if not resolved_imdb and omdb_meta.imdb_id:
+                resolved_imdb = parse_imdb_id(omdb_meta.imdb_id)
+                if resolved_imdb and not tmdb_meta:
+                    tmdb_meta = tmdb_client.lookup_cached(imdb_id=resolved_imdb)
+                    if tmdb_id_filter is not None and (not tmdb_meta or tmdb_meta.tmdb_id != tmdb_id_filter):
+                        continue
+            if not poster_val and omdb_meta.poster_url:
+                poster_val = omdb_meta.poster_url
+            if not year_val and omdb_meta.year:
+                year_val = omdb_meta.year
+            if not orig_title and omdb_meta.title:
+                orig_title = omdb_meta.title
+
+        if clean_imdb_filter and resolved_imdb != clean_imdb_filter:
+            continue
+
+        desc_val = (
+            (kp_meta.description.strip() if kp_meta and kp_meta.description else "")
+            or (tmdb_meta.overview.strip() if tmdb_meta and tmdb_meta.overview else "")
+            or (omdb_meta.plot.strip() if omdb_meta and omdb_meta.plot else "")
+            or None
+        )
+        genres_val = (
+            list(kp_meta.genres)
+            if (kp_meta and kp_meta.genres)
+            else (
+                list(tmdb_meta.genres)
+                if (tmdb_meta and tmdb_meta.genres)
+                else (list(omdb_meta.genres) if (omdb_meta and omdb_meta.genres) else [])
+            )
+        )
         raw_rating = (
             (kp_meta.rating_kp if kp_meta and kp_meta.rating_kp else None)
             or (exp_rec.get("rating_kp") if exp_rec and exp_rec.get("rating_kp") else None)
@@ -982,12 +1088,22 @@ def _build_site_catalog_items(
             rating_val = round(float(raw_rating), 1) if raw_rating else None
         except (TypeError, ValueError):
             rating_val = None
-        orig_title = (kp_meta.original_title.strip() if kp_meta and kp_meta.original_title else "") or None
+
+        tmdb_fields = tmdb_meta.to_compact_dict(max_cast=12) if tmdb_meta else {}
+        omdb_fields = omdb_meta.to_compact_dict(max_actors=12) if omdb_meta else {}
+
+        cast_val = tmdb_fields.get("cast") or omdb_fields.get("cast") or []
+        director_val = tmdb_fields.get("director") or omdb_fields.get("director") or None
+        runtime_val = tmdb_fields.get("runtime") or omdb_fields.get("runtime")
+        countries_val = tmdb_fields.get("countries") or omdb_fields.get("countries") or []
 
         items.append(
             {
                 "bot_id": bot_id,
                 "kp_id": kp_val,
+                "tmdb_id": tmdb_fields.get("tmdb_id"),
+                "tmdb_type": tmdb_fields.get("tmdb_type"),
+                "imdb_id": resolved_imdb,
                 "code": first_code or None,
                 "size": first_size or None,
                 "title": clean_title,
@@ -995,9 +1111,21 @@ def _build_site_catalog_items(
                 "year": year_val,
                 "type": media_type,
                 "rating_kp": rating_val,
+                "rating_tmdb": tmdb_fields.get("rating_tmdb"),
+                "rating_imdb": omdb_fields.get("rating_imdb"),
+                "rotten_tomatoes": omdb_fields.get("rotten_tomatoes"),
+                "metascore": omdb_fields.get("metascore"),
+                "age_rating": omdb_fields.get("age_rating"),
+                "runtime": runtime_val,
+                "director": director_val,
+                "tagline": tmdb_fields.get("tagline"),
+                "countries": countries_val,
                 "poster": poster_val or None,
+                "backdrop": tmdb_fields.get("backdrop"),
+                "trailer_url": tmdb_fields.get("trailer_url"),
                 "description": desc_val,
                 "genres": genres_val,
+                "cast": cast_val,
                 "updated_at": updated_at,
                 "seasons": seasons_list,
             }
@@ -1009,16 +1137,41 @@ def _build_site_catalog_items(
 def _build_site_item_from_grabber_record(rec: dict[str, Any], kp_meta=None) -> dict[str, Any]:
     raw_kp = rec.get("kp_id")
     kp_val = int(raw_kp) if (raw_kp and str(raw_kp).isdigit()) else None
+    imdb_val = parse_imdb_id(rec.get("imdb_id"))
     if kp_val:
         found = _build_site_catalog_items(include_unbound=True, kp_id_filter=kp_val)
         if found:
             return found[0]
+    if imdb_val:
+        found = _build_site_catalog_items(include_unbound=True, imdb_id_filter=imdb_val)
+        if found:
+            return found[0]
 
     known_year = (kp_meta.year if kp_meta and kp_meta.year else None) or rec.get("year")
-    clean_title, year_val = _split_title_year_for_site(
-        (kp_meta.title if kp_meta and kp_meta.title else "") or str(rec.get("title") or ""),
-        known_year=known_year,
+    raw_rec_title = (kp_meta.title if kp_meta and kp_meta.title else "") or str(rec.get("title") or "")
+    clean_title, year_val = _split_title_year_for_site(raw_rec_title, known_year=known_year)
+    orig_title = (kp_meta.original_title.strip() if kp_meta and kp_meta.original_title else "") or None
+    media_type = (kp_meta.category if kp_meta and kp_meta.category else "") or str(rec.get("type") or "Фильм")
+
+    tmdb_meta = tmdb_client.lookup_cached(
+        kp_id=kp_val,
+        imdb_id=imdb_val,
+        title=clean_title,
+        original_title=orig_title or "",
+        year=year_val,
+        media_type=media_type,
     )
+    resolved_imdb = imdb_val or (parse_imdb_id(tmdb_meta.imdb_id) if tmdb_meta and tmdb_meta.imdb_id else None)
+    omdb_meta = omdb_client.lookup_cached(
+        imdb_id=resolved_imdb,
+        title=clean_title,
+        original_title=orig_title or (tmdb_meta.original_title if tmdb_meta else "") or "",
+        year=year_val,
+        media_type=media_type,
+    )
+    if omdb_meta and not resolved_imdb:
+        resolved_imdb = parse_imdb_id(omdb_meta.imdb_id)
+
     seasons_out: list[dict[str, Any]] = []
     first_tok = ""
     for s in rec.get("seasons") or []:
@@ -1040,15 +1193,54 @@ def _build_site_item_from_grabber_record(rec: dict[str, Any], kp_meta=None) -> d
         if eps_out:
             seasons_out.append({"season": int(s.get("season") or 1), "episodes": eps_out})
 
+    tmdb_fields = tmdb_meta.to_compact_dict(max_cast=12) if tmdb_meta else {}
+    omdb_fields = omdb_meta.to_compact_dict(max_actors=12) if omdb_meta else {}
+
     return {
-        "bot_id": f"kp_{kp_val}" if kp_val else (first_tok or f"title_{_normalize_key(clean_title)}"),
+        "bot_id": f"kp_{kp_val}" if kp_val else (resolved_imdb or first_tok or f"title_{_normalize_key(clean_title)}"),
         "kp_id": kp_val,
+        "tmdb_id": tmdb_fields.get("tmdb_id"),
+        "tmdb_type": tmdb_fields.get("tmdb_type"),
+        "imdb_id": resolved_imdb,
         "title": clean_title,
-        "year": year_val,
-        "type": (kp_meta.category if kp_meta and kp_meta.category else "") or str(rec.get("type") or "Фильм"),
-        "poster": (kp_meta.poster_url if kp_meta and kp_meta.poster_url else "") or (str(rec.get("poster") or "") or None),
-        "description": (kp_meta.description.strip() if kp_meta and kp_meta.description else "") or None,
-        "genres": list(kp_meta.genres) if (kp_meta and kp_meta.genres) else [],
+        "original_title": orig_title or tmdb_fields.get("original_title") or (omdb_meta.title if omdb_meta else None),
+        "year": year_val or tmdb_fields.get("year") or (omdb_meta.year if omdb_meta else None),
+        "type": media_type,
+        "rating_kp": kp_meta.rating_kp if kp_meta and kp_meta.rating_kp else None,
+        "rating_tmdb": tmdb_fields.get("rating_tmdb"),
+        "rating_imdb": omdb_fields.get("rating_imdb"),
+        "rotten_tomatoes": omdb_fields.get("rotten_tomatoes"),
+        "metascore": omdb_fields.get("metascore"),
+        "age_rating": omdb_fields.get("age_rating"),
+        "runtime": tmdb_fields.get("runtime") or omdb_fields.get("runtime"),
+        "director": tmdb_fields.get("director") or omdb_fields.get("director") or None,
+        "tagline": tmdb_fields.get("tagline"),
+        "countries": tmdb_fields.get("countries") or omdb_fields.get("countries") or [],
+        "poster": (
+            (kp_meta.poster_url if kp_meta and kp_meta.poster_url else "")
+            or (str(rec.get("poster") or ""))
+            or (tmdb_meta.poster_url if tmdb_meta else "")
+            or (omdb_meta.poster_url if omdb_meta else "")
+            or None
+        ),
+        "backdrop": tmdb_fields.get("backdrop"),
+        "trailer_url": tmdb_fields.get("trailer_url"),
+        "description": (
+            (kp_meta.description.strip() if kp_meta and kp_meta.description else "")
+            or (tmdb_meta.overview.strip() if tmdb_meta and tmdb_meta.overview else "")
+            or (omdb_meta.plot.strip() if omdb_meta and omdb_meta.plot else "")
+            or None
+        ),
+        "genres": (
+            list(kp_meta.genres)
+            if (kp_meta and kp_meta.genres)
+            else (
+                list(tmdb_meta.genres)
+                if (tmdb_meta and tmdb_meta.genres)
+                else (list(omdb_meta.genres) if (omdb_meta and omdb_meta.genres) else [])
+            )
+        ),
+        "cast": tmdb_fields.get("cast") or omdb_fields.get("cast") or [],
         "updated_at": _utc_now_iso(),
         "seasons": seasons_out,
     }
@@ -1122,7 +1314,8 @@ async def _on_grabber_media_upserted(rec: dict[str, Any]) -> None:
         return
     raw_kp = rec.get("kp_id")
     kp_val = int(raw_kp) if (raw_kp and str(raw_kp).isdigit()) else None
-    if kp_val is None and not WEBHOOK_INCLUDE_UNBOUND:
+    imdb_val = parse_imdb_id(rec.get("imdb_id"))
+    if kp_val is None and imdb_val is None and not WEBHOOK_INCLUDE_UNBOUND:
         return
     kp_meta = None
     if kp_val:
@@ -1157,9 +1350,12 @@ def build_watch_url(item: dict) -> str:
 
 def _build_catalog_entry_from_msg(msg, file_name: str, file_size: int, storage: str = "bin") -> dict:
     clean_title = extract_clean_title(msg, file_name)
-    kp_match = KP_TEXT_RE.search(msg.raw_text or "")
+    raw_txt = msg.raw_text or ""
+    kp_match = KP_TEXT_RE.search(raw_txt)
     kp_id = int(kp_match.group(1)) if kp_match else None
-    poster_match = POSTER_TEXT_RE.search(msg.raw_text or "")
+    imdb_match = IMDB_TEXT_RE.search(raw_txt)
+    imdb_id = parse_imdb_id(imdb_match.group(1)) if imdb_match else None
+    poster_match = POSTER_TEXT_RE.search(raw_txt)
     poster_url = poster_match.group(1).strip() if poster_match else ""
     msg_dt = getattr(msg, "edit_date", None) or getattr(msg, "date", None)
     if msg_dt is not None:
@@ -1179,6 +1375,8 @@ def _build_catalog_entry_from_msg(msg, file_name: str, file_size: int, storage: 
     }
     if kp_id:
         entry["kp_id"] = kp_id
+    if imdb_id:
+        entry["imdb_id"] = imdb_id
     if poster_url:
         entry["poster"] = poster_url
     return entry
@@ -1516,7 +1714,103 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
         grabber.prune_against_catalog(CATALOG)
     rebuild_kp_stream_index()
     logger.info(f"Catalog sync complete: {len(CATALOG)} videos indexed.")
+    _schedule_tmdb_background_enrich()
     return total_indexed
+
+async def _tmdb_background_enrich(*, force_retry: bool = False) -> tuple[int, int]:
+    """Resolve missing TMDB and OMDb metadata (TMDB ID, IMDb ID, ratings, cast, director, runtime) politely in the background."""
+    if not tmdb_client.is_configured() and not omdb_client.is_configured():
+        return 0, 0
+    global _catalog_version
+
+    resolved_count = 0
+    checked_count = 0
+
+    if tmdb_client.is_configured():
+        items = _build_site_catalog_items(include_unbound=True)
+        pending = [it for it in items if not it.get("tmdb_id")]
+        if pending:
+            sem = asyncio.Semaphore(3)
+
+            async def _worker(it: dict[str, Any]) -> None:
+                nonlocal resolved_count, checked_count
+                async with sem:
+                    seasons = it.get("seasons") or []
+                    total_eps = sum(len(s.get("episodes") or []) for s in seasons)
+                    res = await tmdb_client.resolve_for_item(
+                        kp_id=it.get("kp_id"),
+                        imdb_id=it.get("imdb_id"),
+                        title=str(it.get("title") or ""),
+                        original_title=str(it.get("original_title") or ""),
+                        year=it.get("year"),
+                        media_type=str(it.get("type") or ""),
+                        has_multiple_episodes=(len(seasons) > 1 or total_eps > 1),
+                        force_retry=force_retry,
+                        save_now=False,
+                    )
+                    checked_count += 1
+                    if res is not None:
+                        resolved_count += 1
+                        if resolved_count % 12 == 0:
+                            tmdb_client.save_cache()
+                            _catalog_version += 1
+                    await asyncio.sleep(0.15)
+
+            for i in range(0, len(pending), 12):
+                batch = pending[i : i + 12]
+                await asyncio.gather(*(_worker(it) for it in batch), return_exceptions=True)
+
+            if tmdb_client._dirty:
+                tmdb_client.save_cache()
+
+    if omdb_client.is_configured():
+        items_after_tmdb = _build_site_catalog_items(include_unbound=True)
+        omdb_pending = [
+            it for it in items_after_tmdb
+            if (not it.get("rating_imdb") or not it.get("imdb_id"))
+            and (it.get("imdb_id") or it.get("original_title") or it.get("title"))
+        ]
+        omdb_resolved = 0
+        for it in omdb_pending:
+            if omdb_client._quota_exhausted_until > time.time():
+                break
+            res = await omdb_client.resolve_for_item(
+                imdb_id=it.get("imdb_id"),
+                title=str(it.get("title") or ""),
+                original_title=str(it.get("original_title") or ""),
+                year=it.get("year"),
+                media_type=str(it.get("type") or ""),
+                force_retry=force_retry,
+                save_now=False,
+            )
+            checked_count += 1
+            if res is not None:
+                omdb_resolved += 1
+                resolved_count += 1
+                if omdb_resolved % 15 == 0:
+                    omdb_client.save_cache()
+                    _catalog_version += 1
+            await asyncio.sleep(0.2)
+
+        if omdb_client._dirty:
+            omdb_client.save_cache()
+
+    if resolved_count > 0:
+        _catalog_version += 1
+    logger.info(f"TMDB/OMDb background enrichment finished: resolved={resolved_count}/{checked_count}")
+    return resolved_count, checked_count
+
+def _schedule_tmdb_background_enrich(*, force_retry: bool = False) -> bool:
+    global _tmdb_enrich_task
+    if not tmdb_client.is_configured() and not omdb_client.is_configured():
+        return False
+    if _tmdb_enrich_task is not None and not _tmdb_enrich_task.done():
+        return False
+    try:
+        _tmdb_enrich_task = asyncio.create_task(_tmdb_background_enrich(force_retry=force_retry))
+        return True
+    except RuntimeError:
+        return False
 
 grabber.verify_channel_ids = verify_catalog_ids_in_channel
 grabber.sync_channel = sync_catalog_from_channel
@@ -1565,12 +1859,49 @@ def _lookup_cached_kp_target(
         return matched_items[0][0], matched_items[0][1]
     return None
 
+def _lookup_cached_imdb_target(
+    imdb_id: str,
+    *,
+    season: int | None = None,
+    episode: int | None = None,
+) -> tuple[str, int] | None:
+    clean_imdb = parse_imdb_id(imdb_id)
+    if not clean_imdb:
+        return None
+    target = grabber.resolve_imdb_target(clean_imdb, season=season, episode=episode)
+    if target:
+        return target
+
+    matched_items: list[tuple[str, int, dict]] = []
+    for s_key, item in sorted(CATALOG.items()):
+        if parse_imdb_id(item.get("imdb_id")) == clean_imdb:
+            st, mid = parse_storage_key(s_key)
+            matched_items.append((st, mid, item))
+
+    if season is not None or episode is not None:
+        target_s = season or 1
+        target_e = episode or 1
+        ep_re = re.compile(rf"\b{target_s}\s*сезон\s*{target_e}\s*серия\b", re.IGNORECASE)
+        for st, mid, item in matched_items:
+            if ep_re.search(str(item.get("title") or "")):
+                return st, mid
+        if target_s == 1 and target_e == 1 and len(matched_items) == 1:
+            return matched_items[0][0], matched_items[0][1]
+        return None
+
+    if clean_imdb in IMDB_STREAM_INDEX:
+        return parse_storage_key(IMDB_STREAM_INDEX[clean_imdb])
+    if matched_items:
+        return matched_items[0][0], matched_items[0][1]
+    return None
+
 async def resolve_stream_target(raw_id: str, request=None) -> tuple[str, int, int | None]:
     """
     Resolve /stream/{raw_id} or /watch/{raw_id} into (storage, msg_id, kp_id).
     Supports legacy numeric/prefixed IDs (501, br501 -> 'bin'),
     forum group prefixed IDs (g12 -> 'forum'),
-    and Kinopoisk IDs (kp5512084, kp5512084.mp4, with optional ?s=1&e=2).
+    Kinopoisk IDs (kp5512084, kp5512084.mp4, with optional ?s=1&e=2),
+    and IMDb IDs (tt0120338, tt0120338.mp4, with optional ?s=1&e=2).
     """
     kp_id = parse_kp_token(raw_id)
     if kp_id is not None:
@@ -1609,11 +1940,47 @@ async def resolve_stream_target(raw_id: str, request=None) -> tuple[str, int, in
 
         raise LookupError(f"Kinopoisk video kp{kp_id} not found")
 
+    cleaned_raw_imdb = re.sub(r"\.(?:mp4|m4v|mov|webm|mkv)$", "", raw_id.strip(), flags=re.IGNORECASE)
+    imdb_id = parse_imdb_id(cleaned_raw_imdb)
+    if imdb_id is not None:
+        season = _parse_query_int(request, "s", "season")
+        episode = _parse_query_int(request, "e", "episode")
+
+        target = _lookup_cached_imdb_target(imdb_id, season=season, episode=episode)
+        if target:
+            t_key = make_storage_key(*target)
+            live_keys, _ = await verify_catalog_ids_in_channel([t_key])
+            if t_key in live_keys:
+                item_kp = (CATALOG.get(t_key) or {}).get("kp_id")
+                return target[0], target[1], (int(item_kp) if item_kp else None)
+
+        if _sync_task is not None and not _sync_task.done():
+            try:
+                await asyncio.wait_for(asyncio.shield(_sync_task), timeout=10.0)
+            except Exception:
+                pass
+            target = _lookup_cached_imdb_target(imdb_id, season=season, episode=episode)
+            if target:
+                t_key = make_storage_key(*target)
+                live_keys, _ = await verify_catalog_ids_in_channel([t_key])
+                if t_key in live_keys:
+                    item_kp = (CATALOG.get(t_key) or {}).get("kp_id")
+                    return target[0], target[1], (int(item_kp) if item_kp else None)
+
+        target = await grabber.grab_single_imdb_on_demand(imdb_id, season=season, episode=episode)
+        if target:
+            t_key = make_storage_key(*target)
+            IMDB_STREAM_INDEX.setdefault(imdb_id, t_key)
+            item_kp = (CATALOG.get(t_key) or {}).get("kp_id")
+            return target[0], target[1], (int(item_kp) if item_kp else None)
+
+        raise LookupError(f"IMDb video {imdb_id} not found")
+
     storage, msg_id = parse_storage_token(raw_id)
     return storage, msg_id, None
 
 async def resolve_command_target(event) -> tuple[str, int] | None:
-    """Extract target (storage, msg_id) from command argument (ID, gID, brID, kpID, URL) or replied message."""
+    """Extract target (storage, msg_id) from command argument (ID, gID, brID, kpID, ttID, URL) or replied message."""
     raw = (event.raw_text or "").strip()
     parts = raw.split(maxsplit=1)
     if len(parts) > 1:
@@ -1623,6 +1990,9 @@ async def resolve_command_target(event) -> tuple[str, int] | None:
         kp_id = parse_kp_token(token)
         if kp_id is not None:
             return _lookup_cached_kp_target(kp_id)
+        imdb_id = parse_imdb_id(token)
+        if imdb_id is not None:
+            return _lookup_cached_imdb_target(imdb_id)
         try:
             return parse_storage_token(token)
         except ValueError:
@@ -1636,6 +2006,9 @@ async def resolve_command_target(event) -> tuple[str, int] | None:
                 kp_id = parse_kp_token(url_match.group(1))
                 if kp_id is not None:
                     return _lookup_cached_kp_target(kp_id)
+                imdb_id = parse_imdb_id(url_match.group(1))
+                if imdb_id is not None:
+                    return _lookup_cached_imdb_target(imdb_id)
                 try:
                     return parse_storage_token(url_match.group(1))
                 except ValueError:
@@ -1671,10 +2044,16 @@ def _find_export_record(
     kp_id: int | None,
     msg_id: int | None = None,
     storage: str = "bin",
+    imdb_id: str | None = None,
 ) -> dict | None:
     if kp_id:
         for rec in reversed(grabber.export_records):
             if rec.get("kp_id") == kp_id:
+                return rec
+    clean_imdb = parse_imdb_id(imdb_id)
+    if clean_imdb:
+        for rec in reversed(grabber.export_records):
+            if parse_imdb_id(rec.get("imdb_id")) == clean_imdb:
                 return rec
     if msg_id:
         target_key = make_storage_key(storage, msg_id)
@@ -1690,17 +2069,16 @@ def _enrich_item_meta(item: dict) -> dict:
     storage = item.get("storage") or "bin"
     kp_id = item.get("kp_id")
     kp_id_int = int(kp_id) if kp_id and str(kp_id).isdigit() else None
+    imdb_id_val = parse_imdb_id(item.get("imdb_id"))
 
-    export_rec = _find_export_record(kp_id_int, msg_id=msg_id, storage=storage)
-    if export_rec and not kp_id_int and export_rec.get("kp_id"):
-        kp_id_int = int(export_rec["kp_id"])
+    export_rec = _find_export_record(kp_id_int, msg_id=msg_id, storage=storage, imdb_id=imdb_id_val)
+    if export_rec:
+        if not kp_id_int and export_rec.get("kp_id"):
+            kp_id_int = int(export_rec["kp_id"])
+        if not imdb_id_val and export_rec.get("imdb_id"):
+            imdb_id_val = parse_imdb_id(export_rec.get("imdb_id"))
 
     kp_cached = kinopoisk_client._cache_get(kp_id_int) if kp_id_int else None
-    poster_url = (
-        (item.get("poster") or "").strip()
-        or ((export_rec or {}).get("poster") or "").strip()
-        or (kp_cached.poster_url if kp_cached else "")
-    )
     category = (
         (export_rec or {}).get("type")
         or (kp_cached.category if kp_cached else "")
@@ -1709,16 +2087,70 @@ def _enrich_item_meta(item: dict) -> dict:
     rating_kp = kp_cached.rating_kp if kp_cached else None
     year = (export_rec or {}).get("year") or (kp_cached.year if kp_cached else None)
     seasons = (export_rec or {}).get("seasons") or []
+    series_title = (export_rec or {}).get("title") or item.get("title", "")
+    clean_title_for_tmdb, parsed_year_for_tmdb = _split_title_year_for_site(
+        (kp_cached.title if kp_cached and kp_cached.title else "") or series_title,
+        known_year=year,
+    )
+    orig_title = (kp_cached.original_title if kp_cached else "") or ""
+    tmdb_cached = tmdb_client.lookup_cached(
+        kp_id=kp_id_int,
+        imdb_id=imdb_id_val,
+        title=clean_title_for_tmdb,
+        original_title=orig_title,
+        year=parsed_year_for_tmdb,
+        media_type=category,
+    )
+    resolved_imdb = imdb_id_val or (
+        parse_imdb_id(tmdb_cached.imdb_id) if tmdb_cached and tmdb_cached.imdb_id else None
+    )
+    omdb_cached = omdb_client.lookup_cached(
+        imdb_id=resolved_imdb,
+        title=clean_title_for_tmdb,
+        original_title=orig_title or (tmdb_cached.original_title if tmdb_cached else ""),
+        year=parsed_year_for_tmdb or (tmdb_cached.year if tmdb_cached else None),
+        media_type=category,
+    )
+    if omdb_cached and not resolved_imdb:
+        resolved_imdb = parse_imdb_id(omdb_cached.imdb_id)
+        if resolved_imdb and not tmdb_cached:
+            tmdb_cached = tmdb_client.lookup_cached(imdb_id=resolved_imdb)
+
+    omdb_cast = (
+        [{"name": n, "character": "", "photo": ""} for n in omdb_cached.actors[:8]]
+        if omdb_cached and omdb_cached.actors
+        else []
+    )
+    poster_url = (
+        (item.get("poster") or "").strip()
+        or ((export_rec or {}).get("poster") or "").strip()
+        or (kp_cached.poster_url if kp_cached else "")
+        or (tmdb_cached.poster_url if tmdb_cached else "")
+        or (omdb_cached.poster_url if omdb_cached else "")
+    )
     return {
         **item,
         "storage": storage,
         "kp_id": kp_id_int,
+        "tmdb_id": tmdb_cached.tmdb_id if tmdb_cached else None,
+        "tmdb_type": tmdb_cached.media_type if tmdb_cached else None,
+        "imdb_id": resolved_imdb,
+        "original_title": orig_title or (tmdb_cached.original_title if tmdb_cached else "") or (omdb_cached.title if omdb_cached else ""),
+        "rating_tmdb": tmdb_cached.rating_tmdb if tmdb_cached else None,
+        "rating_imdb": omdb_cached.rating_imdb if omdb_cached else None,
+        "rotten_tomatoes": omdb_cached.rotten_tomatoes if omdb_cached else None,
+        "metascore": omdb_cached.metascore if omdb_cached else None,
+        "age_rating": omdb_cached.age_rating if omdb_cached else "",
+        "director": (tmdb_cached.director if tmdb_cached and tmdb_cached.director else "") or (omdb_cached.director if omdb_cached else ""),
+        "cast": (tmdb_cached.cast[:8] if tmdb_cached and tmdb_cached.cast else omdb_cast),
+        "runtime": (tmdb_cached.runtime if tmdb_cached and tmdb_cached.runtime else None) or (omdb_cached.runtime if omdb_cached else None),
+        "countries": (tmdb_cached.countries if tmdb_cached and tmdb_cached.countries else []) or (omdb_cached.countries if omdb_cached else []),
         "poster": poster_url,
         "category": category,
         "rating_kp": rating_kp,
-        "year": year,
+        "year": year or (tmdb_cached.year if tmdb_cached else None) or (omdb_cached.year if omdb_cached else None),
         "seasons": seasons,
-        "series_title": (export_rec or {}).get("title") or item.get("title", ""),
+        "series_title": series_title,
     }
 
 def _get_series_episodes(kp_id: int) -> list[tuple[int, int, str, int]]:
@@ -1853,9 +2285,23 @@ async def send_video_to_chat(
     if resolved_kp:
         kp_parts.append(f"🎞 <b>KP:</b> <code>kp{resolved_kp}</code>")
     if meta.get("rating_kp"):
-        kp_parts.append(f"⭐️ <code>{meta['rating_kp']:.1f}</code>")
+        kp_parts.append(f"⭐️ KP: <code>{meta['rating_kp']:.1f}</code>")
+    if meta.get("tmdb_id"):
+        kp_parts.append(f"🎬 <b>TMDB:</b> <code>tmdb{meta['tmdb_id']}</code>")
+    if meta.get("rating_tmdb"):
+        kp_parts.append(f"⭐️ TMDB: <code>{meta['rating_tmdb']:.1f}</code>")
+    if meta.get("imdb_id"):
+        kp_parts.append(f"🎥 <b>IMDb:</b> <code>{html.escape(meta['imdb_id'])}</code>")
+    if meta.get("rating_imdb"):
+        kp_parts.append(f"⭐️ IMDb: <code>{meta['rating_imdb']:.1f}</code>")
     if kp_parts:
         lines.append(" · ".join(kp_parts))
+
+    if meta.get("director"):
+        lines.append(f"🎥 <b>Режиссёр:</b> {html.escape(meta['director'])}")
+    cast_names = [str(c.get("name") or "").strip() for c in (meta.get("cast") or [])[:5] if c.get("name")]
+    if cast_names:
+        lines.append(f"👥 <b>В ролях:</b> {html.escape(', '.join(cast_names))}")
 
     if BRAND_FOOTER:
         lines.append("")
@@ -1955,6 +2401,50 @@ async def _deliver_kp_on_demand_to_chat(chat_id: int, kp_id: int) -> None:
             parse_mode="html",
         )
 
+async def _deliver_imdb_on_demand_to_chat(chat_id: int, imdb_id: str) -> None:
+    clean_imdb = parse_imdb_id(imdb_id)
+    if not clean_imdb:
+        return
+    existing = _lookup_cached_imdb_target(clean_imdb)
+    if existing:
+        s_key = make_storage_key(*existing)
+        live_keys, _ = await verify_catalog_ids_in_channel([s_key])
+        if s_key in live_keys:
+            item_kp = (CATALOG.get(s_key) or {}).get("kp_id")
+            await send_video_to_chat(chat_id, existing[0], existing[1], kp_id=(int(item_kp) if item_kp else None))
+            return
+    if grabber.is_running():
+        await bot.send_message(
+            chat_id,
+            f"⏳ Сейчас запущен массовый импорт. Попробуйте посмотреть <code>{html.escape(clean_imdb)}</code> онлайн: "
+            f"{html.escape(FQDN)}/stream/{html.escape(clean_imdb)}",
+            parse_mode="html",
+            link_preview=False,
+        )
+        return
+    wait_msg = await bot.send_message(
+        chat_id,
+        f"⏳ <i>Загружаю {html.escape(clean_imdb)}...</i>",
+        parse_mode="html",
+    )
+    target = await grabber.grab_single_imdb_on_demand(clean_imdb)
+    try:
+        await wait_msg.delete()
+    except Exception:
+        pass
+    if target:
+        storage, msg_id = target
+        s_key = make_storage_key(storage, msg_id)
+        IMDB_STREAM_INDEX.setdefault(clean_imdb, s_key)
+        item_kp = (CATALOG.get(s_key) or {}).get("kp_id")
+        await send_video_to_chat(chat_id, storage, msg_id, kp_id=(int(item_kp) if item_kp else None))
+    else:
+        await bot.send_message(
+            chat_id,
+            f"⚠️ Видео по <code>{html.escape(clean_imdb)}</code> не найдено у источника.",
+            parse_mode="html",
+        )
+
 def _group_catalog_for_search(query: str) -> list[dict]:
     items = [
         _enrich_item_meta(item)
@@ -1972,11 +2462,12 @@ def _group_catalog_for_search(query: str) -> list[dict]:
             key=lambda x: (0 if (x.get("storage") or "bin") == "bin" else 1, int(x["id"])),
         ):
             kid = item.get("kp_id")
+            iid = item.get("imdb_id")
             st = item.get("storage") or "bin"
-            key: int | str = f"kp:{kid}" if kid else f"id:{st}:{item['id']}"
+            key: int | str = f"kp:{kid}" if kid else (f"imdb:{iid}" if iid else f"id:{st}:{item['id']}")
             if key not in grouped:
                 # Prefer clean series title in grouped view when multiple seasons exist
-                if kid and len(item.get("seasons") or []) >= 1 and item.get("series_title"):
+                if (kid or iid) and len(item.get("seasons") or []) >= 1 and item.get("series_title"):
                     item = {**item, "title": item["series_title"]}
                 grouped[key] = item
         items = list(grouped.values())
@@ -1992,10 +2483,14 @@ def _group_catalog_for_search(query: str) -> list[dict]:
     matched = []
     for item in items:
         kid = item.get("kp_id")
+        tid = item.get("tmdb_id")
         kp_tokens = f"kp{kid} {kid}" if kid else ""
+        tmdb_tokens = f"tmdb{tid} {tid}" if tid else ""
+        cast_str = " ".join(str(c.get("name") or "") for c in (item.get("cast") or []))
         haystack = (
-            f"{item.get('code', '')} {item.get('id', '')} {kp_tokens} "
-            f"{item.get('category', '')} {item.get('year', '')} {item.get('title', '')}"
+            f"{item.get('code', '')} {item.get('id', '')} {kp_tokens} {tmdb_tokens} {item.get('imdb_id', '')} "
+            f"{item.get('category', '')} {item.get('year', '')} {item.get('title', '')} {item.get('original_title', '')} "
+            f"{item.get('director', '')} {cast_str}"
         ).lower()
         if all(t in haystack for t in tokens):
             matched.append(item)
@@ -2173,6 +2668,11 @@ async def _run_dm_text_search(chat_id: int, query_text: str, *, is_admin: bool =
         await _deliver_kp_on_demand_to_chat(chat_id, kp_id)
         return
 
+    imdb_id = parse_imdb_id(query_text)
+    if imdb_id is not None:
+        await _deliver_imdb_on_demand_to_chat(chat_id, imdb_id)
+        return
+
     matched = _group_catalog_for_search(query_text.lower())
     if len(matched) == 1:
         m0 = matched[0]
@@ -2201,14 +2701,14 @@ async def _run_dm_text_search(chat_id: int, query_text: str, *, is_admin: bool =
         await bot.send_message(
             chat_id,
             "⚠️ Ничего не найдено в базе. Отправьте мне видеофайл для загрузки, "
-            "<code>kp2213</code> для поиска по Кинопоиску или используйте инлайн-поиск.",
+            "<code>kp2213</code> / <code>tt0120338</code> для поиска или используйте инлайн-поиск.",
             parse_mode="html",
             buttons=[[Button.switch_inline("🔍 Инлайн-поиск", query=query_text, same_peer=True)]],
         )
     else:
         await bot.send_message(
             chat_id,
-            "😔 По вашему запросу ничего не найдено. Попробуйте отправить <code>kp2213</code> или открыть инлайн-поиск:",
+            "😔 По вашему запросу ничего не найдено. Попробуйте отправить <code>kp2213</code>, <code>tt0120338</code> или открыть инлайн-поиск:",
             parse_mode="html",
             buttons=[[Button.switch_inline("🔍 Инлайн-поиск", query="", same_peer=True)]],
         )
@@ -2218,7 +2718,7 @@ async def _run_dm_text_search(chat_id: int, query_text: str, *, is_admin: bool =
 async def handle_inline_query(event):
     """
     Public Telegram Inline Search (@botname query).
-    Displays Kinopoisk posters, KP ID, rating/category, and sends videos directly in bot DM.
+    Displays Kinopoisk/TMDB/IMDb posters, IDs, ratings, cast, and sends videos directly in bot DM.
     """
     if not _is_user_verified(event.sender_id):
         try:
@@ -2303,6 +2803,78 @@ async def handle_inline_query(event):
                     )
                 )
 
+        # If user queried an IMDb tt-ID directly and it's not yet in catalog, offer live TMDB/OMDb preview card
+        imdb_query_id = parse_imdb_id(query)
+        if imdb_query_id and not any((m.get("imdb_id") or "").lower() == imdb_query_id for m in matched):
+            t_live = await tmdb_client.get_by_imdb_id(imdb_query_id) if tmdb_client.is_configured() else None
+            o_live = await omdb_client.get_by_imdb_id(imdb_query_id) if omdb_client.is_configured() else None
+            if t_live or o_live:
+                res_id = f"tt_{imdb_query_id}"
+                live_title = (t_live.display_title() if t_live else "") or (o_live.display_title() if o_live else imdb_query_id)
+                live_cat = (t_live.category if t_live else "") or (o_live.category if o_live else "Фильм")
+                live_poster = (t_live.poster_url if t_live else "") or (o_live.poster_url if o_live else "")
+                desc_parts = []
+                if o_live and o_live.rating_imdb:
+                    desc_parts.append(f"IMDb: {o_live.rating_imdb:.1f}")
+                if t_live and t_live.rating_tmdb:
+                    desc_parts.append(f"TMDB: {t_live.rating_tmdb:.1f}")
+                desc_parts.append(imdb_query_id)
+                if t_live:
+                    desc_parts.append(f"tmdb{t_live.tmdb_id}")
+                desc_parts.append(live_cat)
+                desc = " · ".join(desc_parts)
+                thumb = _build_inline_thumb(live_poster)
+                stream_tt_url = f"{FQDN}/watch/{imdb_query_id}"
+
+                if is_same_bot_pm:
+                    card_text = (
+                        f"🎬 <b>{html.escape(live_title)}</b>\n"
+                        f"🎥 <code>{html.escape(imdb_query_id)}</code>"
+                        + (f" · 🎬 <code>tmdb{t_live.tmdb_id}</code>" if t_live else "")
+                    )
+                    card_buttons = [[Button.url("🎬 Смотреть онлайн", stream_tt_url)]]
+                    use_preview = False
+                else:
+                    bot_start = f"https://t.me/{BOT_USERNAME}?start={imdb_query_id}" if BOT_USERNAME else stream_tt_url
+                    poster_anchor = f'<a href="{html.escape(live_poster)}">&#8203;</a>' if live_poster else ""
+                    card_text = (
+                        f"{poster_anchor}🎬 <b>{html.escape(live_title)}</b>\n\n"
+                        f"📂 {html.escape(live_cat)}"
+                        + (f" · ⭐️ IMDb: <code>{o_live.rating_imdb:.1f}</code>" if (o_live and o_live.rating_imdb) else "")
+                        + (f" · ⭐️ TMDB: <code>{t_live.rating_tmdb:.1f}</code>" if (t_live and t_live.rating_tmdb) else "")
+                        + f"\n🎥 <code>{html.escape(imdb_query_id)}</code>"
+                        + (f" · 🎬 <code>tmdb{t_live.tmdb_id}</code>" if t_live else "")
+                    )
+                    card_buttons = [[
+                        Button.url("▶️ Смотреть в боте", bot_start),
+                        Button.url("🌐 Онлайн", stream_tt_url),
+                    ]]
+                    miniapp_link = build_miniapp_deep_link(imdb_query_id)
+                    if miniapp_link:
+                        card_buttons.append([Button.url("📱 Открыть в Mini App", miniapp_link)])
+                    use_preview = bool(live_poster)
+
+                INLINE_SELECTION_CACHE[(event.sender_id, res_id)] = {
+                    "peer_type": peer_name,
+                    "storage": None,
+                    "msg_id": None,
+                    "kp_id": None,
+                    "imdb_id": imdb_query_id,
+                    "ts": time.monotonic(),
+                }
+                results.append(
+                    await builder.article(
+                        id=res_id,
+                        title=live_title[:120],
+                        description=desc[:160],
+                        thumb=thumb,
+                        text=card_text,
+                        parse_mode="html",
+                        link_preview=use_preview,
+                        buttons=card_buttons,
+                    )
+                )
+
         for item in matched:
             msg_id = int(item["id"])
             storage = item.get("storage") or "bin"
@@ -2315,8 +2887,16 @@ async def handle_inline_query(event):
             desc_parts = []
             if item.get("rating_kp"):
                 desc_parts.append(f"kp: {item['rating_kp']:.1f}")
+            if item.get("rating_imdb"):
+                desc_parts.append(f"imdb: {item['rating_imdb']:.1f}")
+            if item.get("rating_tmdb"):
+                desc_parts.append(f"tmdb: {item['rating_tmdb']:.1f}")
             if kp_id:
                 desc_parts.append(f"kp{kp_id}")
+            if item.get("tmdb_id"):
+                desc_parts.append(f"tmdb{item['tmdb_id']}")
+            if item.get("imdb_id"):
+                desc_parts.append(item["imdb_id"])
             if item.get("category"):
                 desc_parts.append(item["category"])
             seasons = item.get("seasons") or []
@@ -2329,12 +2909,16 @@ async def handle_inline_query(event):
 
             res_id = f"vid_{storage}_{msg_id}"
             thumb = _build_inline_thumb(poster_url)
+            tid = item.get("tmdb_id")
+            cast_inline = ", ".join(str(c.get("name") or "") for c in (item.get("cast") or [])[:4] if c.get("name"))
 
             if is_same_bot_pm:
                 card_text = (
                     f"🎬 <b>{escaped_title}</b>\n"
                     f"🆔 <code>{escaped_code}</code>"
                     + (f" · 🎞 <code>kp{kp_id}</code>" if kp_id else "")
+                    + (f" · 🎬 <code>tmdb{tid}</code>" if tid else "")
+                    + (f" · 🎥 <code>{html.escape(item['imdb_id'])}</code>" if item.get("imdb_id") else "")
                 )
                 card_buttons = [[Button.url("🎬 Смотреть онлайн", watch_url)]]
                 use_preview = False
@@ -2344,9 +2928,14 @@ async def handle_inline_query(event):
                     f"{poster_anchor}🎬 <b>{escaped_title}</b>\n\n"
                     f"📂 {html.escape(item.get('category', 'Фильм'))}"
                     + (f" · ⭐️ KP: <code>{item['rating_kp']:.1f}</code>" if item.get("rating_kp") else "")
+                    + (f" · ⭐️ IMDb: <code>{item['rating_imdb']:.1f}</code>" if item.get("rating_imdb") else "")
+                    + (f" · ⭐️ TMDB: <code>{item['rating_tmdb']:.1f}</code>" if item.get("rating_tmdb") else "")
                     + f"\n🆔 <code>{escaped_code}</code>"
                     + (f" · 🎞 <code>kp{kp_id}</code>" if kp_id else "")
+                    + (f" · 🎬 <code>tmdb{tid}</code>" if tid else "")
+                    + (f" · <code>{html.escape(item['imdb_id'])}</code>" if item.get("imdb_id") else "")
                     + (f" · 📦 <code>{html.escape(item['size'])}</code>" if item.get("size") else "")
+                    + (f"\n👥 <b>В ролях:</b> {html.escape(cast_inline)}" if cast_inline else "")
                 )
                 if BRAND_FOOTER:
                     card_text += f"\n\n{html.escape(BRAND_FOOTER)}"
@@ -2355,7 +2944,7 @@ async def handle_inline_query(event):
                         Button.url("▶️ Смотреть в боте", f"https://t.me/{BOT_USERNAME}?start=v_{storage}_{msg_id}"),
                         Button.url("🌐 Онлайн", watch_url),
                     ]]
-                    start_param = f"kp_{kp_id}" if kp_id else build_stream_token(storage, msg_id)
+                    start_param = f"kp_{kp_id}" if kp_id else (item.get("imdb_id") or build_stream_token(storage, msg_id))
                     miniapp_link = build_miniapp_deep_link(start_param)
                     if miniapp_link:
                         card_buttons.append([Button.url("📱 Открыть в Mini App", miniapp_link)])
@@ -2415,6 +3004,10 @@ async def handle_inline_send(event):
             kp_id = int(res_id[3:])
             if _mark_inline_delivered(user_id, f"kp:{kp_id}"):
                 await _deliver_kp_on_demand_to_chat(user_id, kp_id)
+        elif res_id.startswith("tt_"):
+            imdb_id = parse_imdb_id(res_id[3:])
+            if imdb_id and _mark_inline_delivered(user_id, f"imdb:{imdb_id}"):
+                await _deliver_imdb_on_demand_to_chat(user_id, imdb_id)
     except Exception as e:
         logger.warning(f"UpdateBotInlineSend error: {e}")
 
@@ -2489,6 +3082,10 @@ async def handle_callbacks(event):
             if kp_match:
                 await _deliver_kp_on_demand_to_chat(event.chat_id, int(kp_match.group(1)))
                 return
+            tt_match = re.match(r"^(?:imdb_)?(tt\d{6,10})$", pending_payload, re.IGNORECASE)
+            if tt_match:
+                await _deliver_imdb_on_demand_to_chat(event.chat_id, tt_match.group(1).lower())
+                return
         elif pending_text:
             await _run_dm_text_search(event.chat_id, pending_text, is_admin=(uid == ADMIN_ID))
         return
@@ -2559,6 +3156,10 @@ async def handle_start(event):
             kp_id = int(kp_match.group(1))
             await _deliver_kp_on_demand_to_chat(event.chat_id, kp_id)
             return
+        tt_match = re.match(r"^(?:imdb_)?(tt\d{6,10})$", payload, re.IGNORECASE)
+        if tt_match:
+            await _deliver_imdb_on_demand_to_chat(event.chat_id, tt_match.group(1).lower())
+            return
 
     if not is_owner(event):
         if event.is_private:
@@ -2574,7 +3175,7 @@ async def handle_start(event):
         "• `/verify_toggle` — включить/выключить обязательную проверку на бота для пользователей\n"
         "• `/verify_test` — протестировать проверку на бота на своём аккаунте\n"
         "• `/verify_reset [user_id | all]` — сбросить прохождение проверки пользователю\n"
-        "• `/grab` + список (названия или `kp2213`) — умный импорт (Кинопоиск API + inline fallback)\n"
+        "• `/grab` + список (названия, `kp2213` или `tt0120338`) — умный импорт (KP/IMDb + inline fallback)\n"
         "• `/grab_top [категория] [число]` — массовый импорт из Кинопоиска (напр. `/grab_top 500`, `/grab_top series 200`)\n"
         "• `/grab_inline` + список — классический импорт только через inline-режим\n"
         "• `/grab_all <запрос>` — импорт до 10 подходящих фильмов по запросу\n"
@@ -2589,15 +3190,48 @@ async def handle_start(event):
         "• `/disabled` — список отключённых ссылок\n"
         "• `/sync` — проиндексировать все видео из `BIN_CHANNEL` и `FORUM_GROUP` для инлайн-поиска\n"
         "• `/enrich` (или `/enrich dry`) — автоматически привязать старые видео в канале к Кинопоиску (без смены ссылок)\n"
+        "• `/tmdb_enrich` — обновить TMDB ID, IMDb ID, рейтинг IMDb, актёров и метаданные (TMDB + OMDb)\n"
+        "• `/omdb_enrich` — догрузить рейтинги IMDb, Rotten Tomatoes, возрастной рейтинг и актёров через OMDb API\n"
         "• `/set_kp <id> <kpID> [all]` — вручную привязать видео (или все серии с тем же названием) к KP ID\n"
         "• `/fix_seasons [название или kpID]` — исправить номера сезонов и серий у уже загруженных видео\n"
         "• `/regrab <название или kpID>` — удалить старые серии из хранилищ и перезагрузить сериал заново\n"
-        "• `/sync_site [dry]` — принудительно отправить весь каталог (с KP ID) на сайт по Webhook\n"
+        "• `/sync_site [dry]` — принудительно отправить весь каталог (с KP/TMDB/IMDb ID) на сайт по Webhook\n"
         "• `/health` — проверить состояние бота"
     )
     await event.respond(
         welcome_text,
         buttons=[[_build_webapp_button("🎬 Открыть Mini App кинотеатр", f"{FQDN}/app")]],
+    )
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:tmdb_enrich|omdb_enrich)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_tmdb_enrich_cmd(event):
+    """Trigger background TMDB + OMDb enrichment (TMDB ID, IMDb ID, ratings, cast) for all catalog titles."""
+    if not is_owner(event):
+        return
+    if not tmdb_client.is_configured() and not omdb_client.is_configured():
+        await event.respond(
+            "❌ Не заданы переменные <code>TMDB_API_KEY</code> и <code>OMDB_API_KEY</code>.\n"
+            "Добавьте ключи в переменные окружения Railway.",
+            parse_mode="html",
+        )
+        return
+    raw = (event.raw_text or "").strip().lower()
+    force_retry = "force" in raw or "retry" in raw
+    all_items = _build_site_catalog_items(include_unbound=True)
+    with_tmdb = sum(1 for it in all_items if it.get("tmdb_id"))
+    with_imdb = sum(1 for it in all_items if it.get("imdb_id"))
+    with_imdb_rating = sum(1 for it in all_items if it.get("rating_imdb"))
+    started = _schedule_tmdb_background_enrich(force_retry=force_retry)
+    status_note = "Запущено фоновое обновление TMDB и OMDb..." if started else "Фоновое обновление уже выполняется..."
+    await event.respond(
+        f"🎬 <b>TMDB + OMDb Метаданные и Актёры</b>\n\n"
+        f"• Тайтлов в каталоге: <code>{len(all_items)}</code>\n"
+        f"• С TMDB ID: <code>{with_tmdb}</code>\n"
+        f"• С IMDb ID (tt...): <code>{with_imdb}</code>\n"
+        f"• С оценкой IMDb: <code>{with_imdb_rating}</code>\n"
+        f"• Статус: {status_note}",
+        parse_mode="html",
     )
 
 
@@ -2951,9 +3585,11 @@ def _build_bin_caption(
     *,
     storage: str = "bin",
     kp_id: int | None = None,
+    imdb_id: str | None = None,
     poster_url: str = "",
     disabled: bool = False,
 ) -> str:
+    clean_imdb = parse_imdb_id(imdb_id)
     code_id = build_code_id(storage, msg_id)
     stream_url = f"{FQDN}{build_stream_path(storage, msg_id)}"
     lines: list[str] = []
@@ -2965,6 +3601,8 @@ def _build_bin_caption(
     lines.append(f"🆔 <code>{html.escape(code_id)}</code>")
     if kp_id:
         lines.append(f"🎞 <b>KP:</b> <code>kp{int(kp_id)}</code>")
+    if clean_imdb:
+        lines.append(f"🎬 <b>IMDb:</b> <code>{html.escape(clean_imdb)}</code>")
     if poster_url:
         lines.append(f"🖼 <b>Постер:</b> <code>{html.escape(poster_url)}</code>")
     lines.append(f"🔗 <code>{html.escape(stream_url)}</code>")
@@ -4431,18 +5069,7 @@ async def handle_site_json(event):
     if is_all:
         site_items = _build_site_catalog_items(include_unbound=True)
         for item in site_items:
-            records.append(
-                {
-                    "title": item.get("title") or "",
-                    "type": item.get("type") or "Фильм",
-                    "poster": item.get("poster") or "",
-                    "kp_id": item.get("kp_id"),
-                    "year": item.get("year"),
-                    "genres": item.get("genres") or [],
-                    "description": item.get("description") or "",
-                    "seasons": item.get("seasons") or [],
-                }
-            )
+            records.append(dict(item))
         if not records:
             await event.respond("ℹ️ В канале пока нет доступных видео для экспорта.", parse_mode="html")
             return
@@ -4457,10 +5084,16 @@ async def handle_site_json(event):
                 if all_site_items is None:
                     all_site_items = _build_site_catalog_items(include_unbound=True)
                 q_kp = parse_kp_token(q) or (int(q) if q.isdigit() else None)
+                q_imdb = parse_imdb_id(q)
                 matched_site = None
                 if q_kp:
                     for it in all_site_items:
                         if it.get("kp_id") == q_kp:
+                            matched_site = it
+                            break
+                if matched_site is None and q_imdb:
+                    for it in all_site_items:
+                        if (it.get("imdb_id") or "").lower() == q_imdb:
                             matched_site = it
                             break
                 if matched_site is None:
@@ -4479,16 +5112,7 @@ async def handle_site_json(event):
                         if sub_hits:
                             matched_site = sub_hits[0]
                 if matched_site is not None:
-                    rec = {
-                        "title": matched_site.get("title") or q,
-                        "type": matched_site.get("type") or "Фильм",
-                        "poster": matched_site.get("poster") or "",
-                        "kp_id": matched_site.get("kp_id"),
-                        "year": matched_site.get("year"),
-                        "genres": matched_site.get("genres") or [],
-                        "description": matched_site.get("description") or "",
-                        "seasons": matched_site.get("seasons") or [],
-                    }
+                    rec = dict(matched_site)
 
             if rec is None:
                 missing_queries.append(q)
@@ -4601,8 +5225,14 @@ async def handle_media(event):
             if _mark_inline_delivered(event.sender_id, f"kp:{kp_id}"):
                 await _deliver_kp_on_demand_to_chat(event.chat_id, kp_id)
             return
+        tt_m = IMDB_TEXT_RE.search(raw_txt)
+        if tt_m:
+            imdb_id = parse_imdb_id(tt_m.group(1))
+            if imdb_id and _mark_inline_delivered(event.sender_id, f"imdb:{imdb_id}"):
+                await _deliver_imdb_on_demand_to_chat(event.chat_id, imdb_id)
+            return
 
-    # 2. Direct DM text lookup (kp2213 or movie title search) for any user
+    # 2. Direct DM text lookup (kp2213, tt0120338 or movie title search) for any user
     if event.is_private and not message.media:
         query_text = (message.raw_text or "").strip()
         if not query_text:
@@ -4625,6 +5255,8 @@ async def handle_media(event):
         raw_caption = message.raw_text or ""
         kp_match = KP_TEXT_RE.search(raw_caption)
         manual_kp_id = int(kp_match.group(1)) if kp_match else None
+        imdb_match = IMDB_TEXT_RE.search(raw_caption)
+        manual_imdb_id = parse_imdb_id(imdb_match.group(1)) if imdb_match else None
 
         target_storage = "forum" if FORUM_GROUP else "bin"
         target_chat = get_chat_for_storage(target_storage)
@@ -4672,6 +5304,7 @@ async def handle_media(event):
             clean_title,
             formatted_size,
             kp_id=manual_kp_id,
+            imdb_id=manual_imdb_id,
             poster_url=poster_url,
             storage=target_storage,
         )
@@ -4687,6 +5320,7 @@ async def handle_media(event):
             clean_title,
             storage=target_storage,
             kp_id=manual_kp_id,
+            imdb_id=manual_imdb_id,
             poster_url=poster_url,
             disabled=False,
         )
@@ -5001,10 +5635,19 @@ async def handle_watch(request):
         return web.Response(status=403, content_type="text/html", charset="utf-8", text="<h2>Видео отключено</h2>")
 
     item = CATALOG.get(s_key)
+    meta = _enrich_item_meta(item) if item else {}
     code_id = build_code_id(storage, msg_id)
-    title = item["title"] if item else (f"Video kp{kp_id}" if kp_id else f"Video {code_id}")
+    title = meta.get("title") or (item["title"] if item else (f"Video kp{kp_id}" if kp_id else f"Video {code_id}"))
     stream_url = build_stream_path(storage, msg_id)
-    meta_text = f"ID: {code_id}" + (f" · kp{kp_id}" if kp_id else "")
+    meta_parts = [f"ID: {code_id}"]
+    resolved_kp = kp_id or meta.get("kp_id")
+    if resolved_kp:
+        meta_parts.append(f"kp{resolved_kp}")
+    if meta.get("tmdb_id"):
+        meta_parts.append(f"tmdb{meta['tmdb_id']}")
+    if meta.get("imdb_id"):
+        meta_parts.append(meta["imdb_id"])
+    meta_text = " · ".join(meta_parts)
 
     page_html = f"""<!doctype html>
 <html lang="ru">
@@ -5052,6 +5695,11 @@ async def handle_api_catalog(request):
     include_unbound = (q.get("include_unbound") or "").strip().lower() in ("1", "true", "yes")
     kp_raw = (q.get("kp_id") or "").strip()
     kp_filter = parse_kp_id(kp_raw) if kp_raw else None
+    tmdb_raw = (q.get("tmdb_id") or "").strip()
+    tmdb_parsed = parse_tmdb_id(tmdb_raw) if tmdb_raw else None
+    tmdb_filter = tmdb_parsed[1] if tmdb_parsed else (int(tmdb_raw) if tmdb_raw.isdigit() else None)
+    imdb_raw = (q.get("imdb_id") or "").strip()
+    imdb_filter = parse_imdb_id(imdb_raw) if imdb_raw else None
     stream_filter = (q.get("stream_id") or "").strip() or None
     bot_id_filter = (q.get("bot_id") or "").strip() or None
     type_filter = (q.get("type") or "").strip() or None
@@ -5072,6 +5720,8 @@ async def handle_api_catalog(request):
     all_items = _build_site_catalog_items(
         include_unbound=include_unbound,
         kp_id_filter=kp_filter,
+        tmdb_id_filter=tmdb_filter,
+        imdb_id_filter=imdb_filter,
         stream_id_filter=stream_filter,
         bot_id_filter=bot_id_filter,
         type_filter=type_filter,
@@ -5092,7 +5742,7 @@ async def handle_api_catalog(request):
     )
 
 async def handle_api_title(request):
-    """Protected Pull endpoint returning a single title by kp_id, bot_id, or stream_id."""
+    """Protected Pull endpoint returning a single title by kp_id, tmdb_id, imdb_id (tt...), bot_id, or stream_id."""
     auth_err = _verify_api_bearer(request)
     if auth_err is not None:
         return auth_err
@@ -5107,9 +5757,15 @@ async def handle_api_title(request):
         return web.json_response({"error": "Invalid identifier"}, status=400)
 
     kp_cand = parse_kp_id(raw_ident)
+    tmdb_cand = parse_tmdb_id(raw_ident)
+    imdb_cand = parse_imdb_id(raw_ident)
     matched: list[dict[str, Any]] = []
     if kp_cand:
         matched = _build_site_catalog_items(include_unbound=True, kp_id_filter=kp_cand)
+    if not matched and imdb_cand:
+        matched = _build_site_catalog_items(include_unbound=True, imdb_id_filter=imdb_cand)
+    if not matched and tmdb_cand:
+        matched = _build_site_catalog_items(include_unbound=True, tmdb_id_filter=tmdb_cand[1])
     if not matched and raw_ident.lower().startswith("kp_"):
         kp_suffix = parse_kp_id(raw_ident[3:])
         if kp_suffix:
@@ -5220,12 +5876,11 @@ async def handle_miniapp(request):
     )
 
 
-async def handle_miniapp_catalog(request):
-    """Return live catalog JSON for the Telegram Mini App (instant cached + gzipped + bot verification check)."""
+def _authenticate_miniapp_request(request) -> tuple[int | None, web.Response | None]:
     init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
     tg_data = _verify_telegram_init_data(init_data) if init_data else None
     if init_data and tg_data is None:
-        return web.json_response({"error": "Invalid Telegram initData"}, status=401)
+        return None, web.json_response({"error": "Invalid Telegram initData"}, status=401)
 
     tg_user_id: int | None = None
     if tg_data and tg_data.get("user"):
@@ -5238,7 +5893,7 @@ async def handle_miniapp_catalog(request):
 
     if BOT_CAPTCHA_ENABLED and tg_user_id is not None and not _is_user_verified(tg_user_id):
         verify_url = f"https://t.me/{BOT_USERNAME}?start=verify" if BOT_USERNAME else ""
-        return web.json_response(
+        return tg_user_id, web.json_response(
             {
                 "requires_verification": True,
                 "bot_username": BOT_USERNAME,
@@ -5248,6 +5903,14 @@ async def handle_miniapp_catalog(request):
             },
             headers={"Cache-Control": "no-store"},
         )
+    return tg_user_id, None
+
+
+async def handle_miniapp_catalog(request):
+    """Return live catalog JSON for the Telegram Mini App (instant cached + gzipped + bot verification check)."""
+    _, early_resp = _authenticate_miniapp_request(request)
+    if early_resp is not None:
+        return early_resp
 
     # Never block 15 seconds if CATALOG already has items; only wait briefly if completely empty at startup.
     if not CATALOG and _sync_task is not None and not _sync_task.done():
@@ -5260,7 +5923,7 @@ async def handle_miniapp_catalog(request):
     search_q = (q.get("q") or "").strip().lower()
     type_filter = (q.get("type") or "").strip() or None
 
-    cache_key = ("v2", _catalog_version, len(CATALOG), len(DISABLED_IDS))
+    cache_key = ("v4", _catalog_version, len(CATALOG), len(DISABLED_IDS))
     if not search_q and not type_filter:
         if _MINIAPP_CATALOG_CACHE["key"] != cache_key or not _MINIAPP_CATALOG_CACHE["raw"]:
             all_items = _build_site_catalog_items(include_unbound=True)
@@ -5268,6 +5931,8 @@ async def handle_miniapp_catalog(request):
                 {
                     "requires_verification": False,
                     "bot_username": BOT_USERNAME,
+                    "tmdb_enabled": tmdb_client.is_configured(),
+                    "omdb_enabled": omdb_client.is_configured(),
                     "items": all_items,
                     "total": len(all_items),
                     "generated_at": _utc_now_iso(),
@@ -5283,15 +5948,32 @@ async def handle_miniapp_catalog(request):
     else:
         all_items = _build_site_catalog_items(include_unbound=True, type_filter=type_filter)
         if search_q:
-            all_items = [
-                it
-                for it in all_items
-                if search_q in f"{it.get('title') or ''} {it.get('year') or ''} {' '.join(it.get('genres') or [])}".lower()
-            ]
+            def _matches_q(it: dict[str, Any]) -> bool:
+                cast_txt = " ".join(str(c.get("name") or "") for c in (it.get("cast") or []))
+                tid = it.get("tmdb_id")
+                kid = it.get("kp_id")
+                hay = " ".join(
+                    [
+                        str(it.get("title") or ""),
+                        str(it.get("original_title") or ""),
+                        str(it.get("year") or ""),
+                        f"kp{kid} {kid}" if kid else "",
+                        f"tmdb{tid} {tid}" if tid else "",
+                        str(it.get("imdb_id") or ""),
+                        str(it.get("director") or ""),
+                        " ".join(it.get("genres") or []),
+                        cast_txt,
+                    ]
+                ).lower()
+                return search_q in hay
+
+            all_items = [it for it in all_items if _matches_q(it)]
         raw_bytes = json.dumps(
             {
                 "requires_verification": False,
                 "bot_username": BOT_USERNAME,
+                "tmdb_enabled": tmdb_client.is_configured(),
+                "omdb_enabled": omdb_client.is_configured(),
                 "items": all_items,
                 "total": len(all_items),
                 "generated_at": _utc_now_iso(),
@@ -5323,6 +6005,156 @@ async def handle_miniapp_catalog(request):
             "Vary": "Accept-Encoding",
             "Cache-Control": "no-store",
         },
+    )
+
+
+async def handle_miniapp_tmdb(request):
+    """On-demand TMDB + OMDb metadata, ratings & cast lookup for a Mini App item."""
+    _, early_resp = _authenticate_miniapp_request(request)
+    if early_resp is not None:
+        return early_resp
+
+    q = request.query
+    bot_id = (q.get("bot_id") or "").strip()
+    kp_raw = (q.get("kp_id") or "").strip()
+    kp_id = parse_kp_id(kp_raw) if kp_raw else None
+    imdb_raw = (q.get("imdb_id") or "").strip()
+    imdb_id = parse_imdb_id(imdb_raw) if imdb_raw else None
+    title = (q.get("title") or "").strip()
+    orig_title = (q.get("original_title") or "").strip()
+    year_raw = (q.get("year") or "").strip()
+    year = int(year_raw) if year_raw.isdigit() else None
+    media_type = (q.get("type") or "").strip()
+    has_multi = False
+
+    if bot_id:
+        matched = _build_site_catalog_items(include_unbound=True, bot_id_filter=bot_id)
+        if matched:
+            it = matched[0]
+            kp_id = kp_id or it.get("kp_id")
+            imdb_id = imdb_id or parse_imdb_id(it.get("imdb_id"))
+            title = title or str(it.get("title") or "")
+            orig_title = orig_title or str(it.get("original_title") or "")
+            year = year or it.get("year")
+            media_type = media_type or str(it.get("type") or "")
+            seasons = it.get("seasons") or []
+            total_eps = sum(len(s.get("episodes") or []) for s in seasons)
+            has_multi = len(seasons) > 1 or total_eps > 1
+
+    global _catalog_version
+    any_fresh = False
+
+    if tmdb_client.is_configured():
+        was_tmdb_cached = tmdb_client.lookup_cached(
+            kp_id=kp_id,
+            imdb_id=imdb_id,
+            title=title,
+            original_title=orig_title,
+            year=year,
+            media_type=media_type,
+        ) is not None
+        tmdb_meta = await tmdb_client.resolve_for_item(
+            kp_id=kp_id,
+            imdb_id=imdb_id,
+            title=title,
+            original_title=orig_title,
+            year=year,
+            media_type=media_type,
+            has_multiple_episodes=has_multi,
+            save_now=True,
+        )
+        if tmdb_meta and not was_tmdb_cached:
+            any_fresh = True
+    else:
+        tmdb_meta = tmdb_client.lookup_cached(
+            kp_id=kp_id,
+            imdb_id=imdb_id,
+            title=title,
+            original_title=orig_title,
+            year=year,
+            media_type=media_type,
+        )
+
+    resolved_imdb = imdb_id or (
+        parse_imdb_id(tmdb_meta.imdb_id) if tmdb_meta and tmdb_meta.imdb_id else None
+    )
+    resolved_orig = orig_title or (tmdb_meta.original_title if tmdb_meta else "")
+    resolved_year = year or (tmdb_meta.year if tmdb_meta else None)
+
+    if omdb_client.is_configured():
+        was_omdb_cached = omdb_client.lookup_cached(
+            imdb_id=resolved_imdb,
+            title=title,
+            original_title=resolved_orig,
+            year=resolved_year,
+            media_type=media_type,
+        ) is not None
+        omdb_meta = await omdb_client.resolve_for_item(
+            imdb_id=resolved_imdb,
+            title=title,
+            original_title=resolved_orig,
+            year=resolved_year,
+            media_type=media_type,
+            save_now=True,
+        )
+        if omdb_meta and not was_omdb_cached:
+            any_fresh = True
+    else:
+        omdb_meta = omdb_client.lookup_cached(
+            imdb_id=resolved_imdb,
+            title=title,
+            original_title=resolved_orig,
+            year=resolved_year,
+            media_type=media_type,
+        )
+
+    if omdb_meta and not resolved_imdb:
+        resolved_imdb = parse_imdb_id(omdb_meta.imdb_id)
+        if resolved_imdb and not tmdb_meta and tmdb_client.is_configured():
+            tmdb_meta = await tmdb_client.get_by_imdb_id(resolved_imdb)
+            if tmdb_meta:
+                tmdb_client.save_cache()
+                any_fresh = True
+
+    if any_fresh:
+        _catalog_version += 1
+
+    configured_any = tmdb_client.is_configured() or omdb_client.is_configured()
+    if not tmdb_meta and not omdb_meta:
+        return web.json_response(
+            {"found": False, "configured": configured_any},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    tmdb_compact = tmdb_meta.to_compact_dict(max_cast=14) if tmdb_meta else {}
+    omdb_compact = omdb_meta.to_compact_dict(max_actors=14) if omdb_meta else {}
+
+    return web.json_response(
+        {
+            "found": True,
+            "configured": configured_any,
+            "tmdb_id": tmdb_compact.get("tmdb_id"),
+            "tmdb_type": tmdb_compact.get("tmdb_type"),
+            "imdb_id": resolved_imdb,
+            "rating_tmdb": tmdb_compact.get("rating_tmdb"),
+            "rating_imdb": omdb_compact.get("rating_imdb"),
+            "rotten_tomatoes": omdb_compact.get("rotten_tomatoes"),
+            "metascore": omdb_compact.get("metascore"),
+            "age_rating": omdb_compact.get("age_rating"),
+            "director": tmdb_compact.get("director") or omdb_compact.get("director") or None,
+            "countries": tmdb_compact.get("countries") or omdb_compact.get("countries") or [],
+            "runtime": tmdb_compact.get("runtime") or omdb_compact.get("runtime"),
+            "tagline": tmdb_compact.get("tagline"),
+            "backdrop": tmdb_compact.get("backdrop"),
+            "trailer_url": tmdb_compact.get("trailer_url"),
+            "cast": tmdb_compact.get("cast") or omdb_compact.get("cast") or [],
+            "poster": (tmdb_meta.poster_url if tmdb_meta and tmdb_meta.poster_url else None) or (omdb_meta.poster_url if omdb_meta else None),
+            "description": (tmdb_meta.overview if tmdb_meta and tmdb_meta.overview else None) or (omdb_meta.plot if omdb_meta else None),
+            "genres": (tmdb_meta.genres if tmdb_meta and tmdb_meta.genres else []) or (omdb_meta.genres if omdb_meta else []),
+            "original_title": resolved_orig or (omdb_meta.title if omdb_meta else None) or None,
+            "year": resolved_year or (omdb_meta.year if omdb_meta else None),
+        },
+        headers={"Cache-Control": "no-store"},
     )
 
 
@@ -5364,6 +6196,7 @@ def create_app():
     app.router.add_get("/api/catalog", handle_api_catalog)
     app.router.add_get("/api/title/{id}", handle_api_title)
     app.router.add_get("/api/miniapp/catalog", handle_miniapp_catalog)
+    app.router.add_get("/api/miniapp/tmdb", handle_miniapp_tmdb)
     
     # Stream routes (add_get automatically handles HEAD requests in aiohttp)
     app.router.add_get("/stream/{message_id}", handle_stream)

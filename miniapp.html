@@ -1107,11 +1107,143 @@
       margin: 0 0 8px;
     }
 
+    .detail-tagline {
+      font-size: 13px;
+      font-style: italic;
+      color: var(--tg-theme-text-color);
+      opacity: 0.86;
+      margin: 0 0 8px;
+    }
+
+    .detail-credits-line {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--tg-theme-text-color);
+      margin: 0 0 8px;
+    }
+
     .detail-desc {
       font-size: 14px;
       line-height: 1.6;
       color: var(--tg-theme-hint-color);
       margin: 0;
+    }
+
+    /* Cast / Actors Strip */
+    .cast-section {
+      margin-top: 16px;
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-card);
+      padding: 15px 15px 14px;
+      animation: cardReveal 260ms var(--ease-out) both;
+    }
+
+    .cast-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .cast-title {
+      font-size: 15px;
+      font-weight: 700;
+      margin: 0;
+      color: var(--tg-theme-text-color);
+    }
+
+    .cast-sub {
+      font-size: 11px;
+      color: var(--tg-theme-hint-color);
+      white-space: nowrap;
+    }
+
+    .cast-scroller {
+      display: flex;
+      gap: 10px;
+      overflow-x: auto;
+      scroll-snap-type: x proximity;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+      padding-bottom: 2px;
+    }
+
+    .cast-scroller::-webkit-scrollbar {
+      display: none;
+    }
+
+    .cast-card {
+      flex: 0 0 94px;
+      scroll-snap-align: start;
+      display: flex;
+      flex-direction: column;
+      text-align: left;
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: inherit;
+      cursor: pointer;
+      transition: transform 140ms var(--ease-out);
+    }
+
+    .cast-card:active {
+      transform: scale(0.96);
+    }
+
+    .cast-photo-wrap {
+      width: 94px;
+      height: 118px;
+      border-radius: 14px;
+      overflow: hidden;
+      background: var(--tg-theme-bg-color);
+      border: 1px solid var(--hairline);
+      margin-bottom: 7px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .cast-photo-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      opacity: 0;
+      transition: opacity 220ms var(--ease-out);
+    }
+
+    .cast-photo-img.loaded {
+      opacity: 1;
+    }
+
+    .cast-initials {
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--tg-theme-hint-color);
+      letter-spacing: 0.02em;
+    }
+
+    .cast-name {
+      font-size: 12px;
+      font-weight: 700;
+      line-height: 1.25;
+      color: var(--tg-theme-text-color);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .cast-role {
+      font-size: 11px;
+      line-height: 1.25;
+      color: var(--tg-theme-hint-color);
+      margin-top: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     /* Seasons & Episodes Selector */
@@ -1398,7 +1530,7 @@
             id="searchInput"
             class="search-input"
             type="search"
-            placeholder="Название, жанр, год, kpID или код..."
+            placeholder="Название, актёр, kpID, tmdbID, ttID..."
             autocomplete="off"
           />
           <button id="clearSearchBtn" class="clear-btn" type="button" aria-label="Очистить поиск">
@@ -1419,7 +1551,9 @@
           <div class="section-controls">
             <select id="sortSelect" class="sort-select" aria-label="Сортировка">
               <option value="recent">Сначала новые</option>
-              <option value="rating">По рейтингу КП</option>
+              <option value="rating">По рейтингу</option>
+              <option value="rating_imdb">По рейтингу IMDb</option>
+              <option value="rating_tmdb">По рейтингу TMDB</option>
               <option value="year">По году выхода</option>
               <option value="title">По алфавиту</option>
             </select>
@@ -1461,6 +1595,7 @@
               <div class="detail-actions">
                 <button class="primary-btn" id="playNowBtn" type="button">Смотреть</button>
                 <button class="secondary-btn" id="nextEpBtn" type="button" style="display:none;">Следующая серия</button>
+                <button class="secondary-btn" id="trailerBtn" type="button" style="display:none;">Трейлер</button>
               </div>
             </div>
           </div>
@@ -1486,12 +1621,14 @@
           </div>
         </div>
 
-        <!-- Structured Metadata Facts (Rating, KP ID, Stream ID, Year/Type, Size) -->
+        <!-- Structured Metadata Facts (Ratings, KP ID, TMDB ID, IMDb ID, Stream ID, Runtime) -->
         <div class="info-facts-grid" id="infoFactsGrid"></div>
 
         <div class="detail-layout">
           <div class="detail-desc-card">
             <div class="detail-genres-line" id="detailGenresLine" style="display:none;"></div>
+            <div class="detail-tagline" id="detailTagline" style="display:none;"></div>
+            <div class="detail-credits-line" id="detailCreditsLine" style="display:none;"></div>
             <p class="detail-desc" id="detailDesc"></p>
           </div>
 
@@ -1501,6 +1638,14 @@
             <div class="episodes-grid" id="episodesGrid"></div>
           </div>
         </div>
+
+        <section class="cast-section" id="castSection" style="display:none;">
+          <div class="cast-head">
+            <h3 class="cast-title">Актёры и создатели</h3>
+            <span class="cast-sub" id="castSub">Нажмите на актёра для поиска</span>
+          </div>
+          <div class="cast-scroller" id="castScroller"></div>
+        </section>
       </section>
     </main>
 
@@ -1588,7 +1733,7 @@
 
       const LS_PROGRESS = "miniapp_playback_progress_v1";
       const LS_FAVS = "miniapp_favorites_v1";
-      const LS_CATALOG = "miniapp_catalog_cache_v2";
+      const LS_CATALOG = "miniapp_catalog_cache_v3";
       const PAGE_SIZE = 30;
       const BASE_CATEGORIES = [
         { key: "all", label: "Все" },
@@ -1621,6 +1766,9 @@
         requiresVerification: false,
         verifyUrl: "",
         botUsername: "",
+        tmdbEnabled: false,
+        omdbEnabled: false,
+        tmdbChecked: {},
         tab: "catalog",
         category: "all",
         sortBy: "recent",
@@ -1700,10 +1848,29 @@
         }, 0);
       }
 
+      function formatRuntimeLabel(mins) {
+        const m = Number(mins || 0);
+        if (!m || m <= 0) return "";
+        if (m < 60) return m + " мин";
+        const h = Math.floor(m / 60);
+        const rem = m % 60;
+        return rem ? (h + "ч " + rem + "м") : (h + "ч");
+      }
+
+      function itemBestRating(item) {
+        const kp = typeof item.rating_kp === "number" ? item.rating_kp : 0;
+        const im = typeof item.rating_imdb === "number" ? item.rating_imdb : 0;
+        const tm = typeof item.rating_tmdb === "number" ? item.rating_tmdb : 0;
+        return kp || im || tm || 0;
+      }
+
       function itemMetaLine(item, includeGenres) {
         const parts = [];
         if (item.year) parts.push(String(item.year));
         if (item.type) parts.push(item.type);
+        if (item.age_rating) parts.push(item.age_rating);
+        const rt = formatRuntimeLabel(item.runtime);
+        if (rt) parts.push(rt);
         const epTotal = countEpisodes(item);
         if (epTotal > 1) {
           parts.push((item.seasons ? item.seasons.length : 1) + " сез. · " + epTotal + " сер.");
@@ -1717,7 +1884,7 @@
       function matchesCategory(item, catKey) {
         if (!catKey || catKey === "all") return true;
         if (catKey === "__high_rated") {
-          return typeof item.rating_kp === "number" && item.rating_kp >= 7.0;
+          return itemBestRating(item) >= 7.0;
         }
         if (String(item.type || "").toLowerCase() === catKey.toLowerCase()) return true;
         if (Array.isArray(item.genres)) {
@@ -1732,7 +1899,15 @@
         const arr = list.slice();
         if (sortKey === "rating") {
           arr.sort(function (a, b) {
-            return (Number(b.rating_kp) || 0) - (Number(a.rating_kp) || 0);
+            return itemBestRating(b) - itemBestRating(a);
+          });
+        } else if (sortKey === "rating_imdb") {
+          arr.sort(function (a, b) {
+            return (Number(b.rating_imdb) || 0) - (Number(a.rating_imdb) || 0);
+          });
+        } else if (sortKey === "rating_tmdb") {
+          arr.sort(function (a, b) {
+            return (Number(b.rating_tmdb) || 0) - (Number(a.rating_tmdb) || 0);
           });
         } else if (sortKey === "year") {
           arr.sort(function (a, b) {
@@ -1810,15 +1985,23 @@
         const q = state.query.trim().toLowerCase();
         if (q) {
           list = list.filter(function (it) {
+            const castStr = Array.isArray(it.cast)
+              ? it.cast.map(function (c) { return (c && c.name) || ""; }).join(" ")
+              : "";
             const hay = [
               it.title || "",
               it.original_title || "",
               it.bot_id || "",
               it.code || "",
               it.kp_id ? ("kp" + it.kp_id + " " + it.kp_id) : "",
+              it.tmdb_id ? ("tmdb" + it.tmdb_id + " " + it.tmdb_id) : "",
+              it.imdb_id || "",
+              it.director || "",
               it.year ? String(it.year) : "",
               it.type || "",
+              Array.isArray(it.countries) ? it.countries.join(" ") : "",
               Array.isArray(it.genres) ? it.genres.join(" ") : "",
+              castStr,
             ].join(" ").toLowerCase();
             return hay.indexOf(q) !== -1;
           });
@@ -1871,10 +2054,11 @@
       }
 
       function appendPosterOverlays(container, item, hideCornerRating) {
-        if (!hideCornerRating && typeof item.rating_kp === "number" && item.rating_kp > 0) {
+        const bestR = itemBestRating(item);
+        if (!hideCornerRating && bestR > 0) {
           const ratingBadge = document.createElement("span");
           ratingBadge.className = "poster-rating";
-          ratingBadge.textContent = "★ " + item.rating_kp.toFixed(1);
+          ratingBadge.textContent = "★ " + bestR.toFixed(1);
           container.appendChild(ratingBadge);
         }
         const prog = state.progressMap[item.bot_id];
@@ -1928,8 +2112,8 @@
         }
 
         const highRated = allItems
-          .filter(function (it) { return typeof it.rating_kp === "number" && it.rating_kp >= 7.0; })
-          .sort(function (a, b) { return (b.rating_kp || 0) - (a.rating_kp || 0); });
+          .filter(function (it) { return itemBestRating(it) >= 7.0; })
+          .sort(function (a, b) { return itemBestRating(b) - itemBestRating(a); });
         if (highRated.length >= 2) {
           shelves.push({ title: "Высокий рейтинг", items: highRated.slice(0, 14), targetCategory: "__high_rated" });
         }
@@ -2139,7 +2323,8 @@
           const info = document.createElement("div");
           info.className = "featured-info";
           const epCount = countEpisodes(heroItem);
-          const kickerText = (typeof heroItem.rating_kp === "number" ? ("★ " + heroItem.rating_kp.toFixed(1) + " · ") : "") +
+          const heroBestR = itemBestRating(heroItem);
+          const kickerText = (heroBestR > 0 ? ("★ " + heroBestR.toFixed(1) + " · ") : "") +
             (epCount > 1 ? ("Новое · " + epCount + " сер.") : "Рекомендуем");
           info.innerHTML =
             "<div>" +
@@ -2243,6 +2428,159 @@
         }
 
         renderDetail(Boolean(opts && opts.autoplay));
+        fetchOnDemandTmdb(item);
+      }
+
+      async function fetchOnDemandTmdb(item) {
+        const needsTmdb = state.tmdbEnabled && !item.tmdb_id;
+        const needsOmdb = state.omdbEnabled && (!item.rating_imdb || !item.imdb_id);
+        if (!item || !item.bot_id || (!needsTmdb && !needsOmdb) || state.tmdbChecked[item.bot_id]) return;
+        state.tmdbChecked[item.bot_id] = "loading";
+        if (state.selectedItem && state.selectedItem.bot_id === item.bot_id) {
+          renderCastSection(item);
+        }
+        try {
+          const headers = {};
+          if (tg && tg.initData) {
+            headers["X-Telegram-Init-Data"] = tg.initData;
+          }
+          const resp = await fetch("/api/miniapp/tmdb?bot_id=" + encodeURIComponent(item.bot_id), { headers: headers });
+          if (!resp.ok) {
+            state.tmdbChecked[item.bot_id] = "done";
+            return;
+          }
+          const data = await resp.json();
+          state.tmdbChecked[item.bot_id] = "done";
+          if (data && data.found) {
+            item.tmdb_id = data.tmdb_id || item.tmdb_id;
+            item.tmdb_type = data.tmdb_type || item.tmdb_type;
+            item.imdb_id = data.imdb_id || item.imdb_id;
+            if (typeof data.rating_tmdb === "number") item.rating_tmdb = data.rating_tmdb;
+            if (typeof data.rating_imdb === "number") item.rating_imdb = data.rating_imdb;
+            if (data.rotten_tomatoes) item.rotten_tomatoes = data.rotten_tomatoes;
+            if (data.metascore) item.metascore = data.metascore;
+            if (data.age_rating) item.age_rating = data.age_rating;
+            if (data.runtime) item.runtime = data.runtime;
+            if (data.director) item.director = data.director;
+            if (data.tagline) item.tagline = data.tagline;
+            if (Array.isArray(data.countries) && data.countries.length) item.countries = data.countries;
+            if (data.backdrop) item.backdrop = data.backdrop;
+            if (data.trailer_url) item.trailer_url = data.trailer_url;
+            if (Array.isArray(data.cast) && data.cast.length) item.cast = data.cast;
+            if (!item.poster && data.poster) item.poster = data.poster;
+            if (!item.description && data.description) item.description = data.description;
+            if ((!item.genres || !item.genres.length) && Array.isArray(data.genres)) item.genres = data.genres;
+            if (!item.original_title && data.original_title) item.original_title = data.original_title;
+            if (!item.year && data.year) item.year = data.year;
+            saveJson(LS_CATALOG, state.items);
+          }
+          if (state.selectedItem && state.selectedItem.bot_id === item.bot_id) {
+            renderDetail(false);
+          }
+        } catch (e) {
+          state.tmdbChecked[item.bot_id] = "done";
+          if (state.selectedItem && state.selectedItem.bot_id === item.bot_id) {
+            renderCastSection(item);
+          }
+        }
+      }
+
+      function searchLibraryByTerm(term) {
+        if (!term) return;
+        haptic("light");
+        if (state.selectedItem) {
+          closeDetail();
+        }
+        state.tab = "catalog";
+        state.category = "all";
+        state.query = term;
+        state.visibleCount = PAGE_SIZE;
+        const searchInput = document.getElementById("searchInput");
+        const clearSearchBtn = document.getElementById("clearSearchBtn");
+        if (searchInput) searchInput.value = term;
+        if (clearSearchBtn) clearSearchBtn.classList.add("visible");
+        document.querySelectorAll(".nav-tab").forEach(function (el) {
+          el.classList.toggle("active", el.getAttribute("data-tab") === "catalog");
+        });
+        renderCatalog();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+
+      function renderCastSection(item) {
+        const castSection = document.getElementById("castSection");
+        const castScroller = document.getElementById("castScroller");
+        const castSub = document.getElementById("castSub");
+        if (!castSection || !castScroller) return;
+
+        const cast = Array.isArray(item.cast) ? item.cast : [];
+        const checkStatus = state.tmdbChecked[item.bot_id];
+        if (!cast.length) {
+          if (checkStatus === "loading" && (state.tmdbEnabled || state.omdbEnabled)) {
+            castSection.style.display = "block";
+            if (castSub) castSub.textContent = "Загружаем данные TMDB / IMDb...";
+            castScroller.innerHTML = '<div style="font-size:13px;color:var(--tg-theme-hint-color);padding:6px 0;">Поиск актёров, оценок и идентификаторов...</div>';
+          } else {
+            castSection.style.display = "none";
+            castScroller.innerHTML = "";
+          }
+          return;
+        }
+
+        castSection.style.display = "block";
+        if (castSub) castSub.textContent = "Нажмите на актёра для поиска";
+        castScroller.innerHTML = "";
+
+        cast.forEach(function (actor) {
+          if (!actor || !actor.name) return;
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "cast-card";
+          btn.title = "Найти фильмы с участием: " + actor.name;
+
+          const wrap = document.createElement("div");
+          wrap.className = "cast-photo-wrap";
+
+          const initials = String(actor.name)
+            .split(/\s+/)
+            .slice(0, 2)
+            .map(function (w) { return w.charAt(0).toUpperCase(); })
+            .join("");
+
+          if (actor.photo) {
+            const img = document.createElement("img");
+            img.className = "cast-photo-img";
+            img.src = actor.photo;
+            img.alt = actor.name;
+            img.loading = "lazy";
+            img.referrerPolicy = "no-referrer";
+            img.onload = function () { img.classList.add("loaded"); };
+            img.onerror = function () {
+              wrap.innerHTML = '<span class="cast-initials">' + escapeHtml(initials || "?") + "</span>";
+            };
+            wrap.appendChild(img);
+            if (img.complete) img.classList.add("loaded");
+          } else {
+            wrap.innerHTML = '<span class="cast-initials">' + escapeHtml(initials || "?") + "</span>";
+          }
+          btn.appendChild(wrap);
+
+          const nameEl = document.createElement("div");
+          nameEl.className = "cast-name";
+          nameEl.textContent = actor.name;
+          btn.appendChild(nameEl);
+
+          if (actor.character) {
+            const roleEl = document.createElement("div");
+            roleEl.className = "cast-role";
+            roleEl.textContent = actor.character;
+            btn.appendChild(roleEl);
+          }
+
+          btn.addEventListener("click", function () {
+            searchLibraryByTerm(actor.name);
+          });
+          castScroller.appendChild(btn);
+        });
       }
 
       function closeDetail() {
@@ -2284,9 +2622,10 @@
         fallbackBar.classList.toggle("visible", isPlayerMode);
         togglePosterBtn.style.display = isPlayerMode ? "inline-flex" : "none";
 
-        // Ambient backdrop + large crisp 2:3 poster inside Poster Preview Stage
+        // Ambient backdrop (TMDB w1280 backdrop fallback to poster) + large crisp 2:3 poster
         const previewBg = document.getElementById("posterPreviewBg");
-        previewBg.style.backgroundImage = item.poster ? ("url('" + item.poster.replace(/'/g, "\\'") + "')") : "none";
+        const bgUrl = item.backdrop || item.poster;
+        previewBg.style.backgroundImage = bgUrl ? ("url('" + bgUrl.replace(/'/g, "\\'") + "')") : "none";
         const posterBox = document.getElementById("detailPosterBox");
         posterBox.innerHTML = "";
         const posterContent = createPosterNode(item, "poster-box", true);
@@ -2306,12 +2645,40 @@
 
         document.getElementById("detailMeta").textContent = itemMetaLine(item, false);
 
+        const trailerBtn = document.getElementById("trailerBtn");
+        if (trailerBtn) {
+          trailerBtn.style.display = item.trailer_url ? "inline-flex" : "none";
+        }
+
         const genresLine = document.getElementById("detailGenresLine");
         if (Array.isArray(item.genres) && item.genres.length) {
           genresLine.textContent = item.genres.join(" · ");
           genresLine.style.display = "block";
         } else {
           genresLine.style.display = "none";
+        }
+
+        const taglineEl = document.getElementById("detailTagline");
+        if (taglineEl) {
+          if (item.tagline) {
+            taglineEl.textContent = "«" + item.tagline + "»";
+            taglineEl.style.display = "block";
+          } else {
+            taglineEl.style.display = "none";
+          }
+        }
+
+        const creditsEl = document.getElementById("detailCreditsLine");
+        if (creditsEl) {
+          const creditParts = [];
+          if (item.director) creditParts.push("Режиссёр: " + item.director);
+          if (Array.isArray(item.countries) && item.countries.length) creditParts.push(item.countries.join(", "));
+          if (creditParts.length) {
+            creditsEl.textContent = creditParts.join(" · ");
+            creditsEl.style.display = "block";
+          } else {
+            creditsEl.style.display = "none";
+          }
         }
 
         document.getElementById("detailDesc").textContent =
@@ -2336,52 +2703,90 @@
         const curEpisodes = (curSeason && Array.isArray(curSeason.episodes)) ? curSeason.episodes : [];
         const curEp = curEpisodes[state.selectedEpisodeIdx] || curEpisodes[0];
 
-        // Structured Metadata Facts Grid (Rating KP, KP ID, Stream ID, Size)
+        // Structured Metadata Facts Grid (Ratings KP & TMDB, KP ID, TMDB ID, IMDb ID, Stream ID, Runtime/Size)
         const factsGrid = document.getElementById("infoFactsGrid");
         factsGrid.innerHTML = "";
         const streamCode = (curEp && (curEp.code || curEp.stream_id)) || item.code || item.bot_id || "—";
-        const kpLabel = item.kp_id ? ("kp" + item.kp_id) : "—";
+        const kpLabel = item.kp_id ? ("kp" + item.kp_id) : "";
+        const tmdbLabel = item.tmdb_id ? ("tmdb" + item.tmdb_id) : "";
         const epSize = (curEp && curEp.size) || item.size || "—";
+        const rtLabel = formatRuntimeLabel(item.runtime);
 
-        const facts = [
-          {
-            label: "Оценка КП",
-            value: typeof item.rating_kp === "number" && item.rating_kp > 0 ? ("★ " + item.rating_kp.toFixed(1)) : "Нет оценки",
-            cls: typeof item.rating_kp === "number" && item.rating_kp > 0 ? "rating" : "",
-          },
-          {
-            label: "ID Кинопоиск",
-            value: kpLabel,
-            cls: item.kp_id ? "linkish" : "",
-            copyVal: item.kp_id ? kpLabel : "",
-          },
-          {
-            label: "Код / ID потока",
-            value: streamCode,
+        const facts = [];
+        if (typeof item.rating_kp === "number" && item.rating_kp > 0) {
+          facts.push({ label: "Оценка КП", value: "★ " + item.rating_kp.toFixed(1), cls: "rating" });
+        }
+        if (typeof item.rating_imdb === "number" && item.rating_imdb > 0) {
+          facts.push({ label: "Оценка IMDb", value: "★ " + item.rating_imdb.toFixed(1), cls: "rating" });
+        }
+        if (typeof item.rating_tmdb === "number" && item.rating_tmdb > 0) {
+          facts.push({ label: "Оценка TMDB", value: "★ " + item.rating_tmdb.toFixed(1), cls: "rating" });
+        }
+        if (item.rotten_tomatoes) {
+          facts.push({ label: "Rotten Tomatoes", value: item.rotten_tomatoes, cls: "" });
+        }
+        if (kpLabel) {
+          facts.push({ label: "ID Кинопоиск", value: kpLabel, cls: "linkish", copyVal: kpLabel });
+        }
+        if (tmdbLabel) {
+          facts.push({
+            label: "ID TMDB",
+            value: tmdbLabel + (item.tmdb_type ? (" · " + item.tmdb_type) : ""),
             cls: "linkish",
-            copyVal: streamCode !== "—" ? streamCode : "",
-          },
-          {
-            label: isSeriesView ? "Формат / Серий" : "Размер файла",
-            value: isSeriesView ? (seasons.length + " сез. · " + totalEps + " сер.") : epSize,
-            cls: "",
-          },
-        ];
+            copyVal: String(item.tmdb_id),
+          });
+        }
+        if (item.imdb_id) {
+          facts.push({ label: "IMDb ID", value: item.imdb_id, cls: "linkish", copyVal: item.imdb_id });
+        }
+        if (item.age_rating) {
+          facts.push({ label: "Возраст", value: item.age_rating, cls: "" });
+        }
+        if (item.director) {
+          facts.push({
+            label: "Режиссёр",
+            value: item.director,
+            cls: "linkish",
+            searchVal: item.director,
+          });
+        }
+        if (rtLabel) {
+          facts.push({ label: "Длительность", value: rtLabel, cls: "" });
+        }
+        facts.push({
+          label: "Код потока",
+          value: streamCode,
+          cls: streamCode !== "—" ? "linkish" : "",
+          copyVal: streamCode !== "—" ? streamCode : "",
+        });
+        facts.push({
+          label: isSeriesView ? "Формат / Серий" : "Размер файла",
+          value: isSeriesView ? (seasons.length + " сез. · " + totalEps + " сер.") : epSize,
+          cls: "",
+        });
 
         facts.forEach(function (f) {
           const box = document.createElement("div");
-          box.className = "info-fact" + (f.copyVal ? " clickable" : "");
+          const interactive = Boolean(f.copyVal || f.searchVal);
+          box.className = "info-fact" + (interactive ? " clickable" : "");
           box.innerHTML =
             '<div class="info-fact-label">' + escapeHtml(f.label) + "</div>" +
-            '<div class="info-fact-value ' + escapeHtml(f.cls) + '">' + escapeHtml(f.value) + "</div>";
+            '<div class="info-fact-value ' + escapeHtml(f.cls || "") + '">' + escapeHtml(f.value) + "</div>";
           if (f.copyVal) {
             box.title = "Нажмите, чтобы скопировать";
             box.addEventListener("click", function () {
               copyText(f.copyVal, f.label);
             });
+          } else if (f.searchVal) {
+            box.title = "Нажмите, чтобы найти другие фильмы";
+            box.addEventListener("click", function () {
+              searchLibraryByTerm(f.searchVal);
+            });
           }
           factsGrid.appendChild(box);
         });
+
+        renderCastSection(item);
 
         if (isSeriesView) {
           seasonTabs.innerHTML = "";
@@ -2529,6 +2934,8 @@
             : ("v_bin_" + streamId.replace(/\D/g, ""));
         } else if (item.kp_id) {
           startParam = "kp_" + item.kp_id;
+        } else if (item.imdb_id) {
+          startParam = item.imdb_id;
         }
         const botUrl = (state.botUsername && startParam)
           ? ("https://t.me/" + state.botUsername + "?start=" + encodeURIComponent(startParam))
@@ -2679,10 +3086,13 @@
 
         let matchedSeasonIdx = 0;
         let matchedEpIdx = 0;
+        const pImdb = pLow.replace(/^imdb_/, "");
         const found = state.items.find(function (it) {
           if (String(it.bot_id).toLowerCase() === pLow) return true;
           if (it.code && String(it.code).toLowerCase() === pLow) return true;
           if (it.kp_id && ("kp" + it.kp_id === pLow || String(it.kp_id) === pLow)) return true;
+          if (it.tmdb_id && ("tmdb" + it.tmdb_id === pLow || "tmdb_" + it.tmdb_id === pLow || String(it.tmdb_id) === pLow)) return true;
+          if (it.imdb_id && String(it.imdb_id).toLowerCase() === pImdb) return true;
           if (Array.isArray(it.seasons)) {
             for (let sI = 0; sI < it.seasons.length; sI++) {
               const eps = it.seasons[sI].episodes || [];
@@ -2728,6 +3138,8 @@
           }
           state.requiresVerification = false;
           state.botUsername = data.bot_username || "";
+          state.tmdbEnabled = Boolean(data.tmdb_enabled);
+          state.omdbEnabled = Boolean(data.omdb_enabled);
           const freshItems = Array.isArray(data.items) ? data.items : [];
           state.items = freshItems;
           state.loaded = true;
@@ -2864,6 +3276,12 @@
         state.detailStageMode = "player";
         renderDetail(true);
         window.scrollTo({ top: 0, behavior: "smooth" });
+      });
+
+      document.getElementById("trailerBtn").addEventListener("click", function () {
+        if (!state.selectedItem || !state.selectedItem.trailer_url) return;
+        haptic("light");
+        openExternalUrl(state.selectedItem.trailer_url);
       });
 
       document.getElementById("openWatchBtn").addEventListener("click", function () {

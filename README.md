@@ -41,6 +41,8 @@
 | `ADMIN_ID` | `int` | Числовой Telegram ID администратора для команд управления и `/grab` | `8370006396` |
 | `KINOPOISK_API_KEY` | `str` | API-токен Кинопоиска (`kinopoiskapiunofficial.tech` или `poiskkino.dev`) | `xxxx-xxxx-...` |
 | `KINOPOISK_API_PROVIDER` | `str` | Провайдер API (`auto`, `unofficial` или `poiskkino`) | `auto` |
+| `TMDB_API_KEY` | `str` | API-ключ (v3) или Read Access Token (v4) с [themoviedb.org](https://www.themoviedb.org/settings/api) для TMDB ID, IMDb ID, актёров, режиссёра и трейлеров | `eyJhbGci...` |
+| `OMDB_API_KEY` | `str` | API-ключ с [omdbapi.com](https://www.omdbapi.com/apikey.aspx) для рейтинга IMDb, Rotten Tomatoes, возрастного рейтинга и поиска по `tt`-ID | `your-omdb-key` |
 | `SEND_POSTER_TO_BIN` | `bool` | Отправлять ли постер с `kp_id` в хранилище (`true`/`false`) | `true` |
 | `API_SECRET` | `str` | Секретный Bearer-токен для защищённых роутов `/api/catalog` и `/api/title/{id}` | `секретный-токен` |
 | `SITE_WEBHOOK_URL` | `str` | Опционально: URL эндпоинта сайта для мгновенного Push-вебхука (`POST`) | `https://mysite.com/api/sync-from-bot` |
@@ -53,7 +55,7 @@
 
 ## 🤖 Команды массового импорта и управления
 
-- `/grab` + список (названия или `kp2213`, каждое с новой строки) — умный фоновый импорт: сначала ищет `kp_id` и постер через API Кинопоиска, отправляет `kp{id}` боту `SOURCE_BOT`, а если не найдено — автоматически откатывается к `inline_query`. Публикует постер и `kp_id` в хранилище (в `FORUM_GROUP` — в тему `Постеры`, видео — в тему по категории), формирует отчёт и готовый `.json` для папки сайта `src/catalog/`.
+- `/grab` + список (названия, `kp2213` или `tt0120338`, каждое с новой строки) — умный фоновый импорт: сначала ищет `kp_id` / `imdb_id` и постер через Кинопоиск, TMDB и OMDb, отправляет `kp{id}` или `tt{id}` боту `SOURCE_BOT` (с автоматическим fallback на `tt`-ID, если по `kp{id}` не найдено), а при необходимости — через `inline_query`. Публикует постер и ID в хранилище, формирует отчёт и готовый `.json` для сайта.
 - `/grab_top [категория] [число]` — массовая автовыгрузка до 500+ тайтлов из Кинопоиска: по умолчанию (`/grab_top 450`) качает **все типы подряд** (фильмы, сериалы со всеми сезонами и сериями, мультики, аниме), причём `450` считает именно **тайтлы**, а не отдельные серии. Для точного фильтра доступны `films`, `series`, `anime`, `cartoons`, `top250` или год (напр. `2024`).
 - `/grab_inline` + список — классический импорт строго через `inline_query`.
 - `/grab_all <запрос>` — инлайн-импорт до 10 подходящих результатов по одному поисковому запросу.
@@ -61,7 +63,8 @@
 - `/grab_status` — текущий прогресс активной очереди и статистика каталога.
 - `/topics` — проверить и при необходимости пересоздать все темы категорий в `FORUM_GROUP` (`Фильмы`, `Сериалы`, `Мультфильмы`, `Аниме`, `Постеры`).
 - `/enrich [dry]` и `/stop_enrich` — автоподбор `kp_id` и метаданных для старых записей без Кинопоиска; `/set_kp <id> <kpID> [all]` — привязать `kp_id` вручную (поддерживает диапазоны `387-394`, `g10-g18` и многострочный список).
-- `/sync_site [dry]` — принудительно отправить весь готовый каталог (`kp_id`) на сайт через `SITE_WEBHOOK_URL`.
+- `/tmdb_enrich` / `/omdb_enrich` — фоново догрузить TMDB ID, IMDb `tt`-ID, рейтинг IMDb, Rotten Tomatoes, возрастной рейтинг, актёров и режиссёров для всех тайтлов в каталоге.
+- `/sync_site [dry]` — принудительно отправить весь готовый каталог (со всеми ID, рейтингами и актёрами) на сайт через `SITE_WEBHOOK_URL`.
 - `/site_json [названия | all]` — выгрузить готовый `.json` в формате `src/catalog/` для уже загруженных фильмов/франшиз или всей базы канала.
 - `/export` — скачать один общий `.json` в формате `src/catalog/` и общий `.txt` шаблон по выгруженным фильмам.
 - `/stop_grab` (или `/stop`) — безопасная остановка текущей очереди импорта (сразу присылает общий файл по уже выгруженным фильмам).
@@ -72,8 +75,8 @@
 
 - `GET /app` (и `/miniapp`) — встроенный Telegram Mini App кинотеатр с каталогом, поиском, фильтрами по категориям, историей/прогрессом, избранным, выбором сезонов/серий и автоматической адаптацией под тему Telegram (`--tg-theme-*`). При запуске бот автоматически назначает `https://<FQDN>/app` кнопкой меню.
 - `GET /api/miniapp/catalog` — JSON-лента каталога для Mini App (проверяет подпись `X-Telegram-Init-Data` при открытии внутри Telegram).
-- `GET /api/catalog` (заголовок `Authorization: Bearer <API_SECRET>`) — отдаёт каталог с пагинацией (`?limit=100&offset=0`), фильтрами (`kp_id`, `stream_id`, `bot_id`, `type`, `since`, `include_unbound=1`), строковыми `bot_id` (`"kp_602373"`), `stream_id` (`"786"`, `"g12"`), `genres`, `description`, `poster`, `year` и `seasons`.
-- `GET /api/title/{id}` (заголовок `Authorization: Bearer <API_SECRET>`) — поиск одной карточки по `kp_id`, `bot_id` или строковому `stream_id` (`786`, `g12`).
+- `GET /api/catalog` (заголовок `Authorization: Bearer <API_SECRET>`) — отдаёт каталог с пагинацией (`?limit=100&offset=0`), фильтрами (`kp_id`, `tmdb_id`, `imdb_id`, `stream_id`, `bot_id`, `type`, `since`, `include_unbound=1`), всеми ID (`kp_id`, `tmdb_id`, `tmdb_type`, `imdb_id`), рейтингами (`rating_kp`, `rating_tmdb`, `rating_imdb`, `rotten_tomatoes`, `metascore`, `age_rating`), актёрами (`cast`), режиссёром, странами, описанием, постером, бэкдропом, трейлером и сезонами.
+- `GET /api/title/{id}` (заголовок `Authorization: Bearer <API_SECRET>`) — поиск одной карточки по `kp_id`, `tmdb_id`, `imdb_id` (`tt0120338`), `bot_id` или строковому `stream_id` (`786`, `g12`).
 - **Push Webhook (`SITE_WEBHOOK_URL`):** бот автоматически отправляет `{"event": "media.upserted", "item": ...}` при новом импорте/загрузке/привязке через `/enrich` или `/set_kp` и `{"event": "episode.deleted" | "media.deleted", ...}` при `/disable` и `/regrab`.
 
 ---
