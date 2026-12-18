@@ -50,13 +50,21 @@ class OmdbMedia:
     awards: str = ""
     updated_at: float = 0.0
 
-    def to_compact_dict(self) -> dict[str, Any]:
+    def to_compact_dict(self, *, max_actors: int = 12) -> dict[str, Any]:
         return {
             "imdb_id": self.imdb_id,
             "rating_imdb": self.rating_imdb,
             "rotten_tomatoes": self.rotten_tomatoes or None,
             "metascore": self.metascore,
             "age_rating": self.rated or None,
+            "runtime": self.runtime,
+            "director": self.director or None,
+            "countries": self.countries[:4],
+            "cast": [
+                {"name": actor, "character": "", "photo": None}
+                for actor in self.actors[:max_actors]
+                if actor
+            ],
             "awards": self.awards or None,
         }
 

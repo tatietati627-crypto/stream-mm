@@ -959,9 +959,14 @@ def _build_site_catalog_items(
         if not poster_val and exp_rec and exp_rec.get("poster"):
             poster_val = str(exp_rec["poster"]).strip()
 
+        exp_year: int | None = None
+        if exp_rec and exp_rec.get("year") is not None:
+            ym_exp = re.search(r"(19\d{2}|20\d{2})", str(exp_rec["year"]))
+            if ym_exp:
+                exp_year = int(ym_exp.group(1))
         known_year = (
             (kp_meta.year if kp_meta and kp_meta.year else None)
-            or (int(exp_rec["year"]) if exp_rec and exp_rec.get("year") else None)
+            or exp_year
         )
         source_title = (
             (kp_meta.title if kp_meta and kp_meta.title else "")
@@ -1772,7 +1777,7 @@ async def _tmdb_background_enrich(*, force_retry: bool = False) -> tuple[int, in
         ]
         omdb_resolved = 0
         for it in omdb_pending:
-            if omdb_client._quota_exhausted_until > time.time():
+            if omdb_client._quota_exhausted_until > time.monotonic():
                 break
             res = await omdb_client.resolve_for_item(
                 imdb_id=it.get("imdb_id"),
