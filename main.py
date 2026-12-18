@@ -6334,7 +6334,8 @@ async def handle_watch(request):
     body {{ background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif; min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 16px; }}
     .wrap {{ width: 100%; max-width: 980px; }}
     .watch-head {{ display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }}
-    .watch-logo {{ height: 48px; width: auto; max-width: 220px; object-fit: contain; display: block; }}
+    .watch-logo {{ height: 74px; width: auto; max-width: 270px; object-fit: contain; object-position: left center; display: block; }}
+    @media (min-width: 720px) {{ .watch-logo {{ height: 90px; max-width: 340px; }} }}
     .logo-light {{ display: none; }}
     .watch-actions {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
     .watch-btn {{ display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 0 14px; border-radius: 999px; background: var(--card); border: 1px solid var(--hairline); color: var(--text); text-decoration: none; font-size: 13px; font-weight: 600; }}
