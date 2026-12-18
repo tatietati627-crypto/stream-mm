@@ -1195,6 +1195,77 @@
       margin-top: 4px;
     }
 
+    .player-intro-badge {
+      position: absolute;
+      top: 12px;
+      left: 12px;
+      z-index: 6;
+      display: none;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: rgba(16, 16, 20, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #f5f5f7;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      pointer-events: none;
+    }
+
+    .player-intro-badge::before {
+      content: "";
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: var(--tg-theme-button-color);
+      flex-shrink: 0;
+    }
+
+    .player-intro-badge.visible {
+      display: inline-flex;
+    }
+
+    .skip-intro-btn {
+      position: absolute;
+      right: 12px;
+      bottom: 52px;
+      z-index: 6;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      min-height: 36px;
+      padding: 0 14px;
+      border-radius: 999px;
+      background: rgba(20, 20, 23, 0.86);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+    }
+
+    .skip-intro-btn.visible {
+      display: inline-flex;
+    }
+
+    .skip-intro-btn:active {
+      transform: scale(0.96);
+    }
+
+    @media (hover: hover) {
+      .skip-intro-btn:hover {
+        background: var(--tg-theme-button-color);
+        border-color: var(--tg-theme-button-color);
+      }
+    }
+
     .player-fallback-bar {
       display: none;
       align-items: center;
@@ -1981,6 +2052,8 @@
             x5-playsinline="true"
             preload="auto"
           ></video>
+          <div class="player-intro-badge" id="playerIntroBadge">Kino+ · Заставка</div>
+          <button class="skip-intro-btn" id="skipIntroBtn" type="button">Пропустить заставку ›</button>
           <div class="player-overlay" id="playerOverlay"></div>
         </div>
         <div class="player-fallback-bar" id="playerFallbackBar">
@@ -2273,6 +2346,10 @@
         tmdbEnabled: false,
         omdbEnabled: false,
         tmdbChecked: {},
+        intro: null,
+        playingIntro: false,
+        pendingMainPlayback: null,
+        introPlayedKeys: {},
         tab: "catalog",
         category: "all",
         sortBy: "recent",
@@ -3097,9 +3174,23 @@
         });
       }
 
+      function setIntroUiVisible(visible) {
+        const badge = document.getElementById("playerIntroBadge");
+        const skipBtn = document.getElementById("skipIntroBtn");
+        if (badge) badge.classList.toggle("visible", Boolean(visible));
+        if (skipBtn) skipBtn.classList.toggle("visible", Boolean(visible));
+      }
+
+      function clearIntroPlaybackState() {
+        state.playingIntro = false;
+        state.pendingMainPlayback = null;
+        setIntroUiVisible(false);
+      }
+
       function closeDetail() {
         const video = document.getElementById("videoPlayer");
         savePlaybackProgress();
+        clearIntroPlaybackState();
         try {
           video.pause();
           video.removeAttribute("src");
@@ -3447,36 +3538,89 @@
 
         if (isPlayerMode) {
           if (!streamUrl) {
+            clearIntroPlaybackState();
             showPlayerError("Ссылка на видеопоток не найдена.");
             return;
           }
-          if (video.getAttribute("data-src") !== streamUrl || Boolean(video.error)) {
+          const playbackKey = String(item.bot_id || "") + "::" + streamUrl;
+          const introUrl = (state.intro && state.intro.enabled && state.intro.url)
+            ? normalizeStreamUrl(state.intro.url)
+            : "";
+          const alreadyPendingSameMovie = Boolean(
+            state.playingIntro &&
+            state.pendingMainPlayback &&
+            state.pendingMainPlayback.streamUrl === streamUrl
+          );
+          const shouldPlayIntro = Boolean(
+            autoplay &&
+            introUrl &&
+            introUrl !== streamUrl &&
+            !canResume &&
+            !state.introPlayedKeys[playbackKey]
+          );
+
+          if (shouldPlayIntro && !alreadyPendingSameMovie) {
+            state.playingIntro = true;
+            state.pendingMainPlayback = {
+              streamUrl: streamUrl,
+              playbackKey: playbackKey,
+              poster: item.poster || "",
+              canResume: canResume,
+              resumeTime: canResume ? prog.currentTime : 0,
+            };
+            setIntroUiVisible(true);
             hidePlayerOverlay();
-            showPlayerLoading("Подключение видеопотока...");
-            video.setAttribute("data-src", streamUrl);
-            video.src = streamUrl;
-            if (item.poster) {
-              video.poster = item.poster;
-            } else {
-              video.removeAttribute("poster");
-            }
-            if (canResume) {
-              const resumeTime = prog.currentTime;
-              const targetSrc = streamUrl;
-              const seekHandler = function () {
-                video.removeEventListener("loadedmetadata", seekHandler);
-                if (video.getAttribute("data-src") !== targetSrc) return;
-                try {
-                  video.currentTime = resumeTime;
-                } catch (e) {}
-              };
-              video.addEventListener("loadedmetadata", seekHandler);
-            }
+            showPlayerLoading("Загрузка заставки...");
+            video.setAttribute("data-src", introUrl);
+            video.src = introUrl;
+            video.removeAttribute("poster");
             try {
               video.load();
             } catch (e) {}
-          } else if (video.readyState >= 3) {
-            hidePlayerOverlay();
+            const pIntro = video.play();
+            if (pIntro && typeof pIntro.catch === "function") {
+              pIntro.catch(function (err) {
+                if (state.detailStageMode !== "player") return;
+                if (err && err.name === "NotAllowedError") {
+                  showPlayerTapToPlay();
+                } else if (err && err.name !== "AbortError") {
+                  finishIntroAndPlayMovie(true);
+                }
+              });
+            }
+            return;
+          }
+
+          if (!alreadyPendingSameMovie) {
+            clearIntroPlaybackState();
+            if (video.getAttribute("data-src") !== streamUrl || Boolean(video.error)) {
+              hidePlayerOverlay();
+              showPlayerLoading("Подключение видеопотока...");
+              video.setAttribute("data-src", streamUrl);
+              video.src = streamUrl;
+              if (item.poster) {
+                video.poster = item.poster;
+              } else {
+                video.removeAttribute("poster");
+              }
+              if (canResume) {
+                const resumeTime = prog.currentTime;
+                const targetSrc = streamUrl;
+                const seekHandler = function () {
+                  video.removeEventListener("loadedmetadata", seekHandler);
+                  if (video.getAttribute("data-src") !== targetSrc) return;
+                  try {
+                    video.currentTime = resumeTime;
+                  } catch (e) {}
+                };
+                video.addEventListener("loadedmetadata", seekHandler);
+              }
+              try {
+                video.load();
+              } catch (e) {}
+            } else if (video.readyState >= 3) {
+              hidePlayerOverlay();
+            }
           }
           if (autoplay) {
             const p = video.play();
@@ -3486,10 +3630,70 @@
                 if (err && err.name === "NotAllowedError") {
                   showPlayerTapToPlay();
                 } else if (err && err.name !== "AbortError") {
-                  showPlayerError("Встроенный плеер не смог запустить видео. Откройте его в браузере или в чате бота.");
+                  if (state.playingIntro) {
+                    finishIntroAndPlayMovie(true);
+                  } else {
+                    showPlayerError("Встроенный плеер не смог запустить видео. Откройте его в браузере или в чате бота.");
+                  }
                 }
               });
             }
+          }
+        } else {
+          clearIntroPlaybackState();
+        }
+      }
+
+      function finishIntroAndPlayMovie(shouldAutoPlay) {
+        const video = document.getElementById("videoPlayer");
+        const pending = state.pendingMainPlayback;
+        state.playingIntro = false;
+        state.pendingMainPlayback = null;
+        setIntroUiVisible(false);
+        if (!pending || !pending.streamUrl || !video) {
+          if (state.selectedItem && state.detailStageMode === "player") {
+            renderDetail(shouldAutoPlay !== false);
+          }
+          return;
+        }
+        state.introPlayedKeys[pending.playbackKey] = true;
+        if (state.detailStageMode !== "player") return;
+
+        hidePlayerOverlay();
+        showPlayerLoading("Запуск фильма...");
+        video.setAttribute("data-src", pending.streamUrl);
+        video.src = pending.streamUrl;
+        if (pending.poster) {
+          video.poster = pending.poster;
+        } else {
+          video.removeAttribute("poster");
+        }
+        if (pending.canResume && pending.resumeTime > 0) {
+          const resumeTime = pending.resumeTime;
+          const targetSrc = pending.streamUrl;
+          const seekHandler = function () {
+            video.removeEventListener("loadedmetadata", seekHandler);
+            if (video.getAttribute("data-src") !== targetSrc) return;
+            try {
+              video.currentTime = resumeTime;
+            } catch (e) {}
+          };
+          video.addEventListener("loadedmetadata", seekHandler);
+        }
+        try {
+          video.load();
+        } catch (e) {}
+        if (shouldAutoPlay !== false) {
+          const p = video.play();
+          if (p && typeof p.catch === "function") {
+            p.catch(function (err) {
+              if (state.detailStageMode !== "player") return;
+              if (err && err.name === "NotAllowedError") {
+                showPlayerTapToPlay();
+              } else if (err && err.name !== "AbortError") {
+                showPlayerError("Встроенный плеер не смог запустить видео. Откройте его в браузере или в чате бота.");
+              }
+            });
           }
         }
       }
@@ -3748,6 +3952,7 @@
       }
 
       function savePlaybackProgress() {
+        if (state.playingIntro) return;
         const item = state.selectedItem;
         const video = document.getElementById("videoPlayer");
         if (!item || !video) return;
@@ -3856,6 +4061,7 @@
           state.miniappShortName = data.miniapp_short_name || "films";
           state.tmdbEnabled = Boolean(data.tmdb_enabled);
           state.omdbEnabled = Boolean(data.omdb_enabled);
+          state.intro = (data.intro && data.intro.enabled && data.intro.url) ? data.intro : null;
           const freshItems = Array.isArray(data.items) ? data.items : [];
           state.items = freshItems;
           state.loaded = true;
@@ -3955,6 +4161,7 @@
         haptic("light");
         const video = document.getElementById("videoPlayer");
         savePlaybackProgress();
+        clearIntroPlaybackState();
         try { video.pause(); } catch (e) {}
         state.detailStageMode = "preview";
         renderDetail(false);
@@ -4055,22 +4262,35 @@
         if (urls.botUrl) openTelegramUrl(urls.botUrl);
       });
 
+      const skipIntroBtnEl = document.getElementById("skipIntroBtn");
+      if (skipIntroBtnEl) {
+        skipIntroBtnEl.addEventListener("click", function () {
+          if (!state.playingIntro) return;
+          haptic("light");
+          finishIntroAndPlayMovie(true);
+        });
+      }
+
       const videoEl = document.getElementById("videoPlayer");
       let lastSaveTs = 0;
       videoEl.addEventListener("loadstart", function () {
         if (state.detailStageMode === "player" && videoEl.getAttribute("data-src")) {
-          showPlayerLoading("Загрузка потока...");
+          showPlayerLoading(state.playingIntro ? "Загрузка заставки..." : "Загрузка потока...");
         }
       });
       videoEl.addEventListener("waiting", function () {
         if (state.detailStageMode === "player" && videoEl.getAttribute("data-src")) {
-          showPlayerLoading("Буферизация...");
+          showPlayerLoading(state.playingIntro ? "Буферизация заставки..." : "Буферизация...");
         }
       });
       videoEl.addEventListener("canplay", hidePlayerOverlay);
       videoEl.addEventListener("playing", hidePlayerOverlay);
       videoEl.addEventListener("error", function () {
         if (state.detailStageMode !== "player" || !videoEl.getAttribute("data-src")) return;
+        if (state.playingIntro) {
+          finishIntroAndPlayMovie(true);
+          return;
+        }
         const code = videoEl.error ? videoEl.error.code : 0;
         let msg = "Формат файла не поддерживается встроенным плеером.";
         if (code === 2) msg = "Ошибка сети при загрузке потока.";
@@ -4079,6 +4299,7 @@
         showPlayerError(msg);
       });
       videoEl.addEventListener("timeupdate", function () {
+        if (state.playingIntro) return;
         const now = Date.now();
         if (now - lastSaveTs > 4000) {
           lastSaveTs = now;
@@ -4087,6 +4308,10 @@
       });
       videoEl.addEventListener("pause", savePlaybackProgress);
       videoEl.addEventListener("ended", function () {
+        if (state.playingIntro) {
+          finishIntroAndPlayMovie(true);
+          return;
+        }
         savePlaybackProgress();
         const next = getNextEpisodeCoords();
         if (next) {

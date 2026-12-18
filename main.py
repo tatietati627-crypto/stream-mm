@@ -490,6 +490,254 @@ DELIVERED_INLINE_CACHE: dict[tuple[int, str], float] = {}
 POSTER_TEXT_RE = re.compile(r"🖼\s*Постер:\s*(https?://\S+)", re.IGNORECASE)
 
 # ------------------------------------------------------------------------------
+# Brand Pre-Roll Intro Management (Admin upload via bot + auto-play before movies)
+# ------------------------------------------------------------------------------
+INTRO_CONFIG_FILE = "intro_config.json"
+INTRO_MARKER = "[KINOPLUS_INTRO]"
+INTRO_TRIGGER_RE = re.compile(r"(?:^|\s)(?:#?intro|#?интро)(?:\s|$|[!.,:;])", re.IGNORECASE)
+INTRO_UPLOAD_PENDING: set[int] = set()
+
+
+def load_intro_config() -> dict[str, Any]:
+    default_cfg: dict[str, Any] = {
+        "enabled": False,
+        "storage": "",
+        "msg_id": 0,
+        "stream_id": "",
+        "size": "",
+        "duration": None,
+        "updated_at": "",
+    }
+    try:
+        if os.path.exists(INTRO_CONFIG_FILE):
+            with open(INTRO_CONFIG_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                mid = int(raw.get("msg_id") or 0)
+                st = "forum" if raw.get("storage") == "forum" else ("bin" if mid > 0 else "")
+                dur_raw = raw.get("duration")
+                return {
+                    "enabled": bool(raw.get("enabled", False)) and mid > 0,
+                    "storage": st,
+                    "msg_id": mid,
+                    "stream_id": str(raw.get("stream_id") or (build_stream_token(st, mid) if st and mid > 0 else "")),
+                    "size": str(raw.get("size") or ""),
+                    "duration": int(dur_raw) if isinstance(dur_raw, (int, float)) and dur_raw > 0 else None,
+                    "updated_at": str(raw.get("updated_at") or ""),
+                }
+    except Exception as e:
+        logger.warning(f"Failed to load {INTRO_CONFIG_FILE}: {e}")
+    return default_cfg
+
+
+def save_intro_config(cfg: dict[str, Any] | None = None) -> None:
+    global _catalog_version
+    _catalog_version += 1
+    payload = cfg if cfg is not None else INTRO_CONFIG
+    try:
+        with open(INTRO_CONFIG_FILE, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        logger.warning(f"Failed to save {INTRO_CONFIG_FILE}: {e}")
+
+
+INTRO_CONFIG: dict[str, Any] = load_intro_config()
+
+
+def get_video_duration_seconds(message) -> int | None:
+    doc = getattr(getattr(message, "media", None), "document", None)
+    if doc and getattr(doc, "attributes", None):
+        for attr in doc.attributes:
+            if isinstance(attr, DocumentAttributeVideo):
+                dur = getattr(attr, "duration", None)
+                if isinstance(dur, (int, float)) and dur > 0:
+                    return int(round(float(dur)))
+    return None
+
+
+def is_video_upload_message(message) -> bool:
+    if not message or not getattr(message, "media", None):
+        return False
+    if getattr(message, "photo", None) and not getattr(message, "document", None) and not getattr(message, "video", None):
+        return False
+    _, file_size, mime_type = get_file_info(message)
+    if not file_size:
+        return False
+    if mime_type and mime_type.lower().startswith("video/"):
+        return True
+    doc = getattr(message.media, "document", None)
+    if doc and getattr(doc, "attributes", None):
+        for attr in doc.attributes:
+            if isinstance(attr, DocumentAttributeVideo):
+                return True
+    return False
+
+
+def is_intro_storage_message(msg) -> bool:
+    if not msg:
+        return False
+    raw = (getattr(msg, "raw_text", None) or getattr(msg, "text", None) or "")
+    return INTRO_MARKER in raw
+
+
+def _build_intro_storage_caption(msg_id: int, *, storage: str = "bin", disabled: bool = False) -> str:
+    code_id = build_code_id(storage, msg_id)
+    stream_url = f"{FQDN}{build_stream_path(storage, msg_id)}"
+    lines: list[str] = []
+    if disabled:
+        lines.append(DISABLED_MARKER)
+        lines.append("")
+    lines.append("🎬 <b>Kino+ Интро (преролл)</b>")
+    lines.append("")
+    lines.append(INTRO_MARKER)
+    lines.append(f"🆔 <code>{html.escape(code_id)}</code>")
+    lines.append(f"🔗 <code>{html.escape(stream_url)}</code>")
+    return "\n".join(lines)
+
+
+def _remove_key_from_movie_catalog(s_key: str) -> None:
+    removed = CATALOG.pop(s_key, None) is not None
+    if removed:
+        save_catalog(CATALOG)
+        rebuild_kp_stream_index()
+
+
+def _register_intro_from_msg(storage: str, msg, *, enabled: bool = True) -> dict[str, Any]:
+    st = "forum" if (storage == "forum" and FORUM_GROUP) else "bin"
+    mid = int(msg.id)
+    s_key = make_storage_key(st, mid)
+    _, file_size, _ = get_file_info(msg)
+    duration = get_video_duration_seconds(msg)
+    if s_key in DISABLED_IDS:
+        DISABLED_IDS.discard(s_key)
+        save_disabled_ids(DISABLED_IDS)
+    _remove_key_from_movie_catalog(s_key)
+
+    INTRO_CONFIG.clear()
+    INTRO_CONFIG.update(
+        {
+            "enabled": bool(enabled),
+            "storage": st,
+            "msg_id": mid,
+            "stream_id": build_stream_token(st, mid),
+            "size": human_readable_size(file_size) if file_size else "",
+            "duration": duration,
+            "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        }
+    )
+    save_intro_config(INTRO_CONFIG)
+    return dict(INTRO_CONFIG)
+
+
+def _maybe_recover_intro_from_msg(storage: str, msg) -> bool:
+    """Exclude [KINOPLUS_INTRO] from movie catalog and restore INTRO_CONFIG on fresh containers."""
+    if not is_intro_storage_message(msg):
+        return False
+    st = "forum" if (storage == "forum" and FORUM_GROUP) else "bin"
+    mid = int(msg.id)
+    s_key = make_storage_key(st, mid)
+    _remove_key_from_movie_catalog(s_key)
+    raw = getattr(msg, "raw_text", None) or ""
+    if DISABLED_MARKER in raw:
+        return True
+    cur_mid = int(INTRO_CONFIG.get("msg_id") or 0)
+    cur_st = INTRO_CONFIG.get("storage") or ""
+    if cur_mid <= 0 or (cur_st == st and mid > cur_mid):
+        _register_intro_from_msg(st, msg, enabled=True)
+    return True
+
+
+def _get_public_intro_payload() -> dict[str, Any] | None:
+    mid = int(INTRO_CONFIG.get("msg_id") or 0)
+    st = INTRO_CONFIG.get("storage") or ""
+    if mid <= 0 or st not in ("bin", "forum") or not INTRO_CONFIG.get("enabled", False):
+        return None
+    if st == "forum" and not FORUM_GROUP:
+        return None
+    s_key = make_storage_key(st, mid)
+    if s_key in DISABLED_IDS:
+        return None
+    path = build_stream_path(st, mid)
+    return {
+        "enabled": True,
+        "url": f"{FQDN}{path}" if FQDN else path,
+        "path": path,
+        "stream_id": build_stream_token(st, mid),
+        "storage": st,
+        "msg_id": mid,
+        "size": INTRO_CONFIG.get("size") or "",
+        "duration": INTRO_CONFIG.get("duration"),
+    }
+
+
+async def _cleanup_previous_intro_message(skip_key: str = "") -> None:
+    old_mid = int(INTRO_CONFIG.get("msg_id") or 0)
+    old_st = INTRO_CONFIG.get("storage") or ""
+    if old_mid <= 0 or old_st not in ("bin", "forum"):
+        return
+    old_key = make_storage_key(old_st, old_mid)
+    if skip_key and old_key == skip_key:
+        return
+    target_chat = get_chat_for_storage(old_st)
+    try:
+        await bot.delete_messages(target_chat, [old_mid])
+        return
+    except Exception:
+        pass
+    try:
+        await bot.edit_message(
+            target_chat,
+            old_mid,
+            _build_intro_storage_caption(old_mid, storage=old_st, disabled=True),
+            parse_mode="html",
+            link_preview=False,
+        )
+    except Exception:
+        pass
+
+
+def _format_intro_status_html_and_buttons() -> tuple[str, list]:
+    mid = int(INTRO_CONFIG.get("msg_id") or 0)
+    st = INTRO_CONFIG.get("storage") or "bin"
+    if mid <= 0:
+        text = (
+            "🎬 <b>Интро Kino+ (преролл перед фильмом)</b>\n\n"
+            "Статус: ⚪️ <i>не установлено</i>\n\n"
+            "Нажмите кнопку ниже и отправьте короткое видео (рекомендуется MP4 H.264 5–15 сек), "
+            "либо просто отправьте видео с подписью <code>#интро</code> — я сам сохраню его и подключу перед началом фильмов."
+        )
+        buttons = [
+            [Button.inline("🎬 Загрузить интро", b"intro:upload")],
+        ]
+        return text, buttons
+
+    enabled = bool(INTRO_CONFIG.get("enabled", False))
+    code_id = build_code_id(st, mid)
+    stream_url = f"{FQDN}{build_stream_path(st, mid)}"
+    dur = INTRO_CONFIG.get("duration")
+    dur_str = f"{dur} сек." if dur else "—"
+    size_str = INTRO_CONFIG.get("size") or "—"
+    status_line = "🟢 <b>Включено</b> (играет перед началом фильмов)" if enabled else "⏸ <b>Выключено</b> (временно не показывается)"
+    text = (
+        "🎬 <b>Интро Kino+ (преролл перед фильмом)</b>\n\n"
+        f"Статус: {status_line}\n"
+        f"🆔 <b>ID:</b> <code>{html.escape(code_id)}</code>\n"
+        f"⏱ <b>Длительность:</b> <code>{html.escape(dur_str)}</code>\n"
+        f"📦 <b>Размер:</b> <code>{html.escape(size_str)}</code>\n"
+        f"🔗 <code>{html.escape(stream_url)}</code>"
+    )
+    toggle_btn = (
+        Button.inline("⏸ Выключить", b"intro:off")
+        if enabled
+        else Button.inline("▶️ Включить", b"intro:on")
+    )
+    buttons = [
+        [toggle_btn, Button.inline("🎬 Заменить видео", b"intro:upload")],
+        [Button.inline("🗑 Удалить интро", b"intro:del")],
+    ]
+    return text, buttons
+
+# ------------------------------------------------------------------------------
 # Forum Group Topic Management (Auto-creating & caching category topics)
 # ------------------------------------------------------------------------------
 FORUM_TOPICS_FILE = "forum_topics.json"
@@ -1445,6 +1693,8 @@ async def verify_catalog_ids_in_channel(storage_keys: list[str]) -> tuple[set[st
                     continue
 
                 live_key = make_storage_key(storage, msg.id)
+                if _maybe_recover_intro_from_msg(storage, msg):
+                    continue
                 live_keys.add(live_key)
                 if DISABLED_MARKER in (msg.raw_text or "") and live_key not in DISABLED_IDS:
                     DISABLED_IDS.add(live_key)
@@ -1526,6 +1776,8 @@ async def _sync_single_storage_tail(storage: str, target_chat: int) -> int:
             if not file_size:
                 continue
             s_key = make_storage_key(storage, msg.id)
+            if _maybe_recover_intro_from_msg(storage, msg):
+                continue
             if DISABLED_MARKER in (msg.raw_text or "") and s_key not in DISABLED_IDS:
                 DISABLED_IDS.add(s_key)
                 disabled_changed = True
@@ -1644,6 +1896,8 @@ async def _sync_single_storage_full(
                 continue
 
             s_key = make_storage_key(storage, msg.id)
+            if _maybe_recover_intro_from_msg(storage, msg):
+                continue
             if DISABLED_MARKER in (msg.raw_text or ""):
                 fresh_disabled.add(s_key)
                 batch_disabled.add(s_key)
@@ -3132,6 +3386,103 @@ async def handle_callbacks(event):
         await send_video_to_chat(event.chat_id, storage, msg_id)
         return
 
+    if data.startswith("intro:"):
+        if event.sender_id != ADMIN_ID:
+            await event.answer("Доступно только владельцу.", alert=True)
+            return
+        action = data.split(":", 1)[1]
+        if action == "upload":
+            INTRO_UPLOAD_PENDING.add(int(event.sender_id))
+            await event.answer("Жду видео для интро")
+            await event.edit(
+                "🎬 <b>Отправьте видео для интро</b>\n\n"
+                "Просто пришлите или перешлите сейчас короткий видеоролик (лучше MP4 H.264 5–15 сек) — "
+                "я автоматически сохраню его в хранилище и подключу перед началом фильмов.\n\n"
+                "<i>В каталог фильмов заставка не попадёт.</i>",
+                parse_mode="html",
+                buttons=[[Button.inline("❌ Отмена", b"intro:cancel")]],
+            )
+            return
+        if action == "cancel":
+            INTRO_UPLOAD_PENDING.discard(int(event.sender_id))
+            await event.answer("Отменено")
+            txt, btns = _format_intro_status_html_and_buttons()
+            await event.edit(txt, parse_mode="html", link_preview=False, buttons=btns)
+            return
+        if action in ("on", "off"):
+            if int(INTRO_CONFIG.get("msg_id") or 0) <= 0:
+                await event.answer("Сначала загрузите видео для интро.", alert=True)
+                return
+            INTRO_CONFIG["enabled"] = (action == "on")
+            INTRO_CONFIG["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            save_intro_config(INTRO_CONFIG)
+            await event.answer("▶️ Интро включено" if action == "on" else "⏸ Интро выключено")
+            txt, btns = _format_intro_status_html_and_buttons()
+            await event.edit(txt, parse_mode="html", link_preview=False, buttons=btns)
+            return
+        if action == "del":
+            INTRO_UPLOAD_PENDING.discard(int(event.sender_id))
+            await _cleanup_previous_intro_message()
+            INTRO_CONFIG.clear()
+            INTRO_CONFIG.update(
+                {
+                    "enabled": False,
+                    "storage": "",
+                    "msg_id": 0,
+                    "stream_id": "",
+                    "size": "",
+                    "duration": None,
+                    "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            )
+            save_intro_config(INTRO_CONFIG)
+            await event.answer("🗑 Интро удалено")
+            txt, btns = _format_intro_status_html_and_buttons()
+            await event.edit(txt, parse_mode="html", link_preview=False, buttons=btns)
+            return
+
+    set_intro_m = re.match(r"^set_intro:(bin|forum):(\d+)$", data)
+    if set_intro_m:
+        if event.sender_id != ADMIN_ID:
+            await event.answer("Доступно только владельцу.", alert=True)
+            return
+        st = set_intro_m.group(1)
+        mid = int(set_intro_m.group(2))
+        if st == "forum" and not FORUM_GROUP:
+            await event.answer("Хранилище недоступно.", alert=True)
+            return
+        target_chat = get_chat_for_storage(st)
+        try:
+            msg = await bot.get_messages(target_chat, ids=mid)
+        except Exception as e:
+            await event.answer(f"Ошибка загрузки: {e}", alert=True)
+            return
+        if not msg or not msg.media:
+            await event.answer("Видео не найдено в хранилище.", alert=True)
+            return
+        new_key = make_storage_key(st, mid)
+        await _cleanup_previous_intro_message(skip_key=new_key)
+        try:
+            await bot.edit_message(
+                target_chat,
+                mid,
+                _build_intro_storage_caption(mid, storage=st, disabled=False),
+                parse_mode="html",
+                link_preview=False,
+            )
+        except Exception as e:
+            logger.warning(f"Failed editing intro caption for {new_key}: {e}")
+        _register_intro_from_msg(st, msg, enabled=True)
+        await event.answer("✅ Установлено как интро Kino+!")
+        txt, btns = _format_intro_status_html_and_buttons()
+        await event.edit(
+            "✅ <b>Видео переключено в режим интро Kino+ и убрано из каталога фильмов!</b>\n\n" + txt,
+            parse_mode="html",
+            link_preview=False,
+            buttons=btns,
+        )
+        return
+
 @bot.on(events.NewMessage(pattern=r"^/start(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_start(event):
     """Welcome handler + anti-bot verification + deep-link video delivery."""
@@ -3201,12 +3552,84 @@ async def handle_start(event):
         "• `/fix_seasons [название или kpID]` — исправить номера сезонов и серий у уже загруженных видео\n"
         "• `/regrab <название или kpID>` — удалить старые серии из хранилищ и перезагрузить сериал заново\n"
         "• `/sync_site [dry]` — принудительно отправить весь каталог (с KP/TMDB/IMDb ID) на сайт по Webhook\n"
+        "• `/intro` — загрузить, включить/выключить или удалить интро-заставку перед фильмами\n"
         "• `/health` — проверить состояние бота"
     )
     await event.respond(
         welcome_text,
         buttons=[[_build_webapp_button("🎬 Открыть Mini App кинотеатр", f"{FQDN}/app")]],
     )
+
+
+@bot.on(events.NewMessage(pattern=r"^/intro(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_intro_cmd(event):
+    """Manage Kino+ pre-roll intro video (upload, enable/disable, delete)."""
+    if not is_owner(event):
+        return
+    raw = (event.raw_text or "").strip()
+    parts = raw.split(maxsplit=1)
+    arg = parts[1].strip().lower() if len(parts) > 1 else ""
+
+    if arg in ("cancel", "отмена"):
+        INTRO_UPLOAD_PENDING.discard(int(event.sender_id))
+        txt, btns = _format_intro_status_html_and_buttons()
+        await event.respond(txt, parse_mode="html", link_preview=False, buttons=btns)
+        return
+
+    if arg in ("off", "выкл", "disable"):
+        if int(INTRO_CONFIG.get("msg_id") or 0) <= 0:
+            await event.respond("⚠️ Интро ещё не загружено.")
+            return
+        INTRO_CONFIG["enabled"] = False
+        INTRO_CONFIG["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        save_intro_config(INTRO_CONFIG)
+        txt, btns = _format_intro_status_html_and_buttons()
+        await event.respond(txt, parse_mode="html", link_preview=False, buttons=btns)
+        return
+
+    if arg in ("on", "вкл", "enable"):
+        if int(INTRO_CONFIG.get("msg_id") or 0) <= 0:
+            await event.respond("⚠️ Интро ещё не загружено. Отправьте /intro и загрузите видео.")
+            return
+        INTRO_CONFIG["enabled"] = True
+        INTRO_CONFIG["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        save_intro_config(INTRO_CONFIG)
+        txt, btns = _format_intro_status_html_and_buttons()
+        await event.respond(txt, parse_mode="html", link_preview=False, buttons=btns)
+        return
+
+    if arg in ("del", "delete", "remove", "удалить"):
+        INTRO_UPLOAD_PENDING.discard(int(event.sender_id))
+        await _cleanup_previous_intro_message()
+        INTRO_CONFIG.clear()
+        INTRO_CONFIG.update(
+            {
+                "enabled": False,
+                "storage": "",
+                "msg_id": 0,
+                "stream_id": "",
+                "size": "",
+                "duration": None,
+                "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            }
+        )
+        save_intro_config(INTRO_CONFIG)
+        txt, btns = _format_intro_status_html_and_buttons()
+        await event.respond("🗑 Интро удалено.\n\n" + txt, parse_mode="html", link_preview=False, buttons=btns)
+        return
+
+    if arg in ("upload", "new", "set", "загрузить"):
+        INTRO_UPLOAD_PENDING.add(int(event.sender_id))
+        await event.respond(
+            "🎬 <b>Отправьте видео для интро</b>\n\n"
+            "Пришлите сейчас видеофайл — я сохраню его и сразу подключу перед началом фильмов.",
+            parse_mode="html",
+            buttons=[[Button.inline("❌ Отмена", b"intro:cancel")]],
+        )
+        return
+
+    txt, btns = _format_intro_status_html_and_buttons()
+    await event.respond(txt, parse_mode="html", link_preview=False, buttons=btns)
 
 
 @bot.on(events.NewMessage(pattern=r"^/(?:tmdb_enrich|omdb_enrich)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
@@ -3664,6 +4087,8 @@ async def fix_seasons_in_channel(filter_text: str = "") -> dict:
                     continue
 
                 raw_text = msg.raw_text or ""
+                if is_intro_storage_message(msg):
+                    continue
                 clean_title = extract_clean_title(msg, file_name)
                 kp_match = KP_TEXT_RE.search(raw_text)
                 kp_id = int(kp_match.group(1)) if kp_match else None
@@ -4848,6 +5273,8 @@ async def handle_regrab(event):
                 if action is not None:
                     continue
                 raw_msg_text = msg.raw_text or ""
+                if is_intro_storage_message(msg):
+                    continue
                 kp_m = KP_TEXT_RE.search(raw_msg_text)
                 msg_kp = int(kp_m.group(1)) if kp_m else None
                 msg_title = extract_clean_title(msg, "")
@@ -5242,6 +5669,19 @@ async def handle_media(event):
         query_text = (message.raw_text or "").strip()
         if not query_text:
             return
+        if is_owner(event) and event.sender_id in INTRO_UPLOAD_PENDING:
+            if query_text.lower() in ("отмена", "cancel", "стоп", "stop"):
+                INTRO_UPLOAD_PENDING.discard(int(event.sender_id))
+                txt, btns = _format_intro_status_html_and_buttons()
+                await event.respond(txt, parse_mode="html", link_preview=False, buttons=btns)
+                return
+            await event.respond(
+                "🎬 Сейчас я жду <b>видеофайл</b> для интро.\n"
+                "Отправьте видео или нажмите «Отмена».",
+                parse_mode="html",
+                buttons=[[Button.inline("❌ Отмена", b"intro:cancel")]],
+            )
+            return
         await _run_dm_text_search(event.chat_id, query_text, is_admin=is_owner(event))
         return
 
@@ -5252,12 +5692,60 @@ async def handle_media(event):
         await event.respond("⚠️ Пожалуйста, отправьте видео или видеофайл.")
         return
 
+    raw_caption = message.raw_text or ""
+    is_intro_upload = (
+        int(event.sender_id) in INTRO_UPLOAD_PENDING
+        or bool(INTRO_TRIGGER_RE.search(raw_caption))
+    )
+    if is_intro_upload:
+        if not is_video_upload_message(message):
+            await event.respond(
+                "⚠️ Для интро нужен именно <b>видеофайл</b> (MP4/MOV/WebM).",
+                parse_mode="html",
+                buttons=[[Button.inline("❌ Отмена", b"intro:cancel")]] if int(event.sender_id) in INTRO_UPLOAD_PENDING else None,
+            )
+            return
+        status_msg = await event.respond("⏳ <i>Сохраняю интро Kino+...</i>", parse_mode="html")
+        try:
+            intro_msg = await bot.send_file(
+                BIN_CHANNEL,
+                file=message.media,
+                caption="🎬 Kino+ Интро (преролл)",
+            )
+            new_key = make_storage_key("bin", intro_msg.id)
+            await _cleanup_previous_intro_message(skip_key=new_key)
+            try:
+                await intro_msg.edit(
+                    _build_intro_storage_caption(intro_msg.id, storage="bin", disabled=False),
+                    parse_mode="html",
+                    link_preview=False,
+                )
+            except Exception as edit_err:
+                logger.warning(f"Could not update intro caption in bin for {intro_msg.id}: {edit_err}")
+            _register_intro_from_msg("bin", intro_msg, enabled=True)
+            INTRO_UPLOAD_PENDING.discard(int(event.sender_id))
+            txt, btns = _format_intro_status_html_and_buttons()
+            await status_msg.edit(
+                "✅ <b>Интро Kino+ сохранено и подключено!</b>\n"
+                "Теперь оно будет автоматически запускаться перед началом фильмов.\n\n" + txt,
+                parse_mode="html",
+                link_preview=False,
+                buttons=btns,
+            )
+            logger.info(f"Updated Kino+ pre-roll intro -> {new_key}")
+        except Exception as e:
+            logger.error(f"Error saving intro video: {e}", exc_info=True)
+            await status_msg.edit(
+                f"❌ <b>Не удалось сохранить интро:</b> <code>{html.escape(str(e))}</code>",
+                parse_mode="html",
+            )
+        return
+
     status_msg = await event.respond("⏳ <i>Загрузка и сохранение видео...</i>", parse_mode="html")
 
     try:
         orig_name, _, _ = get_file_info(message)
         clean_title = extract_clean_title(message, orig_name)
-        raw_caption = message.raw_text or ""
         kp_match = KP_TEXT_RE.search(raw_caption)
         manual_kp_id = int(kp_match.group(1)) if kp_match else None
         imdb_match = IMDB_TEXT_RE.search(raw_caption)
@@ -5398,10 +5886,18 @@ async def handle_media(event):
                 )
             )
 
+        vid_dur = get_video_duration_seconds(bin_msg) or get_video_duration_seconds(message)
+        reply_buttons = None
+        if not manual_kp_id and not manual_imdb_id and vid_dur is not None and vid_dur <= 45:
+            reply_buttons = [
+                [Button.inline("🎬 Сделать это видео интро Kino+", f"set_intro:{target_storage}:{bin_msg.id}".encode("utf-8"))]
+            ]
+
         await status_msg.edit(
             response_text,
             parse_mode="html",
-            link_preview=False
+            link_preview=False,
+            buttons=reply_buttons,
         )
         logger.info(f"Generated {code_id} -> {stream_url} ({formatted_size}) | {clean_title}")
 
@@ -5649,6 +6145,49 @@ async def handle_watch(request):
     site_film_url = f"/?id={quote(str(site_param))}"
     meta_text = " · ".join(meta_parts)
 
+    intro_payload = _get_public_intro_payload()
+    intro_stream_url = ""
+    if intro_payload and (
+        intro_payload.get("storage") != storage or int(intro_payload.get("msg_id") or 0) != int(msg_id)
+    ):
+        intro_stream_url = str(intro_payload.get("path") or intro_payload.get("url") or "")
+
+    initial_video_src = intro_stream_url or stream_url
+    intro_script = f"""  <script>
+    (function () {{
+      var v = document.getElementById("watchVideo");
+      var badge = document.getElementById("watchIntroBadge");
+      var skipBtn = document.getElementById("watchSkipIntroBtn");
+      if (!v) return;
+      var mainSrc = {json.dumps(stream_url)};
+      var hasIntro = {json.dumps(bool(intro_stream_url))};
+      var playingIntro = hasIntro;
+      function switchToMovie() {{
+        if (!playingIntro) return;
+        playingIntro = false;
+        if (badge) badge.style.display = "none";
+        if (skipBtn) skipBtn.style.display = "none";
+        v.src = mainSrc;
+        try {{ v.load(); }} catch (e) {{}}
+        var p = v.play();
+        if (p && typeof p.catch === "function") p.catch(function () {{}});
+      }}
+      if (hasIntro) {{
+        if (badge) badge.style.display = "inline-flex";
+        if (skipBtn) {{
+          skipBtn.style.display = "inline-flex";
+          skipBtn.addEventListener("click", switchToMovie);
+        }}
+        v.addEventListener("ended", function () {{
+          if (playingIntro) switchToMovie();
+        }});
+        v.addEventListener("error", function () {{
+          if (playingIntro) switchToMovie();
+        }});
+      }}
+    }})();
+  </script>"""
+
     page_html = f"""<!doctype html>
 <html lang="ru">
 <head>
@@ -5675,7 +6214,12 @@ async def handle_watch(request):
     .watch-btn.primary {{ background: var(--accent); border-color: var(--accent); color: #ffffff; }}
     h1 {{ font-size: 18px; font-weight: 700; margin-bottom: 6px; line-height: 1.35; color: var(--text); }}
     .meta {{ font-size: 13px; color: var(--hint); margin-bottom: 14px; }}
-    video {{ width: 100%; max-height: 78vh; background: #000; border-radius: 18px; border: 1px solid var(--hairline); outline: none; }}
+    .player-box {{ position: relative; width: 100%; }}
+    video {{ width: 100%; max-height: 78vh; background: #000; border-radius: 18px; border: 1px solid var(--hairline); outline: none; display: block; }}
+    .intro-badge {{ display: none; position: absolute; top: 14px; left: 14px; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; background: rgba(16, 16, 20, 0.78); border: 1px solid rgba(255, 255, 255, 0.14); font-size: 12px; font-weight: 700; color: #f5f5f7; pointer-events: none; }}
+    .intro-badge::before {{ content: ""; width: 7px; height: 7px; border-radius: 999px; background: var(--accent); }}
+    .skip-intro-btn {{ display: none; position: absolute; right: 14px; bottom: 54px; align-items: center; justify-content: center; min-height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(20, 20, 23, 0.86); border: 1px solid rgba(255, 255, 255, 0.22); color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; }}
+    .skip-intro-btn:hover {{ background: var(--accent); border-color: var(--accent); }}
   </style>
 </head>
 <body>
@@ -5692,8 +6236,13 @@ async def handle_watch(request):
     </div>
     <h1>{html.escape(title)}</h1>
     <div class="meta">{html.escape(meta_text)}</div>
-    <video src="{html.escape(stream_url)}" controls playsinline autoplay preload="metadata"></video>
+    <div class="player-box">
+      <video id="watchVideo" src="{html.escape(initial_video_src)}" controls playsinline autoplay preload="metadata"></video>
+      <div class="intro-badge" id="watchIntroBadge">Kino+ · Заставка</div>
+      <button class="skip-intro-btn" id="watchSkipIntroBtn" type="button">Пропустить заставку ›</button>
+    </div>
   </div>
+{intro_script}
 </body>
 </html>"""
     return web.Response(
@@ -5947,7 +6496,13 @@ async def handle_miniapp_catalog(request):
     search_q = (q.get("q") or "").strip().lower()
     type_filter = (q.get("type") or "").strip() or None
 
-    cache_key = ("v5", _catalog_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME)
+    intro_payload = _get_public_intro_payload()
+    intro_sig = (
+        intro_payload.get("storage") if intro_payload else "",
+        intro_payload.get("msg_id") if intro_payload else 0,
+        bool(intro_payload),
+    )
+    cache_key = ("v6", _catalog_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME, intro_sig)
     if not search_q and not type_filter:
         if _MINIAPP_CATALOG_CACHE["key"] != cache_key or not _MINIAPP_CATALOG_CACHE["raw"]:
             all_items = _build_site_catalog_items(include_unbound=True)
@@ -5958,6 +6513,7 @@ async def handle_miniapp_catalog(request):
                     "miniapp_short_name": MINIAPP_SHORT_NAME,
                     "tmdb_enabled": tmdb_client.is_configured(),
                     "omdb_enabled": omdb_client.is_configured(),
+                    "intro": intro_payload,
                     "items": all_items,
                     "total": len(all_items),
                     "generated_at": _utc_now_iso(),
@@ -6000,6 +6556,7 @@ async def handle_miniapp_catalog(request):
                 "miniapp_short_name": MINIAPP_SHORT_NAME,
                 "tmdb_enabled": tmdb_client.is_configured(),
                 "omdb_enabled": omdb_client.is_configured(),
+                "intro": intro_payload,
                 "items": all_items,
                 "total": len(all_items),
                 "generated_at": _utc_now_iso(),
