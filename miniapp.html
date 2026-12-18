@@ -157,7 +157,7 @@
       backdrop-filter: blur(12px);
       -webkit-backdrop-filter: blur(12px);
       border-bottom: 1px solid var(--hairline);
-      padding: calc(8px + var(--safe-top)) 16px 8px;
+      padding: calc(6px + var(--safe-top)) 16px 6px;
     }
 
     .top-bar-inner {
@@ -167,27 +167,35 @@
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      min-height: 36px;
+      min-height: 44px;
     }
 
     .brand-logo-link {
       display: inline-flex;
       align-items: center;
       flex-shrink: 0;
-      min-height: 36px;
+      min-height: 44px;
       cursor: pointer;
     }
 
     .brand-logo {
-      height: 28px;
+      height: 46px;
       width: auto;
-      max-width: 136px;
+      max-width: 220px;
       object-fit: contain;
+      object-position: left center;
       display: block;
     }
 
+    @media (min-width: 720px) {
+      .brand-logo {
+        height: 52px;
+        max-width: 250px;
+      }
+    }
+
     .brand-fallback {
-      font-size: 19px;
+      font-size: 21px;
       font-weight: 800;
       letter-spacing: -0.02em;
       color: var(--tg-theme-text-color);
