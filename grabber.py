@@ -17,6 +17,8 @@ Supports:
 
 import asyncio
 import base64
+from collections import deque
+from dataclasses import dataclass, field
 import html
 import io
 import json
@@ -28,7 +30,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Coroutine
 
 import aiohttp
-from telethon import Button, TelegramClient
+from telethon import Button, TelegramClient, events, utils as tl_utils
 from telethon.errors import (
     ChatAdminRequiredError,
     ChatWriteForbiddenError,
@@ -40,16 +42,27 @@ from telethon.errors import (
 
 from kinopoisk import KinopoiskClient, KinopoiskMedia, parse_kp_id
 from omdb import OmdbClient, OmdbMedia, parse_imdb_id
-from tmdb import TmdbClient, TmdbMedia
+from tmdb import TmdbClient, TmdbMedia, parse_tmdb_id
 
 logger = logging.getLogger("telegram_streamer.grabber")
 
 GRABBED_FILE = "grabbed.json"
 EXPORT_FILE = "grabbed_export.json"
-STEP_DELAY_SECONDS = 3.5
+
+
+def _env_float(name: str, default: float, *, minimum: float = 0.05) -> float:
+    try:
+        val = float(os.getenv(name, str(default)).strip())
+        return max(minimum, val)
+    except Exception:
+        return default
+
+
+STEP_DELAY_SECONDS = _env_float("GRAB_STEP_DELAY", 0.9, minimum=0.1)
+EPISODE_DELAY_SECONDS = _env_float("GRAB_EPISODE_DELAY", 0.35, minimum=0.05)
 
 EXCLUDED_DESC_RE = re.compile(r"короткометраж|документальн", re.IGNORECASE)
-KP_RATING_RE = re.compile(r"\bkp\s*:", re.IGNORECASE)
+KP_RATING_RE = re.compile(r"\b(?:kp|imdb|tmdb)\s*:|\b[1-9]\.\d\b", re.IGNORECASE)
 BOT_NOT_FOUND_RE = re.compile(
     r"(?:не\s*найден|ничего\s*не\s*найдено|нет\s*в\s*базе|отсутствует|недоступ|ошибка\s*поиска|по\s*вашему\s*запросу\s*ничего)",
     re.IGNORECASE,
@@ -829,6 +842,7 @@ class BotCheckRequiredError(Exception):
         message: Any = None,
         text: str = "",
         chat_peer: Any = None,
+        worker: "AccountWorker | None" = None,
     ) -> None:
         self.message = message
         self.text = (
@@ -837,7 +851,34 @@ class BotCheckRequiredError(Exception):
         )
         self.urls = _extract_button_urls(message) if message is not None else []
         self.chat_peer = chat_peer
+        self.worker = worker
         super().__init__(self.text or "Требуется проверка на бота")
+
+
+@dataclass
+class AccountWorker:
+    index: int
+    client: TelegramClient
+    self_id: int | None = None
+    username: str = ""
+    source_entities: dict[str, Any] = field(default_factory=dict)
+    source_peer_ids: dict[str, int] = field(default_factory=dict)
+    dm_started: set[str] = field(default_factory=set)
+    recent_events: deque = field(default_factory=lambda: deque(maxlen=50))
+    update_event: asyncio.Event = field(default_factory=asyncio.Event)
+    handlers_attached: bool = False
+    waiting_for_captcha: bool = False
+    captcha_resume_event: asyncio.Event = field(default_factory=asyncio.Event)
+    current_item: str = ""
+    processed: int = 0
+
+    @property
+    def label(self) -> str:
+        if self.username:
+            return f"@{self.username}"
+        if self.self_id:
+            return f"acc#{self.index} ({self.self_id})"
+        return f"acc#{self.index}"
 
 
 class GrabberManager:
@@ -845,7 +886,8 @@ class GrabberManager:
         self,
         *,
         bot: TelegramClient,
-        user_client: TelegramClient | None,
+        user_client: TelegramClient | None = None,
+        user_clients: list[TelegramClient] | None = None,
         source_bot: str,
         bin_channel: int,
         public_channel: int | None,
@@ -861,6 +903,7 @@ class GrabberManager:
         get_file_info_fn: Callable[[Any], tuple[str, int, str]],
         human_readable_size_fn: Callable[[int], str],
         upsert_catalog_fn: Callable[..., None],
+        save_catalog_fn: Callable[[], None] | None = None,
         catalog: dict[str, dict[str, Any]] | None = None,
         verify_channel_ids_fn: Callable[[list[str]], Coroutine[Any, Any, tuple[set[str], set[str]]]] | None = None,
         sync_channel_fn: Callable[[], Coroutine[Any, Any, int]] | None = None,
@@ -873,8 +916,24 @@ class GrabberManager:
         on_media_upserted_fn: Callable[[dict[str, Any]], Coroutine[Any, Any, None]] | None = None,
     ) -> None:
         self.bot = bot
-        self.user_client = user_client
-        self.source_bot = source_bot.lstrip("@").strip()
+        raw_clients: list[TelegramClient] = []
+        for c in list(user_clients or []) + ([user_client] if user_client is not None else []):
+            if c is not None and c not in raw_clients:
+                raw_clients.append(c)
+        self.user_clients: list[TelegramClient] = raw_clients
+        self.user_client: TelegramClient | None = self.user_clients[0] if self.user_clients else None
+        self.workers: list[AccountWorker] = [
+            AccountWorker(index=i, client=c)
+            for i, c in enumerate(self.user_clients, start=1)
+        ]
+
+        parsed_bots: list[str] = []
+        for part in re.split(r"[\s,;]+", str(source_bot or "").strip()):
+            cleaned = part.lstrip("@").strip()
+            if cleaned and cleaned not in parsed_bots:
+                parsed_bots.append(cleaned)
+        self.source_bots: list[str] = parsed_bots
+        self.source_bot = parsed_bots[0] if parsed_bots else ""
         self.bin_channel = bin_channel
         self.public_channel = public_channel
         self.brand_footer = brand_footer.strip()
@@ -894,6 +953,7 @@ class GrabberManager:
         self.get_file_info = get_file_info_fn
         self.human_readable_size = human_readable_size_fn
         self.upsert_catalog = upsert_catalog_fn
+        self.save_catalog_fn = save_catalog_fn
         self.catalog: dict[str, dict[str, Any]] = catalog if catalog is not None else {}
         self.verify_channel_ids = verify_channel_ids_fn
         self.sync_channel = sync_channel_fn
@@ -906,12 +966,16 @@ class GrabberManager:
         self.current_task: asyncio.Task | None = None
         self.stop_event = asyncio.Event()
         self.captcha_resume_event = asyncio.Event()
-        self.waiting_for_captcha: bool = False
         self._last_captcha_alert_ts: float = 0.0
         self.user_self_id: int | None = None
+        self.user_self_ids: set[int] = set()
         self._bot_username: str | None = None
         self._relay_future: asyncio.Future | None = None
+        self._relay_sender_id: int | None = None
         self._relay_lock = asyncio.Lock()
+        self._state_lock = asyncio.Lock()
+        self._in_flight_keys: set[str] = set()
+        self._http_session: aiohttp.ClientSession | None = None
         self._on_demand_tasks: dict[Any, asyncio.Task] = {}
         self._negative_kp_cache: dict[int, float] = {}
         self._negative_imdb_cache: dict[str, float] = {}
@@ -934,6 +998,16 @@ class GrabberManager:
         self.export_records: list[dict[str, Any]] = []
         self._load_grabbed()
         self._load_export_records()
+
+    @property
+    def waiting_for_captcha(self) -> bool:
+        return any(w.waiting_for_captcha for w in self.workers)
+
+    async def _get_http_session(self) -> aiohttp.ClientSession:
+        if self._http_session is None or self._http_session.closed:
+            connector = aiohttp.TCPConnector(limit=16, ttl_dns_cache=300)
+            self._http_session = aiohttp.ClientSession(connector=connector)
+        return self._http_session
 
     # ------------------------------------------------------------------
     # Duplicate Persistence (grabbed.json)
@@ -1774,14 +1848,27 @@ class GrabberManager:
     def get_status_text(self) -> str:
         if not self.is_running():
             live_kp_count = len(self.get_live_kp_ids())
+            ready_cnt = sum(1 for w in self.workers if w.self_id)
+            acc_info = f" · Аккаунтов: <code>{ready_cnt}/{len(self.workers)}</code>" if self.workers else ""
             return (
                 f"ℹ️ Активной задачи импорта нет.\n"
                 f"📚 В каталоге канала: <code>{len(self.catalog)}</code> видео "
-                f"(<code>{live_kp_count}</code> с KP ID)."
+                f"(<code>{live_kp_count}</code> с KP ID){acc_info}."
             )
         p = self.progress
+        active_workers = [w for w in self.workers if w.self_id]
+        worker_lines = []
+        for w in active_workers:
+            if w.waiting_for_captcha:
+                st = "🛡 ждёт проверку (/resume)"
+            elif w.current_item:
+                st = html.escape(w.current_item)
+            else:
+                st = "ожидание задачи"
+            worker_lines.append(f"• {html.escape(w.label)} (✅ {w.processed}): {st}")
+        workers_block = ("\n\n👥 <b>Потоки аккаунтов:</b>\n" + "\n".join(worker_lines)) if worker_lines else ""
         pause_note = (
-            f"\n\n🛡 <b>ПАУЗА:</b> бот @{html.escape(self.source_bot)} требует пройти проверку. "
+            f"\n\n🛡 <b>ПАУЗА:</b> один из аккаунтов требует пройти проверку у @{html.escape(self.source_bot)}. "
             f"После прохождения нажмите /resume или дождитесь автопродолжения."
             if self.waiting_for_captcha
             else ""
@@ -1794,16 +1881,18 @@ class GrabberManager:
             f"⏭ Дубли: <code>{p['skipped']}</code>\n"
             f"🔎 Нет у источника: <code>{p['not_found']}</code>\n"
             f"❌ Ошибок: <code>{p['failed']}</code>"
+            f"{workers_block}"
             f"{pause_note}"
         )
 
     def is_relay_active(self, sender_id: int | None) -> bool:
-        return (
-            self._relay_future is not None
-            and not self._relay_future.done()
-            and self.user_self_id is not None
-            and sender_id == self.user_self_id
-        )
+        if self._relay_future is None or self._relay_future.done() or sender_id is None:
+            return False
+        if self._relay_sender_id is not None:
+            return sender_id == self._relay_sender_id
+        if self.user_self_ids:
+            return sender_id in self.user_self_ids
+        return self.user_self_id is not None and sender_id == self.user_self_id
 
     def deliver_relay_message(self, message: Any) -> bool:
         if self._relay_future is not None and not self._relay_future.done():
@@ -1814,6 +1903,8 @@ class GrabberManager:
     async def _sleep_interruptible(self, seconds: float) -> None:
         if self.stop_event.is_set():
             raise GrabCancelled()
+        if seconds <= 0:
+            return
         try:
             await asyncio.wait_for(self.stop_event.wait(), timeout=seconds)
             raise GrabCancelled()
@@ -1856,21 +1947,60 @@ class GrabberManager:
         except Exception as e:
             logger.warning(f"Failed to notify ADMIN_ID {self.admin_id}: {e}")
 
+    def _attach_worker_handlers(self, worker: AccountWorker) -> None:
+        if worker.handlers_attached:
+            return
+        worker.handlers_attached = True
+
+        @worker.client.on(events.NewMessage(incoming=True))
+        @worker.client.on(events.MessageEdited(incoming=True))
+        async def _on_source_update(event: Any) -> None:
+            msg = getattr(event, "message", None)
+            if msg is None:
+                return
+            sender_id = getattr(event, "sender_id", None) or getattr(event, "chat_id", None)
+            if worker.source_peer_ids and sender_id not in worker.source_peer_ids.values():
+                return
+            worker.recent_events.append(msg)
+            worker.update_event.set()
+
+    def _get_default_worker(self) -> AccountWorker:
+        for w in self.workers:
+            if w.self_id:
+                return w
+        if self.workers:
+            return self.workers[0]
+        raise RuntimeError("Не задан ни один USER_SESSION_STRING.")
+
     async def _ensure_ready(self) -> tuple[bool, str | None]:
-        if not self.user_client:
+        if not self.workers:
             return False, "❌ Не задана переменная окружения `USER_SESSION_STRING`."
-        if not self.source_bot:
+        if not self.source_bots:
             return False, "❌ Не задана переменная окружения `SOURCE_BOT`."
 
-        if not self.user_client.is_connected():
-            await self.user_client.connect()
+        ready_workers: list[AccountWorker] = []
+        for worker in self.workers:
+            try:
+                if not worker.client.is_connected():
+                    await worker.client.connect()
+                if not await worker.client.is_user_authorized():
+                    logger.warning(f"User session {worker.label} is not authorized; skipping.")
+                    continue
+                if worker.self_id is None:
+                    me = await worker.client.get_me()
+                    worker.self_id = me.id
+                    worker.username = getattr(me, "username", None) or ""
+                self._attach_worker_handlers(worker)
+                self.user_self_ids.add(worker.self_id)
+                ready_workers.append(worker)
+            except Exception as err:
+                logger.warning(f"Failed initializing user worker {worker.label}: {err}")
 
-        if not await self.user_client.is_user_authorized():
-            return False, "❌ Клиент `USER_SESSION_STRING` не авторизован. Обновите строковую сессию."
+        if not ready_workers:
+            return False, "❌ Ни один `USER_SESSION_STRING` не авторизован. Проверьте строковые сессии."
 
-        if self.user_self_id is None:
-            me = await self.user_client.get_me()
-            self.user_self_id = me.id
+        self.user_self_id = ready_workers[0].self_id
+        self.user_client = ready_workers[0].client
 
         if self._bot_username is None:
             bot_me = await self.bot.get_me()
@@ -1878,59 +2008,82 @@ class GrabberManager:
 
         return True, None
 
+    def _ready_workers(self) -> list[AccountWorker]:
+        return [w for w in self.workers if w.self_id is not None]
+
     # ------------------------------------------------------------------
-    # Inline Query & Filtering (Classic Mode)
+    # Inline Query & Filtering (Classic & Multi-Source Mode)
     # ------------------------------------------------------------------
     def _filter_inline_results(self, results: list[Any]) -> list[Any]:
-        filtered: list[Any] = []
+        preferred: list[Any] = []
+        fallback: list[Any] = []
         for res in results:
+            title = (getattr(res, "title", None) or "").strip()
             desc = (getattr(res, "description", None) or "").strip()
+            combined = f"{title}\n{desc}".strip()
             if EXCLUDED_DESC_RE.search(desc):
                 continue
-            if not KP_RATING_RE.search(desc):
+            if combined and BOT_CHECK_TEXT_RE.search(combined):
                 continue
-            filtered.append(res)
-        return filtered
+            if KP_RATING_RE.search(desc):
+                preferred.append(res)
+            else:
+                fallback.append(res)
+        return preferred if preferred else fallback
 
-    async def _query_inline_filtered(self, query_text: str, limit: int = 1) -> list[Any]:
-        collected: list[Any] = []
-        offset = ""
-        pages = 0
+    async def _query_inline_filtered(
+        self,
+        query_text: str,
+        limit: int = 1,
+        *,
+        worker: AccountWorker | None = None,
+        source_bot: str | None = None,
+    ) -> list[Any]:
+        w = worker or self._get_default_worker()
+        bots_to_try = [source_bot] if source_bot else list(self.source_bots)
 
-        while len(collected) < limit and pages < 3:
-            pages += 1
-            res_list = await self._call_with_flood_wait(
-                lambda off=offset: self.user_client.inline_query(
-                    self.source_bot,
-                    query_text,
-                    offset=off,
+        for bot_name in bots_to_try:
+            collected: list[Any] = []
+            offset = ""
+            pages = 0
+
+            while len(collected) < limit and pages < 3:
+                pages += 1
+                res_list = await self._call_with_flood_wait(
+                    lambda off=offset, bname=bot_name: w.client.inline_query(
+                        bname,
+                        query_text,
+                        offset=off,
+                    )
                 )
-            )
-            if not res_list:
-                break
+                if not res_list:
+                    break
 
-            raw_results = list(res_list)
-            matched = self._filter_inline_results(raw_results)
-            if not matched:
-                for item in raw_results:
-                    t = (getattr(item, "title", None) or "").strip()
-                    d = (getattr(item, "description", None) or "").strip()
-                    combined = f"{t}\n{d}".strip()
-                    if combined and BOT_CHECK_TEXT_RE.search(combined):
-                        raise BotCheckRequiredError(text=combined)
-            for item in matched:
-                if item not in collected:
-                    collected.append(item)
-                    if len(collected) >= limit:
-                        break
+                raw_results = list(res_list)
+                matched = self._filter_inline_results(raw_results)
+                if not matched:
+                    for item in raw_results:
+                        t = (getattr(item, "title", None) or "").strip()
+                        d = (getattr(item, "description", None) or "").strip()
+                        combined = f"{t}\n{d}".strip()
+                        if combined and BOT_CHECK_TEXT_RE.search(combined):
+                            raise BotCheckRequiredError(text=combined, worker=w)
+                for item in matched:
+                    if item not in collected:
+                        collected.append(item)
+                        if len(collected) >= limit:
+                            break
 
-            next_offset = getattr(res_list, "next_offset", None)
-            if not next_offset or next_offset == offset:
-                break
-            offset = next_offset
-            await self._sleep_interruptible(STEP_DELAY_SECONDS)
+                next_offset = getattr(res_list, "next_offset", None)
+                if not next_offset or next_offset == offset:
+                    break
+                offset = next_offset
+                await self._sleep_interruptible(min(STEP_DELAY_SECONDS, 1.0))
 
-        return collected[:limit]
+            if collected:
+                return collected[:limit]
+
+        return []
 
     # ------------------------------------------------------------------
     # Poster Download & ImgBB Upload
@@ -1939,12 +2092,12 @@ class GrabberManager:
         if not url or not url.startswith(("http://", "https://")):
             return None
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as resp:
-                    if resp.status == 200:
-                        data = await resp.read()
-                        if data:
-                            return data
+            session = await self._get_http_session()
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                if resp.status == 200:
+                    data = await resp.read()
+                    if data:
+                        return data
         except Exception as e:
             logger.debug(f"HTTP poster fetch failed ({url}): {e}")
         return None
@@ -1953,7 +2106,10 @@ class GrabberManager:
         self,
         inline_res: Any | None,
         sent_msg: Any | None = None,
+        *,
+        worker: AccountWorker | None = None,
     ) -> tuple[bytes | None, str | None]:
+        w = worker or self._get_default_worker()
         raw_res = getattr(inline_res, "result", None) if inline_res is not None else None
         thumb = getattr(raw_res, "thumb", None)
         thumb_url = getattr(thumb, "url", None) if thumb else None
@@ -1965,7 +2121,7 @@ class GrabberManager:
 
         if thumb is not None:
             try:
-                data = await self.user_client.download_file(thumb, bytes)
+                data = await w.client.download_file(thumb, bytes)
                 if data:
                     return data, thumb_url
             except Exception as e:
@@ -1975,7 +2131,7 @@ class GrabberManager:
             for photo_attr in (getattr(inline_res, "photo", None), getattr(raw_res, "photo", None)):
                 if photo_attr is not None:
                     try:
-                        data = await self.user_client.download_media(photo_attr, file=bytes)
+                        data = await w.client.download_media(photo_attr, file=bytes)
                         if data:
                             return data, thumb_url
                     except Exception as e:
@@ -1984,7 +2140,7 @@ class GrabberManager:
         if sent_msg is not None:
             if getattr(sent_msg, "photo", None):
                 try:
-                    data = await self.user_client.download_media(sent_msg.photo, file=bytes)
+                    data = await w.client.download_media(sent_msg.photo, file=bytes)
                     if data:
                         return data, thumb_url
                 except Exception as e:
@@ -1992,7 +2148,7 @@ class GrabberManager:
             doc = getattr(getattr(sent_msg, "media", None), "document", None)
             if doc is not None and getattr(doc, "thumbs", None):
                 try:
-                    data = await self.user_client.download_media(sent_msg, thumb=-1, file=bytes)
+                    data = await w.client.download_media(sent_msg, thumb=-1, file=bytes)
                     if data:
                         return data, thumb_url
                 except Exception as e:
@@ -2012,51 +2168,76 @@ class GrabberManager:
         try:
             form = aiohttp.FormData()
             form.add_field("image", encoded_b64)
-            async with aiohttp.ClientSession() as session:
-                async with session.post(
-                    upload_url,
-                    data=form,
-                    timeout=aiohttp.ClientTimeout(total=30),
-                ) as resp:
-                    payload = await resp.json(content_type=None)
-                    if resp.status == 200 and payload.get("success"):
-                        direct_url = (payload.get("data") or {}).get("url")
-                        if direct_url:
-                            return str(direct_url)
-                    logger.warning(f"imgbb upload failed ({resp.status}): {payload}")
+            session = await self._get_http_session()
+            async with session.post(
+                upload_url,
+                data=form,
+                timeout=aiohttp.ClientTimeout(total=30),
+            ) as resp:
+                payload = await resp.json(content_type=None)
+                if resp.status == 200 and payload.get("success"):
+                    direct_url = (payload.get("data") or {}).get("url")
+                    if direct_url:
+                        return str(direct_url)
+                logger.warning(f"imgbb upload failed ({resp.status}): {payload}")
         except Exception as e:
             logger.warning(f"imgbb upload error: {e}")
 
         return fallback_url or ""
 
     # ------------------------------------------------------------------
-    # SOURCE_BOT DM Interaction (kp{id} & inline_res.click)
+    # SOURCE_BOT DM Interaction (Event-Driven, Zero Polling Lag)
     # ------------------------------------------------------------------
-    async def _get_source_entity(self) -> Any:
-        return await self._call_with_flood_wait(
-            lambda: self.user_client.get_input_entity(self.source_bot)
-        )
+    async def _get_source_entity(
+        self,
+        worker: AccountWorker | None = None,
+        bot_name: str | None = None,
+    ) -> tuple[Any, int | None]:
+        w = worker or self._get_default_worker()
+        bname = (bot_name or self.source_bot).lstrip("@").strip()
+        cached_ent = w.source_entities.get(bname)
+        if cached_ent is not None:
+            return cached_ent, w.source_peer_ids.get(bname)
+        entity = await self._call_with_flood_wait(lambda: w.client.get_entity(bname))
+        input_ent = await self._call_with_flood_wait(lambda: w.client.get_input_entity(entity))
+        peer_id = tl_utils.get_peer_id(entity)
+        w.source_entities[bname] = input_ent
+        w.source_peer_ids[bname] = int(peer_id)
+        return input_ent, int(peer_id)
 
-    async def _ensure_dm_started(self, source_entity: Any) -> int:
+    async def _ensure_dm_started(
+        self,
+        source_entity: Any,
+        *,
+        worker: AccountWorker | None = None,
+        bot_name: str = "",
+    ) -> int:
+        w = worker or self._get_default_worker()
+        bname = bot_name or self.source_bot
+        if bname in w.dm_started:
+            return 0
         existing = await self._call_with_flood_wait(
-            lambda: self.user_client.get_messages(source_entity, limit=1)
+            lambda: w.client.get_messages(source_entity, limit=1)
         )
         if not existing:
             await self._call_with_flood_wait(
-                lambda: self.user_client.send_message(source_entity, "/start")
+                lambda: w.client.send_message(source_entity, "/start")
             )
-            await self._sleep_interruptible(2.5)
+            await self._sleep_interruptible(1.5)
             existing = await self._call_with_flood_wait(
-                lambda: self.user_client.get_messages(source_entity, limit=1)
+                lambda: w.client.get_messages(source_entity, limit=1)
             )
+        w.dm_started.add(bname)
         return existing[0].id if existing else 0
 
-    def _extract_start_payload(self, msg: Any) -> str | None:
+    def _extract_start_payload(self, msg: Any, bot_name: str | None = None) -> str | None:
         buttons = getattr(msg, "buttons", None)
         if not buttons:
             return None
+        target_bots = [bot_name] if bot_name else list(self.source_bots)
+        bot_pattern = "|".join(re.escape(b) for b in target_bots if b) or re.escape(self.source_bot)
         bot_re = re.compile(
-            rf"https?://(?:t\.me|telegram\.me)/{re.escape(self.source_bot)}\?start=([A-Za-z0-9_-]+)",
+            rf"https?://(?:t\.me|telegram\.me)/(?:{bot_pattern})\?start=([A-Za-z0-9_-]+)",
             re.IGNORECASE,
         )
         for row in buttons:
@@ -2068,107 +2249,225 @@ class GrabberManager:
                         return m.group(1)
         return None
 
+    def _scan_incoming_candidates(
+        self,
+        messages: list[Any],
+        *,
+        after_id: int,
+        worker: AccountWorker,
+        chat_peer: Any,
+    ) -> tuple[bool, Any | None, Any | None]:
+        """Returns (done, video_msg, latest_incoming). Raises BotCheckRequiredError if captcha."""
+        incoming = sorted(
+            [
+                m for m in messages
+                if m is not None and m.id > after_id and not getattr(m, "out", False)
+            ],
+            key=lambda m: m.id,
+            reverse=True,
+        )
+        if not incoming:
+            return False, None, None
+        latest_incoming = incoming[0]
+        for m in incoming:
+            if _has_video_media(m):
+                return True, m, latest_incoming
+        for m in incoming:
+            if _is_bot_check_message(m):
+                raise BotCheckRequiredError(message=m, chat_peer=chat_peer, worker=worker)
+        top_text = (getattr(latest_incoming, "raw_text", None) or "").strip()
+        if (
+            top_text
+            and not _buttons_snapshot(latest_incoming)
+            and BOT_NOT_FOUND_RE.search(top_text)
+        ):
+            return True, None, latest_incoming
+        # If SOURCE_BOT replied with buttons (e.g. "Смотреть" or start link), stop waiting early!
+        if _buttons_snapshot(latest_incoming):
+            return True, None, latest_incoming
+        return False, None, latest_incoming
+
     async def _wait_for_incoming_reply(
         self,
         chat_peer: Any,
         after_id: int,
-        timeout_polls: int = 6,
+        timeout_seconds: float = 12.0,
+        *,
+        worker: AccountWorker | None = None,
     ) -> tuple[Any | None, Any | None]:
+        w = worker or self._get_default_worker()
         latest_incoming = None
-        for _ in range(timeout_polls):
-            recent = await self._call_with_flood_wait(
-                lambda: self.user_client.get_messages(chat_peer, limit=10)
+        deadline = time.monotonic() + timeout_seconds
+        last_poll_ts = 0.0
+
+        while True:
+            if self.stop_event.is_set():
+                raise GrabCancelled()
+
+            # 1. Check instant event buffer first (zero extra Telegram RPC!)
+            done, video_msg, inc = self._scan_incoming_candidates(
+                list(w.recent_events),
+                after_id=after_id,
+                worker=w,
+                chat_peer=chat_peer,
             )
-            incoming = [
-                m for m in (recent or [])
-                if m is not None and m.id > after_id and not getattr(m, "out", False)
-            ]
-            if incoming:
-                latest_incoming = incoming[0]
-                for m in incoming:
-                    if _has_video_media(m):
-                        return m, latest_incoming
-                for m in incoming:
-                    if _is_bot_check_message(m):
-                        raise BotCheckRequiredError(message=m, chat_peer=chat_peer)
-                # Fail fast if SOURCE_BOT explicitly replied with a plain text "not found"
-                top_text = (getattr(latest_incoming, "raw_text", None) or "").strip()
-                if (
-                    top_text
-                    and not _buttons_snapshot(latest_incoming)
-                    and BOT_NOT_FOUND_RE.search(top_text)
-                ):
-                    return None, latest_incoming
-            await self._sleep_interruptible(2.0)
+            if inc is not None:
+                latest_incoming = inc
+            if done:
+                return video_msg, latest_incoming
+
+            now = time.monotonic()
+            remaining = deadline - now
+            if remaining <= 0:
+                break
+
+            # 2. Periodic fallback poll every ~3.5s in case an update wasn't pushed
+            if (now - last_poll_ts) >= 3.5:
+                last_poll_ts = now
+                recent = await self._call_with_flood_wait(
+                    lambda: w.client.get_messages(chat_peer, limit=10)
+                )
+                done, video_msg, inc = self._scan_incoming_candidates(
+                    list(recent or []),
+                    after_id=after_id,
+                    worker=w,
+                    chat_peer=chat_peer,
+                )
+                if inc is not None:
+                    latest_incoming = inc
+                if done:
+                    return video_msg, latest_incoming
+
+            # 3. Sleep until NewMessage/MessageEdited fires or short slice elapses
+            w.update_event.clear()
+            # Re-check once after clearing to avoid missed-signal race
+            done, video_msg, inc = self._scan_incoming_candidates(
+                list(w.recent_events),
+                after_id=after_id,
+                worker=w,
+                chat_peer=chat_peer,
+            )
+            if inc is not None:
+                latest_incoming = inc
+            if done:
+                return video_msg, latest_incoming
+
+            wait_slice = min(1.5, max(0.1, deadline - time.monotonic()))
+            stop_task = asyncio.create_task(self.stop_event.wait())
+            upd_task = asyncio.create_task(w.update_event.wait())
+            try:
+                done_tasks, pending = await asyncio.wait(
+                    {stop_task, upd_task},
+                    timeout=wait_slice,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for p in pending:
+                    p.cancel()
+                if stop_task in done_tasks and self.stop_event.is_set():
+                    raise GrabCancelled()
+            except asyncio.CancelledError:
+                stop_task.cancel()
+                upd_task.cancel()
+                raise
+
         return None, latest_incoming
 
-    async def _send_source_id_and_get_media(self, source_token: str) -> tuple[Any, Any]:
+    async def _send_source_id_and_get_media(
+        self,
+        source_token: str,
+        *,
+        worker: AccountWorker | None = None,
+    ) -> tuple[Any, Any]:
         """Send kp{id} or tt{id} directly to SOURCE_BOT DM and return (media_message, chat_peer)."""
+        w = worker or self._get_default_worker()
         token = (source_token or "").strip()
         if not token:
             raise SourceNotFoundError("Пустой идентификатор источника.")
-        source_entity = await self._get_source_entity()
-        before_id = await self._ensure_dm_started(source_entity)
 
-        await self._call_with_flood_wait(
-            lambda: self.user_client.send_message(source_entity, token)
-        )
-        await self._sleep_interruptible(STEP_DELAY_SECONDS)
+        last_not_found: SourceNotFoundError | None = None
+        for bot_name in self.source_bots:
+            source_entity, _ = await self._get_source_entity(w, bot_name)
+            await self._ensure_dm_started(source_entity, worker=w, bot_name=bot_name)
 
-        video_msg, latest_incoming = await self._wait_for_incoming_reply(
-            source_entity, after_id=before_id, timeout_polls=6
-        )
-        if video_msg is not None:
-            return video_msg, source_entity
+            w.update_event.clear()
+            sent_msg = await self._call_with_flood_wait(
+                lambda se=source_entity: w.client.send_message(se, token)
+            )
+            after_id = getattr(sent_msg, "id", 0) or 0
 
-        if latest_incoming is not None:
-            payload = self._extract_start_payload(latest_incoming)
-            if payload:
-                latest_now = await self._call_with_flood_wait(
-                    lambda: self.user_client.get_messages(source_entity, limit=1)
-                )
-                start_after_id = latest_now[0].id if latest_now else before_id
-                await self._call_with_flood_wait(
-                    lambda p=payload: self.user_client.send_message(source_entity, f"/start {p}")
-                )
-                await self._sleep_interruptible(STEP_DELAY_SECONDS)
-                video_msg, latest_incoming = await self._wait_for_incoming_reply(
-                    source_entity, after_id=start_after_id, timeout_polls=6
-                )
-                if video_msg is not None:
-                    return video_msg, source_entity
+            video_msg, latest_incoming = await self._wait_for_incoming_reply(
+                source_entity, after_id=after_id, timeout_seconds=12.0, worker=w
+            )
+            if video_msg is not None:
+                return video_msg, source_entity
 
-            watch_btn = _find_button(latest_incoming, _is_watch_button)
-            if watch_btn:
-                r_idx, c_idx, _ = watch_btn
-                clicked_msg = await self._click_and_wait_update(
-                    latest_incoming, r_idx, c_idx, chat_peer=source_entity
-                )
-                if _has_video_media(clicked_msg):
-                    return clicked_msg, source_entity
-                if _is_bot_check_message(clicked_msg):
-                    raise BotCheckRequiredError(message=clicked_msg, chat_peer=source_entity)
+            if latest_incoming is not None:
+                payload = self._extract_start_payload(latest_incoming, bot_name=bot_name)
+                if payload:
+                    w.update_event.clear()
+                    start_msg = await self._call_with_flood_wait(
+                        lambda se=source_entity, p=payload: w.client.send_message(se, f"/start {p}")
+                    )
+                    start_after_id = getattr(start_msg, "id", 0) or latest_incoming.id
+                    video_msg, latest_incoming = await self._wait_for_incoming_reply(
+                        source_entity, after_id=start_after_id, timeout_seconds=12.0, worker=w
+                    )
+                    if video_msg is not None:
+                        return video_msg, source_entity
 
-            if _is_bot_check_message(latest_incoming):
-                raise BotCheckRequiredError(message=latest_incoming, chat_peer=source_entity)
+                watch_btn = _find_button(latest_incoming, _is_watch_button)
+                if watch_btn:
+                    r_idx, c_idx, _ = watch_btn
+                    clicked_msg = await self._click_and_wait_update(
+                        latest_incoming, r_idx, c_idx, chat_peer=source_entity, worker=w
+                    )
+                    if _has_video_media(clicked_msg):
+                        return clicked_msg, source_entity
+                    if _is_bot_check_message(clicked_msg):
+                        raise BotCheckRequiredError(message=clicked_msg, chat_peer=source_entity, worker=w)
 
-        reply_hint = (getattr(latest_incoming, "raw_text", None) or "").strip() if latest_incoming else ""
-        raise SourceNotFoundError(
-            f"Бот @{self.source_bot} не выдал видео по {token}."
-            + (f" Ответ: «{reply_hint[:140]}»" if reply_hint else "")
-        )
+                if _is_bot_check_message(latest_incoming):
+                    raise BotCheckRequiredError(message=latest_incoming, chat_peer=source_entity, worker=w)
 
-    async def _send_kp_id_and_get_media(self, kp_id: int) -> tuple[Any, Any]:
+            reply_hint = (getattr(latest_incoming, "raw_text", None) or "").strip() if latest_incoming else ""
+            last_not_found = SourceNotFoundError(
+                f"Бот @{bot_name} не выдал видео по {token}."
+                + (f" Ответ: «{reply_hint[:140]}»" if reply_hint else "")
+            )
+
+        raise last_not_found or SourceNotFoundError(f"Видео по {token} не найдено.")
+
+    async def _send_kp_id_and_get_media(
+        self,
+        kp_id: int,
+        *,
+        worker: AccountWorker | None = None,
+    ) -> tuple[Any, Any]:
         """Backward-compatible wrapper for kp{kp_id}."""
-        return await self._send_source_id_and_get_media(f"kp{int(kp_id)}")
+        return await self._send_source_id_and_get_media(f"kp{int(kp_id)}", worker=worker)
 
-    async def _send_inline_and_get_media(self, inline_res: Any) -> tuple[Any, Any]:
+    async def _send_inline_and_get_media(
+        self,
+        inline_res: Any,
+        *,
+        worker: AccountWorker | None = None,
+    ) -> tuple[Any, Any]:
         """Click inline result inside SOURCE_BOT DM and return (media_message, chat_peer)."""
-        source_entity = await self._get_source_entity()
-        before_id = await self._ensure_dm_started(source_entity)
+        w = worker or self._get_default_worker()
+        source_entity, _ = await self._get_source_entity(w, self.source_bot)
+        before_id = await self._ensure_dm_started(source_entity, worker=w, bot_name=self.source_bot)
+        if before_id == 0:
+            latest_ev_id = max((m.id for m in w.recent_events if m is not None), default=0)
+            if latest_ev_id:
+                before_id = latest_ev_id
+            else:
+                latest_now = await self._call_with_flood_wait(
+                    lambda: w.client.get_messages(source_entity, limit=1)
+                )
+                before_id = latest_now[0].id if latest_now else 0
 
+        w.update_event.clear()
         sent = await self._call_with_flood_wait(lambda: inline_res.click(source_entity))
-        await self._sleep_interruptible(STEP_DELAY_SECONDS)
 
         sent_msg = None
         if hasattr(sent, "id") and hasattr(sent, "media"):
@@ -2184,14 +2483,14 @@ class GrabberManager:
             return sent_msg, source_entity
 
         video_msg, latest_incoming = await self._wait_for_incoming_reply(
-            source_entity, after_id=before_id, timeout_polls=6
+            source_entity, after_id=before_id, timeout_seconds=12.0, worker=w
         )
         if video_msg is not None:
             return video_msg, source_entity
 
         if sent_msg is not None:
             fresh_sent = await self._call_with_flood_wait(
-                lambda mid=sent_msg.id: self.user_client.get_messages(source_entity, ids=mid)
+                lambda mid=sent_msg.id: w.client.get_messages(source_entity, ids=mid)
             )
             if fresh_sent:
                 sent_msg = fresh_sent
@@ -2203,16 +2502,13 @@ class GrabberManager:
                 continue
             payload = self._extract_start_payload(candidate)
             if payload:
-                latest_now = await self._call_with_flood_wait(
-                    lambda: self.user_client.get_messages(source_entity, limit=1)
+                w.update_event.clear()
+                start_msg = await self._call_with_flood_wait(
+                    lambda p=payload: w.client.send_message(source_entity, f"/start {p}")
                 )
-                start_after_id = latest_now[0].id if latest_now else before_id
-                await self._call_with_flood_wait(
-                    lambda p=payload: self.user_client.send_message(source_entity, f"/start {p}")
-                )
-                await self._sleep_interruptible(STEP_DELAY_SECONDS)
+                start_after_id = getattr(start_msg, "id", 0) or before_id
                 video_msg, latest_incoming = await self._wait_for_incoming_reply(
-                    source_entity, after_id=start_after_id, timeout_polls=6
+                    source_entity, after_id=start_after_id, timeout_seconds=12.0, worker=w
                 )
                 if video_msg is not None:
                     return video_msg, source_entity
@@ -2221,17 +2517,17 @@ class GrabberManager:
             if candidate is None:
                 continue
             if _is_bot_check_message(candidate):
-                raise BotCheckRequiredError(message=candidate, chat_peer=source_entity)
+                raise BotCheckRequiredError(message=candidate, chat_peer=source_entity, worker=w)
             watch_btn = _find_button(candidate, _is_watch_button)
             if watch_btn:
                 r_idx, c_idx, _ = watch_btn
                 clicked_msg = await self._click_and_wait_update(
-                    candidate, r_idx, c_idx, chat_peer=source_entity
+                    candidate, r_idx, c_idx, chat_peer=source_entity, worker=w
                 )
                 if _has_video_media(clicked_msg):
                     return clicked_msg, source_entity
                 if _is_bot_check_message(clicked_msg):
-                    raise BotCheckRequiredError(message=clicked_msg, chat_peer=source_entity)
+                    raise BotCheckRequiredError(message=clicked_msg, chat_peer=source_entity, worker=w)
 
         reply_hint = ""
         for candidate in (latest_incoming, sent_msg):
@@ -2247,52 +2543,108 @@ class GrabberManager:
         row_idx: int,
         col_idx: int,
         chat_peer: Any,
+        *,
+        worker: AccountWorker | None = None,
     ) -> Any:
+        w = worker or self._get_default_worker()
         prev_sig = _msg_signature(msg)
-        latest_before = await self._call_with_flood_wait(
-            lambda: self.user_client.get_messages(chat_peer, limit=1)
+        last_id_before = max(
+            [msg.id] + [m.id for m in w.recent_events if m is not None and not getattr(m, "out", False)]
         )
-        last_id_before = latest_before[0].id if latest_before else msg.id
 
+        w.update_event.clear()
         try:
             await self._call_with_flood_wait(lambda: msg.click(row_idx, col_idx))
         except MessageNotModifiedError:
             pass
 
-        await self._sleep_interruptible(STEP_DELAY_SECONDS)
-
-        for _ in range(5):
-            recent = await self._call_with_flood_wait(
-                lambda: self.user_client.get_messages(chat_peer, limit=8)
+        def _check_buffer(msgs: list[Any]) -> Any | None:
+            incoming = sorted(
+                [
+                    m for m in msgs
+                    if m is not None and m.id > last_id_before and not getattr(m, "out", False)
+                ],
+                key=lambda m: m.id,
+                reverse=True,
             )
-            incoming = [
-                m for m in (recent or [])
-                if m is not None and m.id > last_id_before and not getattr(m, "out", False)
-            ]
             if incoming:
                 for m in incoming:
                     if _has_video_media(m):
                         return m
                 for m in incoming:
                     if _is_bot_check_message(m):
-                        raise BotCheckRequiredError(message=m, chat_peer=chat_peer)
+                        raise BotCheckRequiredError(message=m, chat_peer=chat_peer, worker=w)
                 for m in incoming:
                     if _buttons_snapshot(m):
                         return m
                 return incoming[0]
 
-            fresh = await self._call_with_flood_wait(
-                lambda mid=msg.id: self.user_client.get_messages(chat_peer, ids=mid)
-            )
-            if fresh and _msg_signature(fresh) != prev_sig:
-                if _is_bot_check_message(fresh):
-                    raise BotCheckRequiredError(message=fresh, chat_peer=chat_peer)
-                return fresh
+            for m in reversed(msgs):
+                if m is not None and m.id == msg.id and _msg_signature(m) != prev_sig:
+                    if _is_bot_check_message(m):
+                        raise BotCheckRequiredError(message=m, chat_peer=chat_peer, worker=w)
+                    return m
+            return None
 
-            await self._sleep_interruptible(2.0)
+        deadline = time.monotonic() + 11.0
+        last_poll_ts = 0.0
+        while True:
+            if self.stop_event.is_set():
+                raise GrabCancelled()
+
+            hit = _check_buffer(list(w.recent_events))
+            if hit is not None:
+                await self._sleep_interruptible(EPISODE_DELAY_SECONDS)
+                return hit
+
+            now = time.monotonic()
+            if now >= deadline:
+                break
+
+            if (now - last_poll_ts) >= 3.5:
+                last_poll_ts = now
+                recent = await self._call_with_flood_wait(
+                    lambda: w.client.get_messages(chat_peer, limit=8)
+                )
+                hit = _check_buffer(list(recent or []))
+                if hit is not None:
+                    await self._sleep_interruptible(EPISODE_DELAY_SECONDS)
+                    return hit
+                fresh = await self._call_with_flood_wait(
+                    lambda mid=msg.id: w.client.get_messages(chat_peer, ids=mid)
+                )
+                if fresh and _msg_signature(fresh) != prev_sig:
+                    if _is_bot_check_message(fresh):
+                        raise BotCheckRequiredError(message=fresh, chat_peer=chat_peer, worker=w)
+                    await self._sleep_interruptible(EPISODE_DELAY_SECONDS)
+                    return fresh
+
+            w.update_event.clear()
+            hit = _check_buffer(list(w.recent_events))
+            if hit is not None:
+                await self._sleep_interruptible(EPISODE_DELAY_SECONDS)
+                return hit
+
+            wait_slice = min(1.5, max(0.1, deadline - time.monotonic()))
+            stop_task = asyncio.create_task(self.stop_event.wait())
+            upd_task = asyncio.create_task(w.update_event.wait())
+            try:
+                done_tasks, pending = await asyncio.wait(
+                    {stop_task, upd_task},
+                    timeout=wait_slice,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                for p in pending:
+                    p.cancel()
+                if stop_task in done_tasks and self.stop_event.is_set():
+                    raise GrabCancelled()
+            except asyncio.CancelledError:
+                stop_task.cancel()
+                upd_task.cancel()
+                raise
 
         fresh = await self._call_with_flood_wait(
-            lambda mid=msg.id: self.user_client.get_messages(chat_peer, ids=mid)
+            lambda mid=msg.id: w.client.get_messages(chat_peer, ids=mid)
         )
         return fresh or msg
 
@@ -2308,10 +2660,13 @@ class GrabberManager:
         imdb_id: str | None = None,
         poster_url: str = "",
         category: str = "Фильм",
+        worker: AccountWorker | None = None,
+        save_catalog_now: bool = True,
     ) -> tuple[int, str, str]:
         if not _has_video_media(msg):
             raise RuntimeError("Сообщение не содержит видео/документ для выгрузки.")
 
+        w = worker or self._get_default_worker()
         clean_imdb = parse_imdb_id(imdb_id)
         target_storage = self._active_storage()
         target_chat = self._active_chat()
@@ -2332,7 +2687,7 @@ class GrabberManager:
 
         try:
             try:
-                bin_msg = await _send_via_client(self.user_client, msg.media, topic_id)
+                bin_msg = await _send_via_client(w.client, msg.media, topic_id)
             except Exception as send_err:
                 if target_storage == "forum" and topic_id and any(
                     tok in str(send_err).upper() for tok in ("TOPIC", "REPLY", "MESSAGE_ID_INVALID")
@@ -2341,7 +2696,7 @@ class GrabberManager:
                         self.invalidate_topic(topic_name)
                     if self.ensure_topic is not None:
                         topic_id = await self.ensure_topic(topic_name)
-                    bin_msg = await _send_via_client(self.user_client, msg.media, topic_id)
+                    bin_msg = await _send_via_client(w.client, msg.media, topic_id)
                 else:
                     raise
         except (
@@ -2351,7 +2706,7 @@ class GrabberManager:
             UserNotParticipantError,
         ) as perm_err:
             logger.info(
-                f"user_client cannot post directly to {target_storage.upper()} ({perm_err}); "
+                f"{w.label} cannot post directly to {target_storage.upper()} ({perm_err}); "
                 f"relaying via main bot @{self._bot_username}"
             )
             bin_msg = await self._relay_to_bin_via_bot(
@@ -2360,21 +2715,34 @@ class GrabberManager:
                 target_chat=target_chat,
                 topic_name=topic_name if target_storage == "forum" else None,
                 topic_id=topic_id,
+                worker=w,
             )
 
         msg_id = bin_msg.id
         code_id = f"{target_prefix}{msg_id}"
         stream_url = self._build_stream_url(target_storage, msg_id)
         _, file_size, _ = self.get_file_info(bin_msg)
-        self.upsert_catalog(
-            msg_id,
-            display_title,
-            self.human_readable_size(file_size),
-            kp_id=kp_id,
-            imdb_id=clean_imdb,
-            poster_url=poster_url,
-            storage=target_storage,
-        )
+        if self.save_catalog_fn is not None:
+            self.upsert_catalog(
+                msg_id,
+                display_title,
+                self.human_readable_size(file_size),
+                kp_id=kp_id,
+                imdb_id=clean_imdb,
+                poster_url=poster_url,
+                storage=target_storage,
+                save_now=save_catalog_now,
+            )
+        else:
+            self.upsert_catalog(
+                msg_id,
+                display_title,
+                self.human_readable_size(file_size),
+                kp_id=kp_id,
+                imdb_id=clean_imdb,
+                poster_url=poster_url,
+                storage=target_storage,
+            )
 
         caption_lines = [
             f"🎬 <b>{escaped_title}</b>",
@@ -2417,17 +2785,20 @@ class GrabberManager:
         target_chat: int | None = None,
         topic_name: str | None = None,
         topic_id: int | None = None,
+        worker: AccountWorker | None = None,
     ) -> Any:
         if not self._bot_username:
             raise RuntimeError("Main bot username is unknown; cannot relay media to storage.")
 
+        w = worker or self._get_default_worker()
         dest_chat = target_chat or self._active_chat()
         async with self._relay_lock:
             loop = asyncio.get_running_loop()
             self._relay_future = loop.create_future()
+            self._relay_sender_id = w.self_id
             try:
                 await self._call_with_flood_wait(
-                    lambda: self.user_client.send_file(
+                    lambda: w.client.send_file(
                         self._bot_username,
                         file=msg.media,
                         caption=display_title,
@@ -2436,6 +2807,7 @@ class GrabberManager:
                 relayed_msg = await asyncio.wait_for(self._relay_future, timeout=45.0)
             finally:
                 self._relay_future = None
+                self._relay_sender_id = None
 
         kwargs: dict[str, Any] = {"file": relayed_msg.media, "caption": f"🎬 {display_title}"}
         if topic_id:
@@ -2580,7 +2952,9 @@ class GrabberManager:
         chat_peer: Any,
         send_report: bool = True,
         on_demand: bool = False,
+        worker: AccountWorker | None = None,
     ) -> dict[str, Any]:
+        w = worker or self._get_default_worker()
         if not _has_video_media(first_msg):
             raise RuntimeError(f"Бот @{self.source_bot} не выдал видеофайл для «{title}».")
 
@@ -2613,62 +2987,154 @@ class GrabberManager:
             if (has_fwd or has_season_btn)
             else title
         )
-        first_msg_id, first_url, first_code_id = await self._forward_media_to_bin(
-            msg,
-            first_display,
-            kp_id=kp_id,
-            imdb_id=clean_imdb,
-            poster_url=poster_url,
-            category=category,
-        )
 
-        # Publish poster photo + kp_id/imdb_id to FORUM_GROUP (Постеры) / BIN_CHANNEL and PUBLIC_CHANNEL once per title
-        await self._publish_poster_to_channels(
-            title=title,
-            category=category,
-            kp_id=kp_id,
-            imdb_id=clean_imdb,
-            poster_url=poster_url,
-            poster_bytes=poster_bytes,
-            first_code_id=first_code_id,
-        )
+        ep_counter = 0
+        try:
+            ep_counter += 1
+            first_msg_id, first_url, first_code_id = await self._forward_media_to_bin(
+                msg,
+                first_display,
+                kp_id=kp_id,
+                imdb_id=clean_imdb,
+                poster_url=poster_url,
+                category=category,
+                worker=w,
+                save_catalog_now=False,
+            )
 
-        seasons_map.setdefault(current_season, []).append({"number": episode_num, "url": first_url})
+            # Publish poster photo + kp_id/imdb_id to FORUM_GROUP (Постеры) / BIN_CHANNEL and PUBLIC_CHANNEL once per title
+            await self._publish_poster_to_channels(
+                title=title,
+                category=category,
+                kp_id=kp_id,
+                imdb_id=clean_imdb,
+                poster_url=poster_url,
+                poster_bytes=poster_bytes,
+                first_code_id=first_code_id,
+            )
 
-        if on_demand and (has_fwd or has_season_btn):
-            seasons_data = [
-                {"season": s_num, "episodes": eps}
-                for s_num, eps in sorted(seasons_map.items())
-            ]
-            record: dict[str, Any] = {
-                "title": title,
-                "type": category,
-                "poster": poster_url,
-                "seasons": seasons_data,
-            }
-            if kp_id:
-                record["kp_id"] = int(kp_id)
-            if clean_imdb:
-                record["imdb_id"] = clean_imdb
-            if year:
-                record["year"] = int(year)
-            self._append_to_export_file(record)
-            return {"status": "ok", "record": record}
+            seasons_map.setdefault(current_season, []).append({"number": episode_num, "url": first_url})
 
-        while True:
-            if self.stop_event.is_set():
-                raise GrabCancelled()
+            if on_demand and (has_fwd or has_season_btn):
+                seasons_data = [
+                    {"season": s_num, "episodes": eps}
+                    for s_num, eps in sorted(seasons_map.items())
+                ]
+                record: dict[str, Any] = {
+                    "title": title,
+                    "type": category,
+                    "poster": poster_url,
+                    "seasons": seasons_data,
+                }
+                if kp_id:
+                    record["kp_id"] = int(kp_id)
+                if clean_imdb:
+                    record["imdb_id"] = clean_imdb
+                if year:
+                    record["year"] = int(year)
+                async with self._state_lock:
+                    self._append_to_export_file(record)
+                return {"status": "ok", "record": record}
 
             while True:
                 if self.stop_event.is_set():
                     raise GrabCancelled()
 
-                fwd_btn = _find_button(msg, _is_forward_button)
-                if not fwd_btn:
+                while True:
+                    if self.stop_event.is_set():
+                        raise GrabCancelled()
+
+                    fwd_btn = _find_button(msg, _is_forward_button)
+                    if not fwd_btn:
+                        break
+
+                    r_idx, c_idx, _ = fwd_btn
+                    msg = await self._click_and_wait_update(
+                        msg, r_idx, c_idx, chat_peer=chat_peer, worker=w
+                    )
+
+                    if not _has_video_media(msg):
+                        break
+
+                    doc_id = _get_doc_id(msg)
+                    if doc_id is not None and doc_id in seen_doc_ids:
+                        break
+                    if doc_id is not None:
+                        seen_doc_ids.add(doc_id)
+
+                    parsed_s, parsed_e = _extract_season_episode(msg)
+                    if parsed_s is not None and parsed_s != current_season:
+                        current_season = parsed_s
+                        episode_num = parsed_e if parsed_e is not None else 1
+                    elif parsed_e is not None:
+                        episode_num = parsed_e
+                    else:
+                        episode_num += 1
+
+                    ep_counter += 1
+                    ep_display = f"{title} — {current_season} сезон {episode_num} серия"
+                    _, ep_url, _ = await self._forward_media_to_bin(
+                        msg,
+                        ep_display,
+                        kp_id=kp_id,
+                        imdb_id=clean_imdb,
+                        poster_url=poster_url,
+                        category=category,
+                        worker=w,
+                        save_catalog_now=(ep_counter % 20 == 0),
+                    )
+                    seasons_map.setdefault(current_season, []).append({"number": episode_num, "url": ep_url})
+
+                season_menu_btn = _find_button(msg, _is_season_menu_button)
+                if not season_menu_btn:
                     break
 
-                r_idx, c_idx, _ = fwd_btn
-                msg = await self._click_and_wait_update(msg, r_idx, c_idx, chat_peer=chat_peer)
+                r_idx, c_idx, _ = season_menu_btn
+                menu_msg = await self._click_and_wait_update(
+                    msg, r_idx, c_idx, chat_peer=chat_peer, worker=w
+                )
+
+                next_season = max(seasons_map.keys(), default=current_season) + 1
+                has_explicit_seasons = _find_button(menu_msg, _is_numbered_season_button) is not None
+                nested_season_btn = (
+                    None
+                    if has_explicit_seasons
+                    else _find_button(
+                        menu_msg,
+                        lambda t: ("сезон" in t.lower()) and not _is_numbered_season_button(t),
+                    )
+                )
+                if nested_season_btn and not _find_button(
+                    menu_msg,
+                    lambda t, ns=next_season: _is_target_season_button(t, ns) and not t.strip().isdigit(),
+                ):
+                    nr, nc, _ = nested_season_btn
+                    menu_msg = await self._click_and_wait_update(
+                        menu_msg, nr, nc, chat_peer=chat_peer, worker=w
+                    )
+
+                next_season_btn = _find_button(
+                    menu_msg,
+                    lambda t, ns=next_season: _is_target_season_button(t, ns),
+                )
+                if not next_season_btn:
+                    break
+
+                sr, sc, _ = next_season_btn
+                msg = await self._click_and_wait_update(
+                    menu_msg, sr, sc, chat_peer=chat_peer, worker=w
+                )
+
+                first_ep_btn = _find_button(msg, _is_first_episode_button)
+                if first_ep_btn and (
+                    _find_button(msg, _is_forward_button) is None
+                    or not _has_video_media(msg)
+                    or _get_doc_id(msg) in seen_doc_ids
+                ):
+                    er, ec, _ = first_ep_btn
+                    msg = await self._click_and_wait_update(
+                        msg, er, ec, chat_peer=chat_peer, worker=w
+                    )
 
                 if not _has_video_media(msg):
                     break
@@ -2680,14 +3146,9 @@ class GrabberManager:
                     seen_doc_ids.add(doc_id)
 
                 parsed_s, parsed_e = _extract_season_episode(msg)
-                if parsed_s is not None and parsed_s != current_season:
-                    current_season = parsed_s
-                    episode_num = parsed_e if parsed_e is not None else 1
-                elif parsed_e is not None:
-                    episode_num = parsed_e
-                else:
-                    episode_num += 1
-
+                current_season = parsed_s if parsed_s is not None else next_season
+                episode_num = parsed_e if parsed_e is not None else 1
+                ep_counter += 1
                 ep_display = f"{title} — {current_season} сезон {episode_num} серия"
                 _, ep_url, _ = await self._forward_media_to_bin(
                     msg,
@@ -2696,77 +3157,20 @@ class GrabberManager:
                     imdb_id=clean_imdb,
                     poster_url=poster_url,
                     category=category,
+                    worker=w,
+                    save_catalog_now=(ep_counter % 20 == 0),
                 )
                 seasons_map.setdefault(current_season, []).append({"number": episode_num, "url": ep_url})
 
-            season_menu_btn = _find_button(msg, _is_season_menu_button)
-            if not season_menu_btn:
-                break
-
-            r_idx, c_idx, _ = season_menu_btn
-            menu_msg = await self._click_and_wait_update(msg, r_idx, c_idx, chat_peer=chat_peer)
-
-            next_season = max(seasons_map.keys(), default=current_season) + 1
-            has_explicit_seasons = _find_button(menu_msg, _is_numbered_season_button) is not None
-            nested_season_btn = (
-                None
-                if has_explicit_seasons
-                else _find_button(
-                    menu_msg,
-                    lambda t: ("сезон" in t.lower()) and not _is_numbered_season_button(t),
-                )
-            )
-            if nested_season_btn and not _find_button(
-                menu_msg,
-                lambda t, ns=next_season: _is_target_season_button(t, ns) and not t.strip().isdigit(),
-            ):
-                nr, nc, _ = nested_season_btn
-                menu_msg = await self._click_and_wait_update(menu_msg, nr, nc, chat_peer=chat_peer)
-
-            next_season_btn = _find_button(
-                menu_msg,
-                lambda t, ns=next_season: _is_target_season_button(t, ns),
-            )
-            if not next_season_btn:
-                break
-
-            sr, sc, _ = next_season_btn
-            msg = await self._click_and_wait_update(menu_msg, sr, sc, chat_peer=chat_peer)
-
-            first_ep_btn = _find_button(msg, _is_first_episode_button)
-            if first_ep_btn and (
-                _find_button(msg, _is_forward_button) is None
-                or not _has_video_media(msg)
-                or _get_doc_id(msg) in seen_doc_ids
-            ):
-                er, ec, _ = first_ep_btn
-                msg = await self._click_and_wait_update(msg, er, ec, chat_peer=chat_peer)
-
-            if not _has_video_media(msg):
-                break
-
-            doc_id = _get_doc_id(msg)
-            if doc_id is not None and doc_id in seen_doc_ids:
-                break
-            if doc_id is not None:
-                seen_doc_ids.add(doc_id)
-
-            parsed_s, parsed_e = _extract_season_episode(msg)
-            current_season = parsed_s if parsed_s is not None else next_season
-            episode_num = parsed_e if parsed_e is not None else 1
-            ep_display = f"{title} — {current_season} сезон {episode_num} серия"
-            _, ep_url, _ = await self._forward_media_to_bin(
-                msg,
-                ep_display,
-                kp_id=kp_id,
-                imdb_id=clean_imdb,
-                poster_url=poster_url,
-                category=category,
-            )
-            seasons_map.setdefault(current_season, []).append({"number": episode_num, "url": ep_url})
-
-            if current_season >= 50:
-                break
+                if current_season >= 50:
+                    break
+        finally:
+            if ep_counter > 0 and self.save_catalog_fn is not None:
+                async with self._state_lock:
+                    try:
+                        self.save_catalog_fn()
+                    except Exception as save_err:
+                        logger.warning(f"Failed saving catalog batch: {save_err}")
 
         seasons_data = [
             {"season": s_num, "episodes": eps}
@@ -2776,7 +3180,7 @@ class GrabberManager:
         if category == "Фильм" and (len(seasons_data) > 1 or total_eps > 1):
             category = "Сериал"
 
-        record: dict[str, Any] = {
+        record = {
             "title": title,
             "type": category,
             "poster": poster_url,
@@ -2789,14 +3193,16 @@ class GrabberManager:
         if year:
             record["year"] = int(year)
 
-        self.mark_grabbed(
-            query=query_text,
-            title=title,
-            media_type=category,
-            kp_id=kp_id,
-            imdb_id=clean_imdb,
-        )
-        self._append_to_export_file(record)
+        async with self._state_lock:
+            self.mark_grabbed(
+                query=query_text,
+                title=title,
+                media_type=category,
+                kp_id=kp_id,
+                imdb_id=clean_imdb,
+            )
+            self._append_to_export_file(record)
+
         if self.on_media_upserted is not None:
             try:
                 await self.on_media_upserted(record)
@@ -2807,8 +3213,20 @@ class GrabberManager:
         return {"status": "ok", "record": record}
 
     # ------------------------------------------------------------------
-    # Mode A: Kinopoisk / IMDb Metadata + Direct kp{id} / tt{id}
+    # Mode A: Kinopoisk / IMDb / TMDB Metadata + Direct kp{id} / tt{id}
     # ------------------------------------------------------------------
+    @staticmethod
+    def _tmdb_category(tmdb_meta: TmdbMedia) -> str:
+        genres_low = " ".join(tmdb_meta.genres or []).lower()
+        countries_low = " ".join(tmdb_meta.countries or []).lower()
+        is_anim = ("мульт" in genres_low) or ("animation" in genres_low)
+        is_jp = any(k in countries_low for k in ("япон", "japan")) or countries_low.strip() == "jp"
+        if is_anim and (is_jp or "аниме" in genres_low or "anime" in genres_low):
+            return "Аниме"
+        if is_anim:
+            return "Мультфильм"
+        return "Сериал" if tmdb_meta.media_type == "tv" else "Фильм"
+
     async def _resolve_imdb_for_kp(self, kp_meta: KinopoiskMedia) -> str | None:
         if self.tmdb:
             cached = self.tmdb.lookup_cached(
@@ -2862,15 +3280,18 @@ class GrabberManager:
         notify_duplicate: bool = True,
         send_report: bool = True,
         on_demand: bool = False,
+        worker: AccountWorker | None = None,
     ) -> dict[str, Any]:
+        w = worker or self._get_default_worker()
         title = kp_meta.display_title()
         if not on_demand and await self.is_in_channel(query=query_text, title=title, kp_id=kp_meta.kp_id):
-            existing_rec = await self.get_existing_export_record(
-                query=query_text,
-                title=title,
-                kp_id=kp_meta.kp_id,
-                kp_meta=kp_meta,
-            )
+            async with self._state_lock:
+                existing_rec = await self.get_existing_export_record(
+                    query=query_text,
+                    title=title,
+                    kp_id=kp_meta.kp_id,
+                    kp_meta=kp_meta,
+                )
             if notify_duplicate:
                 suffix = " (добавлен в файл)" if existing_rec else ""
                 await self._notify_admin(
@@ -2902,7 +3323,7 @@ class GrabberManager:
                 resolved_imdb = om_cached.imdb_id
 
         try:
-            msg, chat_peer = await self._send_kp_id_and_get_media(kp_meta.kp_id)
+            msg, chat_peer = await self._send_kp_id_and_get_media(kp_meta.kp_id, worker=w)
         except SourceNotFoundError:
             # Automatically fall back to IMDb tt-ID if SOURCE_BOT doesn't know kp{id}
             if not resolved_imdb:
@@ -2911,14 +3332,14 @@ class GrabberManager:
                 logger.info(
                     f"kp{kp_meta.kp_id} not found in @{self.source_bot}, trying IMDb ID {resolved_imdb}"
                 )
-                msg, chat_peer = await self._send_source_id_and_get_media(resolved_imdb)
+                msg, chat_peer = await self._send_source_id_and_get_media(resolved_imdb, worker=w)
             else:
                 raise
 
         poster_url = kp_meta.poster_url
         poster_bytes = await self._download_url_bytes(poster_url) if poster_url else None
         if not poster_url:
-            thumb_bytes, fallback_url = await self._extract_thumb_bytes(None, sent_msg=msg)
+            thumb_bytes, fallback_url = await self._extract_thumb_bytes(None, sent_msg=msg, worker=w)
             poster_bytes = thumb_bytes
             poster_url = await self._upload_to_imgbb(thumb_bytes, fallback_url)
 
@@ -2935,6 +3356,7 @@ class GrabberManager:
             chat_peer=chat_peer,
             send_report=send_report,
             on_demand=on_demand,
+            worker=w,
         )
 
     def resolve_kp_target(
@@ -3076,7 +3498,9 @@ class GrabberManager:
         notify_duplicate: bool = True,
         send_report: bool = True,
         on_demand: bool = False,
+        worker: AccountWorker | None = None,
     ) -> dict[str, Any]:
+        w = worker or self._get_default_worker()
         iid = parse_imdb_id(imdb_id)
         if not iid:
             raise SourceNotFoundError(f"Некорректный IMDb ID: {imdb_id}")
@@ -3118,18 +3542,20 @@ class GrabberManager:
         title = kp_meta.display_title() if kp_meta else (f"{base_title} ({year})" if year and f"({year})" not in base_title else base_title)
         category = (
             (kp_meta.category if kp_meta and kp_meta.category else "")
-            or ("Сериал" if ((tmdb_meta and tmdb_meta.media_type == "tv") or (omdb_meta and omdb_meta.media_type == "series")) else "Фильм")
+            or (self._tmdb_category(tmdb_meta) if tmdb_meta else "")
+            or ("Сериал" if (omdb_meta and omdb_meta.media_type == "series") else "Фильм")
         )
         kp_id_val = kp_meta.kp_id if kp_meta else None
 
         if not on_demand and await self.is_in_channel(query=query_text, title=title, kp_id=kp_id_val, imdb_id=iid):
-            existing_rec = await self.get_existing_export_record(
-                query=query_text,
-                title=title,
-                kp_id=kp_id_val,
-                imdb_id=iid,
-                kp_meta=kp_meta,
-            )
+            async with self._state_lock:
+                existing_rec = await self.get_existing_export_record(
+                    query=query_text,
+                    title=title,
+                    kp_id=kp_id_val,
+                    imdb_id=iid,
+                    kp_meta=kp_meta,
+                )
             if notify_duplicate:
                 suffix = " (добавлен в файл)" if existing_rec else ""
                 await self._notify_admin(
@@ -3139,13 +3565,17 @@ class GrabberManager:
             return {"status": "duplicate", "title": title, "record": existing_rec}
 
         try:
-            msg, chat_peer = await self._send_source_id_and_get_media(iid)
+            msg, chat_peer = await self._send_source_id_and_get_media(iid, worker=w)
         except SourceNotFoundError:
             if kp_id_val:
                 logger.info(f"{iid} not found directly in @{self.source_bot}, trying kp{kp_id_val}")
-                msg, chat_peer = await self._send_kp_id_and_get_media(kp_id_val)
+                msg, chat_peer = await self._send_kp_id_and_get_media(kp_id_val, worker=w)
             else:
-                raise
+                search_title = (kp_meta.title if kp_meta and kp_meta.title else "") or (tmdb_meta.title if tmdb_meta and tmdb_meta.title else "")
+                matched = await self._query_inline_filtered(search_title, limit=1, worker=w) if search_title else []
+                if not matched:
+                    raise
+                msg, chat_peer = await self._send_inline_and_get_media(matched[0], worker=w)
 
         poster_url = (
             (kp_meta.poster_url if kp_meta and kp_meta.poster_url else "")
@@ -3154,7 +3584,7 @@ class GrabberManager:
         )
         poster_bytes = await self._download_url_bytes(poster_url) if poster_url else None
         if not poster_url:
-            thumb_bytes, fallback_url = await self._extract_thumb_bytes(None, sent_msg=msg)
+            thumb_bytes, fallback_url = await self._extract_thumb_bytes(None, sent_msg=msg, worker=w)
             poster_bytes = thumb_bytes
             poster_url = await self._upload_to_imgbb(thumb_bytes, fallback_url)
 
@@ -3171,6 +3601,128 @@ class GrabberManager:
             chat_peer=chat_peer,
             send_report=send_report,
             on_demand=on_demand,
+            worker=w,
+        )
+
+    async def _process_tmdb_media(
+        self,
+        *,
+        query_text: str,
+        tmdb_meta: TmdbMedia,
+        notify_duplicate: bool = True,
+        send_report: bool = True,
+        on_demand: bool = False,
+        worker: AccountWorker | None = None,
+    ) -> dict[str, Any]:
+        w = worker or self._get_default_worker()
+        clean_imdb = parse_imdb_id(tmdb_meta.imdb_id or "")
+        title = tmdb_meta.display_title() or query_text
+        category = self._tmdb_category(tmdb_meta)
+
+        kp_meta: KinopoiskMedia | None = None
+        if self.kinopoisk and self.kinopoisk.is_configured() and tmdb_meta.title:
+            try:
+                kp_meta = self.kinopoisk._cache_get(0)  # no-op check skipped below
+            except Exception:
+                kp_meta = None
+
+        kp_id_val: int | None = None
+        if not on_demand and await self.is_in_channel(
+            query=query_text,
+            title=title,
+            kp_id=kp_id_val,
+            imdb_id=clean_imdb,
+        ):
+            async with self._state_lock:
+                existing_rec = await self.get_existing_export_record(
+                    query=query_text,
+                    title=title,
+                    kp_id=kp_id_val,
+                    imdb_id=clean_imdb,
+                )
+            if notify_duplicate:
+                suffix = " (добавлен в файл)" if existing_rec else ""
+                await self._notify_admin(
+                    f"⏭ Пропущено{suffix} — уже есть в канале: <b>{html.escape(title)}</b>",
+                    parse_mode="html",
+                )
+            return {"status": "duplicate", "title": title, "record": existing_rec}
+
+        msg: Any = None
+        chat_peer: Any = None
+        last_err: Exception | None = None
+
+        if clean_imdb:
+            try:
+                msg, chat_peer = await self._send_source_id_and_get_media(clean_imdb, worker=w)
+            except SourceNotFoundError as nf:
+                last_err = nf
+
+        if msg is None and self.kinopoisk and self.kinopoisk.is_configured() and (tmdb_meta.title or tmdb_meta.original_title):
+            try:
+                kp_meta = await self.kinopoisk.search_by_keyword(tmdb_meta.title or tmdb_meta.original_title)
+                if kp_meta:
+                    kp_id_val = kp_meta.kp_id
+                    if not on_demand and await self.is_in_channel(title=title, kp_id=kp_id_val, imdb_id=clean_imdb):
+                        async with self._state_lock:
+                            existing_rec = await self.get_existing_export_record(
+                                query=query_text,
+                                title=title,
+                                kp_id=kp_id_val,
+                                imdb_id=clean_imdb,
+                                kp_meta=kp_meta,
+                            )
+                        return {"status": "duplicate", "title": title, "record": existing_rec}
+                    try:
+                        msg, chat_peer = await self._send_kp_id_and_get_media(kp_id_val, worker=w)
+                    except SourceNotFoundError as nf:
+                        last_err = nf
+            except Exception as kp_err:
+                logger.debug(f"TMDB->KP enrichment failed for '{title}': {kp_err}")
+
+        inline_used: Any = None
+        if msg is None:
+            inline_queries: list[str] = []
+            if tmdb_meta.title:
+                inline_queries.append(tmdb_meta.title)
+            if tmdb_meta.original_title and tmdb_meta.original_title.lower() != (tmdb_meta.title or "").lower():
+                inline_queries.append(tmdb_meta.original_title)
+            for iq in inline_queries:
+                matched = await self._query_inline_filtered(iq, limit=1, worker=w)
+                if matched:
+                    inline_used = matched[0]
+                    msg, chat_peer = await self._send_inline_and_get_media(inline_used, worker=w)
+                    break
+
+        if msg is None:
+            raise last_err or SourceNotFoundError(
+                f"Не найдено видео у @{self.source_bot} для «{title}» ({clean_imdb or f'tmdb{tmdb_meta.tmdb_id}'})."
+            )
+
+        poster_url = (
+            (tmdb_meta.poster_url or "")
+            or (kp_meta.poster_url if kp_meta and kp_meta.poster_url else "")
+        )
+        poster_bytes = await self._download_url_bytes(poster_url) if poster_url else None
+        if not poster_url:
+            thumb_bytes, fallback_url = await self._extract_thumb_bytes(inline_used, sent_msg=msg, worker=w)
+            poster_bytes = thumb_bytes
+            poster_url = await self._upload_to_imgbb(thumb_bytes, fallback_url)
+
+        return await self._scrape_all_episodes_and_report(
+            query_text=query_text,
+            title=title,
+            category=category,
+            poster_url=poster_url,
+            poster_bytes=poster_bytes,
+            kp_id=kp_id_val,
+            imdb_id=clean_imdb,
+            year=tmdb_meta.year,
+            first_msg=msg,
+            chat_peer=chat_peer,
+            send_report=send_report,
+            on_demand=on_demand,
+            worker=w,
         )
 
     def resolve_imdb_target(
@@ -3286,7 +3838,9 @@ class GrabberManager:
         kp_meta: KinopoiskMedia | None = None,
         notify_duplicate: bool = True,
         send_report: bool = False,
+        worker: AccountWorker | None = None,
     ) -> dict[str, Any]:
+        w = worker or self._get_default_worker()
         raw_title = getattr(inline_res, "title", None) or query_text
         title = kp_meta.display_title() if kp_meta else _clean_result_title(raw_title)
         description = (getattr(inline_res, "description", None) or "").strip()
@@ -3296,12 +3850,13 @@ class GrabberManager:
             title=title,
             kp_id=kp_meta.kp_id if kp_meta else None,
         ):
-            existing_rec = await self.get_existing_export_record(
-                query=query_text,
-                title=title,
-                kp_id=kp_meta.kp_id if kp_meta else None,
-                kp_meta=kp_meta,
-            )
+            async with self._state_lock:
+                existing_rec = await self.get_existing_export_record(
+                    query=query_text,
+                    title=title,
+                    kp_id=kp_meta.kp_id if kp_meta else None,
+                    kp_meta=kp_meta,
+                )
             if notify_duplicate:
                 suffix = " (добавлен в файл)" if existing_rec else ""
                 await self._notify_admin(
@@ -3310,13 +3865,13 @@ class GrabberManager:
                 )
             return {"status": "duplicate", "title": title, "record": existing_rec}
 
-        msg, chat_peer = await self._send_inline_and_get_media(inline_res)
+        msg, chat_peer = await self._send_inline_and_get_media(inline_res, worker=w)
 
         if kp_meta and kp_meta.poster_url:
             poster_url = kp_meta.poster_url
             poster_bytes = await self._download_url_bytes(poster_url)
         else:
-            thumb_bytes, fallback_url = await self._extract_thumb_bytes(inline_res, sent_msg=msg)
+            thumb_bytes, fallback_url = await self._extract_thumb_bytes(inline_res, sent_msg=msg, worker=w)
             poster_bytes = thumb_bytes
             poster_url = await self._upload_to_imgbb(thumb_bytes, fallback_url)
 
@@ -3339,6 +3894,7 @@ class GrabberManager:
             first_msg=msg,
             chat_peer=chat_peer,
             send_report=send_report,
+            worker=w,
         )
 
     # ------------------------------------------------------------------
@@ -3582,11 +4138,23 @@ class GrabberManager:
             return False, "⏳ Сейчас загружается видео по прямой ссылке `/stream/kp...`, повторите команду через пару секунд."
 
         self.stop_event.clear()
-        mode_name = "inline" if force_inline else ("kinopoisk+inline" if (self.kinopoisk and self.kinopoisk.is_configured()) else "inline")
+        workers = self._ready_workers()
+        if force_inline:
+            mode_name = "inline"
+        else:
+            sources: list[str] = []
+            if self.kinopoisk and self.kinopoisk.is_configured():
+                sources.append("Kinopoisk")
+            if self.tmdb and self.tmdb.is_configured():
+                sources.append("TMDB")
+            sources.append("inline")
+            mode_name = " + ".join(sources)
+
         self.current_task = asyncio.create_task(self._run_grab_list(titles, force_inline=force_inline))
+        bots_label = ", ".join(f"@{html.escape(b)}" for b in self.source_bots)
         return True, (
-            f"🚀 Запущен импорт <code>{len(titles)}</code> позиций ({mode_name}) "
-            f"из @{html.escape(self.source_bot)}."
+            f"🚀 Запущен импорт <code>{len(titles)}</code> позиций ({html.escape(mode_name)}) "
+            f"через <code>{len(workers)}</code> акк. из {bots_label}."
         )
 
     async def start_grab_all(self, query_text: str) -> tuple[bool, str]:
@@ -3599,18 +4167,43 @@ class GrabberManager:
             return False, "⏳ Сейчас загружается видео по прямой ссылке `/stream/kp...`, повторите команду через пару секунд."
 
         self.stop_event.clear()
+        workers = self._ready_workers()
         self.current_task = asyncio.create_task(self._run_grab_all(query_text))
         return True, (
-            f"🚀 Запущен массовый инлайн-импорт (до 10 результатов) по запросу "
+            f"🚀 Запущен массовый инлайн-импорт (до 10 результатов, акк.: <code>{len(workers)}</code>) по запросу "
             f"<code>{html.escape(query_text)}</code> из @{html.escape(self.source_bot)}."
         )
 
-    async def start_grab_top(self, preset: str = "popular", limit: int = 500) -> tuple[bool, str]:
+    async def start_grab_top(
+        self,
+        source: str = "auto",
+        preset: str = "popular",
+        limit: int = 500,
+    ) -> tuple[bool, str]:
         ok, err = await self._ensure_ready()
         if not ok:
             return False, err or "Ошибка инициализации."
-        if not self.kinopoisk or not self.kinopoisk.is_configured():
-            return False, "❌ Не задана переменная окружения `KINOPOISK_API_KEY` для `/grab_top`."
+
+        src = (source or "auto").strip().lower()
+        if src in ("kp", "kinopoisk"):
+            src = "kp"
+        elif src in ("tmdb",):
+            src = "tmdb"
+        elif src in ("both", "all", "multi"):
+            src = "both"
+        else:
+            src = "auto"
+
+        has_kp = bool(self.kinopoisk and self.kinopoisk.is_configured())
+        has_tmdb = bool(self.tmdb and self.tmdb.is_configured())
+
+        if src == "kp" and not has_kp:
+            return False, "❌ Не задана переменная `KINOPOISK_API_KEY`. Используйте `/grab_top tmdb ...` или добавьте ключ."
+        if src == "tmdb" and not has_tmdb:
+            return False, "❌ Не задана переменная `TMDB_API_KEY` для источника TMDB."
+        if src in ("auto", "both") and not has_kp and not has_tmdb:
+            return False, "❌ Для `/grab_top` нужен хотя бы один ключ: `KINOPOISK_API_KEY` или `TMDB_API_KEY`."
+
         if self.is_running():
             return False, "⚠️ Задача импорта уже выполняется. Используйте `/stop_grab` для остановки."
         if any(not t.done() for t in self._on_demand_tasks.values()):
@@ -3618,16 +4211,30 @@ class GrabberManager:
 
         limit = max(1, min(limit, 1000))
         self.stop_event.clear()
-        self.current_task = asyncio.create_task(self._run_grab_top(preset=preset, limit=limit))
+        workers = self._ready_workers()
+        if src == "auto":
+            src_label = "Кинопоиск + TMDB" if (has_kp and has_tmdb) else ("Кинопоиск" if has_kp else "TMDB")
+        elif src == "both":
+            src_label = "Кинопоиск + TMDB"
+        elif src == "tmdb":
+            src_label = "TMDB"
+        else:
+            src_label = "Кинопоиск"
+
+        self.current_task = asyncio.create_task(
+            self._run_grab_top(source=src, preset=preset, limit=limit)
+        )
         return True, (
-            f"🚀 Собираю подборку Кинопоиска (<code>{html.escape(preset)}</code>, "
-            f"цель: <code>{limit}</code> тайтлов — фильмы, сериалы со всеми сериями, мультики, аниме)..."
+            f"🚀 Собираю подборку <b>{html.escape(src_label)}</b> (<code>{html.escape(preset)}</code>, "
+            f"цель: <code>{limit}</code> тайтлов, акк.: <code>{len(workers)}</code>)..."
         )
 
     async def resume_from_captcha(self) -> str:
         if not self.is_running() or not self.waiting_for_captcha:
             return "ℹ️ Импорт сейчас не стоит на паузе из-за проверки."
         self.captcha_resume_event.set()
+        for w in self.workers:
+            w.captcha_resume_event.set()
         return "▶️ Возобновляю импорт и повторяю текущий тайтл..."
 
     def _build_bot_check_alert(
@@ -3637,8 +4244,9 @@ class GrabberManager:
         paused: bool,
         context: str = "",
     ) -> tuple[str, list[list]]:
+        acc_note = f" (аккаунт <code>{html.escape(err.worker.label)}</code>)" if err.worker else ""
         lines = [
-            f"🛡 <b>Бот @{html.escape(self.source_bot)} требует пройти проверку на бота!</b>",
+            f"🛡 <b>Бот @{html.escape(self.source_bot)} требует пройти проверку на бота{acc_note}!</b>",
         ]
         if context:
             lines.append(f"🎬 Запрос: <code>{html.escape(context)}</code>")
@@ -3658,11 +4266,17 @@ class GrabberManager:
 
         lines.append("")
         if paused:
+            active_others = sum(1 for w in self._ready_workers() if not w.waiting_for_captcha and w is not err.worker)
+            parallel_hint = (
+                f"\n⚡ Остальные <code>{active_others}</code> акк. продолжают выкачку без остановки."
+                if active_others > 0
+                else ""
+            )
             lines.append(
-                f"⏸ <b>Массовый импорт поставлен на паузу</b> "
-                f"(добавлено: <code>{self.progress.get('processed', 0)}/{self.progress.get('total', 0)}</code>).\n"
-                f"Откройте чат с @{html.escape(self.source_bot)} с клиентского аккаунта и пройдите проверку.\n"
-                f"После прохождения импорт продолжится автоматически, либо нажмите кнопку ниже (или отправьте /resume)."
+                f"⏸ <b>Аккаунт поставлен на паузу</b> "
+                f"(добавлено: <code>{self.progress.get('processed', 0)}/{self.progress.get('total', 0)}</code>).{parallel_hint}\n"
+                f"Откройте чат с @{html.escape(self.source_bot)} с нужного аккаунта и пройдите проверку.\n"
+                f"После прохождения этот аккаунт продолжит работу автоматически, либо нажмите кнопку ниже (/resume)."
             )
             buttons.append([Button.inline("✅ Проверка пройдена — продолжить", b"grab_resume")])
         else:
@@ -3681,10 +4295,12 @@ class GrabberManager:
         await self._notify_admin(alert_text, parse_mode="html", buttons=buttons or None)
 
     async def _handle_bot_check_pause(self, err: BotCheckRequiredError, *, context: str = "") -> None:
-        self.waiting_for_captcha = True
+        w = err.worker or self._get_default_worker()
+        w.waiting_for_captcha = True
+        w.captcha_resume_event.clear()
         self.captcha_resume_event.clear()
-        prev_current = self.progress.get("current", "")
-        self.progress["current"] = f"⏸ Ожидание проверки в @{self.source_bot} ({prev_current})"
+        prev_current = w.current_title or self.progress.get("current", "")
+        w.current_title = f"⏸ проверка @{self.source_bot}"
 
         alert_text, buttons = self._build_bot_check_alert(err, paused=True, context=context)
         await self._notify_admin(alert_text, parse_mode="html", buttons=buttons or None)
@@ -3699,13 +4315,13 @@ class GrabberManager:
             while True:
                 if self.stop_event.is_set():
                     raise GrabCancelled()
-                if self.captcha_resume_event.is_set():
+                if w.captcha_resume_event.is_set() or self.captcha_resume_event.is_set():
                     break
 
                 await asyncio.sleep(3.0)
                 if self.stop_event.is_set():
                     raise GrabCancelled()
-                if self.captcha_resume_event.is_set():
+                if w.captcha_resume_event.is_set() or self.captcha_resume_event.is_set():
                     break
 
                 poll_tick += 1
@@ -3714,8 +4330,8 @@ class GrabberManager:
 
                 try:
                     if chat_peer is None:
-                        chat_peer = await self._get_source_entity()
-                    recent = await self.user_client.get_messages(chat_peer, limit=4)
+                        chat_peer, _ = await self._get_source_entity(w)
+                    recent = await w.client.get_messages(chat_peer, limit=4)
                     if recent:
                         newest = recent[0]
                         if newest.id > captcha_msg_id and not getattr(newest, "out", False):
@@ -3726,23 +4342,27 @@ class GrabberManager:
                             else:
                                 break
                         elif captcha_msg_id:
+                            solved = False
                             for m in recent:
                                 if m.id == captcha_msg_id and captcha_sig is not None:
                                     if _msg_signature(m) != captcha_sig and not _is_bot_check_message(m):
-                                        return
+                                        solved = True
+                                        break
+                            if solved:
+                                break
                 except FloodWaitError as fw:
                     await self._sleep_interruptible(int(getattr(fw, "seconds", 5)) + 2)
                 except GrabCancelled:
                     raise
                 except Exception as poll_err:
-                    logger.debug(f"Captcha poll error: {poll_err}")
+                    logger.debug(f"Captcha poll error ({w.label}): {poll_err}")
         finally:
-            self.waiting_for_captcha = False
-            self.captcha_resume_event.clear()
-            self.progress["current"] = prev_current
+            w.waiting_for_captcha = False
+            w.captcha_resume_event.clear()
+            w.current_title = prev_current
 
         await self._notify_admin(
-            f"✅ <b>Проверка пройдена!</b> Продолжаю импорт (<code>{html.escape(context or prev_current)}</code>)...",
+            f"✅ <b>Проверка пройдена ({html.escape(w.label)})!</b> Продолжаю импорт (<code>{html.escape(context or prev_current)}</code>)...",
             parse_mode="html",
         )
 
@@ -3751,11 +4371,79 @@ class GrabberManager:
             return "ℹ️ Сейчас нет активной задачи импорта."
         self.stop_event.set()
         self.captcha_resume_event.set()
+        for w in self.workers:
+            w.captcha_resume_event.set()
         return "🛑 Останавливаю очередь импорта... Завершаю текущий шаг."
 
     # ------------------------------------------------------------------
-    # Background Queue Runners
+    # Multi-Account Worker Pool & Background Queue Runners
     # ------------------------------------------------------------------
+    def _claim_in_flight(self, keys: list[str]) -> list[str] | None:
+        clean_keys = [k for k in keys if k]
+        if any(k in self._in_flight_keys for k in clean_keys):
+            return None
+        for k in clean_keys:
+            self._in_flight_keys.add(k)
+        return clean_keys
+
+    def _release_in_flight(self, keys: list[str] | None) -> None:
+        if not keys:
+            return
+        for k in keys:
+            self._in_flight_keys.discard(k)
+
+    async def _run_worker_pool(
+        self,
+        items: list[Any],
+        process_item_fn: Callable[[int, Any, AccountWorker], Coroutine[Any, Any, bool]],
+        *,
+        target_limit: int | None = None,
+    ) -> None:
+        workers = self._ready_workers()
+        if not workers or not items:
+            return
+
+        queue: asyncio.Queue[tuple[int, Any]] = asyncio.Queue()
+        for idx, item in enumerate(items, start=1):
+            queue.put_nowait((idx, item))
+
+        active_workers = workers[: max(1, min(len(workers), len(items)))]
+
+        async def _worker_loop(w: AccountWorker) -> None:
+            w.current_title = ""
+            try:
+                while not self.stop_event.is_set():
+                    if target_limit is not None and self.progress.get("processed", 0) >= target_limit:
+                        break
+                    try:
+                        idx, item = queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        break
+
+                    hit_source = False
+                    try:
+                        hit_source = await process_item_fn(idx, item, w)
+                    finally:
+                        w.current_title = ""
+                        queue.task_done()
+
+                    if self.stop_event.is_set():
+                        break
+                    if target_limit is not None and self.progress.get("processed", 0) >= target_limit:
+                        break
+                    if hit_source and not queue.empty():
+                        await self._sleep_interruptible(STEP_DELAY_SECONDS)
+            except GrabCancelled:
+                raise
+            finally:
+                w.current_title = ""
+
+        self._in_flight_keys.clear()
+        try:
+            await asyncio.gather(*(_worker_loop(w) for w in active_workers))
+        finally:
+            self._in_flight_keys.clear()
+
     async def _run_grab_list(self, titles: list[str], *, force_inline: bool = False) -> None:
         self.progress = {
             "mode": "/grab_inline" if force_inline else "/grab",
@@ -3768,8 +4456,10 @@ class GrabberManager:
             "failed": 0,
         }
         kp_enabled = bool(not force_inline and self.kinopoisk and self.kinopoisk.is_configured())
+        tmdb_enabled = bool(not force_inline and self.tmdb and self.tmdb.is_configured())
         batch_records: list[dict[str, Any]] = []
         seen_batch_keys: set[str] = set()
+        quiet_progress = len(titles) > 20
 
         def _add_batch_record(rec: dict[str, Any] | None) -> None:
             if not rec:
@@ -3779,43 +4469,70 @@ class GrabberManager:
                 seen_batch_keys.add(dkey)
                 batch_records.append(rec)
 
-        try:
-            await self._prepare_channel_state(full_verify=False)
+        async def _process_one(idx: int, query_text: str, w: AccountWorker) -> bool:
+            if self.stop_event.is_set():
+                raise GrabCancelled()
 
-            for idx, query_text in enumerate(titles, start=1):
-                if self.stop_event.is_set():
-                    raise GrabCancelled()
+            claim_keys = [f"q:{_normalize_key(query_text)}"]
+            direct_kp_id = None if force_inline else parse_kp_id(query_text)
+            direct_imdb_id = None if force_inline else parse_imdb_id(query_text)
+            direct_tmdb = None if force_inline else parse_tmdb_id(query_text)
+            if direct_kp_id is not None:
+                claim_keys.append(f"kp:{direct_kp_id}")
+            if direct_imdb_id is not None:
+                claim_keys.append(f"imdb:{direct_imdb_id}")
+            if direct_tmdb is not None:
+                claim_keys.append(f"tmdb:{direct_tmdb[0] or 'any'}:{direct_tmdb[1]}")
 
-                self.progress["index"] = idx
+            async with self._state_lock:
+                self.progress["index"] = max(self.progress.get("index", 0), idx)
                 self.progress["current"] = query_text
-
-                if await self.is_in_channel(query=query_text):
+                claimed = self._claim_in_flight(claim_keys)
+                if claimed is None:
                     self.progress["skipped"] += 1
-                    existing_rec = await self.get_existing_export_record(query=query_text)
-                    if existing_rec:
-                        _add_batch_record(existing_rec)
-                        await self._notify_admin(
-                            f"⏭ [{idx}/{len(titles)}] Уже есть в канале (добавлен в файл): "
-                            f"<b>{html.escape(str(existing_rec.get('title') or query_text))}</b>",
-                            parse_mode="html",
-                        )
-                    else:
-                        await self._notify_admin(
-                            f"⏭ [{idx}/{len(titles)}] Пропущено (уже есть в канале): <b>{html.escape(query_text)}</b>",
-                            parse_mode="html",
-                        )
-                    continue
+                    return False
 
-                await self._notify_admin(
-                    f"🔎 [{idx}/{len(titles)}] Обрабатываю: <b>{html.escape(query_text)}</b>",
-                    parse_mode="html",
-                )
+            w.current_title = query_text
+            hit_source = False
+            try:
+                if await self.is_in_channel(
+                    query=query_text,
+                    kp_id=direct_kp_id,
+                    imdb_id=direct_imdb_id,
+                ):
+                    async with self._state_lock:
+                        self.progress["skipped"] += 1
+                        existing_rec = await self.get_existing_export_record(
+                            query=query_text,
+                            kp_id=direct_kp_id,
+                            imdb_id=direct_imdb_id,
+                        )
+                        _add_batch_record(existing_rec)
+                    if not quiet_progress:
+                        if existing_rec:
+                            await self._notify_admin(
+                                f"⏭ [{idx}/{len(titles)}] Уже есть в канале (добавлен в файл): "
+                                f"<b>{html.escape(str(existing_rec.get('title') or query_text))}</b>",
+                                parse_mode="html",
+                            )
+                        else:
+                            await self._notify_admin(
+                                f"⏭ [{idx}/{len(titles)}] Пропущено (уже есть в канале): <b>{html.escape(query_text)}</b>",
+                                parse_mode="html",
+                            )
+                    return False
+
+                if not quiet_progress:
+                    await self._notify_admin(
+                        f"🔎 [{idx}/{len(titles)}] ({html.escape(w.label)}) Обрабатываю: <b>{html.escape(query_text)}</b>",
+                        parse_mode="html",
+                    )
 
                 for _attempt in range(5):
                     try:
-                        direct_kp_id = None if force_inline else parse_kp_id(query_text)
-                        direct_imdb_id = None if force_inline else parse_imdb_id(query_text)
+                        hit_source = True
                         kp_meta: KinopoiskMedia | None = None
+                        res: dict[str, Any]
 
                         if direct_kp_id is not None:
                             if kp_enabled:
@@ -3834,13 +4551,31 @@ class GrabberManager:
                             res = await self._process_kp_media(
                                 query_text=query_text,
                                 kp_meta=kp_meta,
+                                notify_duplicate=not quiet_progress,
                                 send_report=False,
+                                worker=w,
                             )
                         elif direct_imdb_id is not None:
                             res = await self._process_imdb_media(
                                 query_text=query_text,
                                 imdb_id=direct_imdb_id,
+                                notify_duplicate=not quiet_progress,
                                 send_report=False,
+                                worker=w,
+                            )
+                        elif direct_tmdb is not None and self.tmdb:
+                            tm_type, tm_id = direct_tmdb
+                            tmdb_meta = await self.tmdb.get_details(tm_type or "movie", tm_id)
+                            if not tmdb_meta and not tm_type:
+                                tmdb_meta = await self.tmdb.get_details("tv", tm_id)
+                            if not tmdb_meta:
+                                raise SourceNotFoundError(f"Не найден тайтл TMDB {query_text}.")
+                            res = await self._process_tmdb_media(
+                                query_text=query_text,
+                                tmdb_meta=tmdb_meta,
+                                notify_duplicate=not quiet_progress,
+                                send_report=False,
+                                worker=w,
                             )
                         elif kp_enabled:
                             kp_meta = await self.kinopoisk.search_by_keyword(query_text)
@@ -3849,13 +4584,15 @@ class GrabberManager:
                                     res = await self._process_kp_media(
                                         query_text=query_text,
                                         kp_meta=kp_meta,
+                                        notify_duplicate=not quiet_progress,
                                         send_report=False,
+                                        worker=w,
                                     )
                                 except SourceNotFoundError:
                                     logger.info(
                                         f"kp{kp_meta.kp_id} not found in @{self.source_bot}, falling back to inline_query for '{query_text}'"
                                     )
-                                    matched = await self._query_inline_filtered(query_text, limit=1)
+                                    matched = await self._query_inline_filtered(query_text, limit=1, worker=w)
                                     if not matched:
                                         raise SourceNotFoundError(
                                             f"Ни по kp{kp_meta.kp_id}, ни через inline-поиск @{self.source_bot} видео не найдено."
@@ -3864,35 +4601,84 @@ class GrabberManager:
                                         query_text,
                                         matched[0],
                                         kp_meta=kp_meta,
+                                        notify_duplicate=not quiet_progress,
                                         send_report=False,
+                                        worker=w,
+                                    )
+                            elif tmdb_enabled:
+                                tmdb_meta = await self.tmdb.resolve_for_item(title=query_text)
+                                if tmdb_meta:
+                                    res = await self._process_tmdb_media(
+                                        query_text=query_text,
+                                        tmdb_meta=tmdb_meta,
+                                        notify_duplicate=not quiet_progress,
+                                        send_report=False,
+                                        worker=w,
+                                    )
+                                else:
+                                    matched = await self._query_inline_filtered(query_text, limit=1, worker=w)
+                                    if not matched:
+                                        raise SourceNotFoundError(f"Не найден результат для «{query_text}».")
+                                    res = await self._process_inline_result(
+                                        query_text,
+                                        matched[0],
+                                        notify_duplicate=not quiet_progress,
+                                        send_report=False,
+                                        worker=w,
                                     )
                             else:
-                                matched = await self._query_inline_filtered(query_text, limit=1)
+                                matched = await self._query_inline_filtered(query_text, limit=1, worker=w)
                                 if not matched:
-                                    self.progress["not_found"] += 1
-                                    await self._notify_admin(
-                                        f"⚠️ Не найден результат для «{html.escape(query_text)}».",
-                                        parse_mode="html",
-                                    )
-                                    break
-                                res = await self._process_inline_result(query_text, matched[0], send_report=False)
-                        else:
-                            matched = await self._query_inline_filtered(query_text, limit=1)
-                            if not matched:
-                                self.progress["not_found"] += 1
-                                await self._notify_admin(
-                                    f"⚠️ Не найден подходящий результат с рейтингом <code>kp:</code> для «{html.escape(query_text)}».",
-                                    parse_mode="html",
+                                    raise SourceNotFoundError(f"Не найден результат для «{query_text}».")
+                                res = await self._process_inline_result(
+                                    query_text,
+                                    matched[0],
+                                    notify_duplicate=not quiet_progress,
+                                    send_report=False,
+                                    worker=w,
                                 )
-                                break
-                            res = await self._process_inline_result(query_text, matched[0], send_report=False)
-
-                        if res["status"] == "duplicate":
-                            self.progress["skipped"] += 1
-                            _add_batch_record(res.get("record"))
+                        elif tmdb_enabled:
+                            tmdb_meta = await self.tmdb.resolve_for_item(title=query_text)
+                            if tmdb_meta:
+                                res = await self._process_tmdb_media(
+                                    query_text=query_text,
+                                    tmdb_meta=tmdb_meta,
+                                    notify_duplicate=not quiet_progress,
+                                    send_report=False,
+                                    worker=w,
+                                )
+                            else:
+                                matched = await self._query_inline_filtered(query_text, limit=1, worker=w)
+                                if not matched:
+                                    raise SourceNotFoundError(f"Не найден результат для «{query_text}».")
+                                res = await self._process_inline_result(
+                                    query_text,
+                                    matched[0],
+                                    notify_duplicate=not quiet_progress,
+                                    send_report=False,
+                                    worker=w,
+                                )
                         else:
-                            self.progress["processed"] += 1
-                            _add_batch_record(res["record"])
+                            matched = await self._query_inline_filtered(query_text, limit=1, worker=w)
+                            if not matched:
+                                raise SourceNotFoundError(
+                                    f"Не найден результат для «{query_text}» у @{self.source_bot}."
+                                )
+                            res = await self._process_inline_result(
+                                query_text,
+                                matched[0],
+                                notify_duplicate=not quiet_progress,
+                                send_report=False,
+                                worker=w,
+                            )
+
+                        async with self._state_lock:
+                            if res["status"] == "duplicate":
+                                self.progress["skipped"] += 1
+                                _add_batch_record(res.get("record"))
+                            else:
+                                self.progress["processed"] += 1
+                                _add_batch_record(res["record"])
                         break
                     except GrabCancelled:
                         raise
@@ -3900,20 +4686,43 @@ class GrabberManager:
                         await self._handle_bot_check_pause(bc_err, context=query_text)
                         continue
                     except SourceNotFoundError as nf_err:
-                        self.progress["not_found"] += 1
-                        await self._notify_admin(f"⚠️ {html.escape(str(nf_err))}", parse_mode="html")
+                        async with self._state_lock:
+                            self.progress["not_found"] += 1
+                        if not quiet_progress:
+                            await self._notify_admin(f"⚠️ {html.escape(str(nf_err))}", parse_mode="html")
                         break
                     except Exception as e:
-                        self.progress["failed"] += 1
-                        logger.error(f"Error grabbing '{query_text}': {e}", exc_info=True)
+                        async with self._state_lock:
+                            self.progress["failed"] += 1
+                        logger.error(f"Error grabbing '{query_text}' ({w.label}): {e}", exc_info=True)
                         await self._notify_admin(
                             f"❌ Ошибка при обработке «{html.escape(query_text)}»: <code>{html.escape(str(e))}</code>",
                             parse_mode="html",
                         )
                         break
 
-                if idx < len(titles):
-                    await self._sleep_interruptible(STEP_DELAY_SECONDS)
+                if quiet_progress:
+                    done_count = (
+                        self.progress["processed"]
+                        + self.progress["skipped"]
+                        + self.progress["not_found"]
+                        + self.progress["failed"]
+                    )
+                    if done_count > 0 and done_count % 10 == 0 and done_count < len(titles):
+                        await self._notify_admin(
+                            f"📊 <b>Прогресс /grab:</b> <code>{done_count}/{len(titles)}</code> · "
+                            f"✅ Новых: <code>{self.progress['processed']}</code> · "
+                            f"⏭ Дубли: <code>{self.progress['skipped']}</code>",
+                            parse_mode="html",
+                        )
+                return hit_source
+            finally:
+                async with self._state_lock:
+                    self._release_in_flight(claimed)
+
+        try:
+            await self._prepare_channel_state(full_verify=False)
+            await self._run_worker_pool(titles, _process_one)
 
             await self._send_batch_bundle(batch_records, label="/grab")
             await self._notify_admin(
@@ -3968,7 +4777,7 @@ class GrabberManager:
             matched = await self._query_inline_filtered(query_text, limit=10)
             if not matched:
                 await self._notify_admin(
-                    f"⚠️ По запросу «{html.escape(query_text)}» не найдено результатов с рейтингом <code>kp:</code>.",
+                    f"⚠️ По запросу «{html.escape(query_text)}» не найдено подходящих результатов.",
                     parse_mode="html",
                 )
                 return
@@ -3979,57 +4788,78 @@ class GrabberManager:
                 parse_mode="html",
             )
 
-            for idx, inline_res in enumerate(matched, start=1):
+            async def _process_inline_one(idx: int, inline_res: Any, w: AccountWorker) -> bool:
                 if self.stop_event.is_set():
                     raise GrabCancelled()
 
                 item_title = _clean_result_title(getattr(inline_res, "title", None) or query_text)
-                self.progress["index"] = idx
-                self.progress["current"] = item_title
+                claim_keys = [f"t:{_title_match_key(item_title) or _normalize_key(item_title)}:{idx}"]
 
-                if await self.is_in_channel(title=item_title):
-                    self.progress["skipped"] += 1
-                    existing_rec = await self.get_existing_export_record(title=item_title)
-                    if existing_rec:
-                        _add_batch_record(existing_rec)
-                        await self._notify_admin(
-                            f"⏭ [{idx}/{len(matched)}] Уже есть в канале (добавлен в файл): "
-                            f"<b>{html.escape(str(existing_rec.get('title') or item_title))}</b>",
-                            parse_mode="html",
-                        )
-                    else:
-                        await self._notify_admin(
-                            f"⏭ [{idx}/{len(matched)}] Пропущено (уже есть в канале): <b>{html.escape(item_title)}</b>",
-                            parse_mode="html",
-                        )
-                    continue
+                async with self._state_lock:
+                    self.progress["index"] = max(self.progress.get("index", 0), idx)
+                    self.progress["current"] = item_title
+                    claimed = self._claim_in_flight(claim_keys)
+                    if claimed is None:
+                        self.progress["skipped"] += 1
+                        return False
 
-                for _attempt in range(5):
-                    try:
-                        res = await self._process_inline_result(item_title, inline_res, send_report=False)
-                        if res["status"] == "duplicate":
+                w.current_title = item_title
+                try:
+                    if await self.is_in_channel(title=item_title):
+                        async with self._state_lock:
                             self.progress["skipped"] += 1
-                            _add_batch_record(res.get("record"))
+                            existing_rec = await self.get_existing_export_record(title=item_title)
+                            _add_batch_record(existing_rec)
+                        if existing_rec:
+                            await self._notify_admin(
+                                f"⏭ [{idx}/{len(matched)}] Уже есть в канале (добавлен в файл): "
+                                f"<b>{html.escape(str(existing_rec.get('title') or item_title))}</b>",
+                                parse_mode="html",
+                            )
                         else:
-                            self.progress["processed"] += 1
-                            _add_batch_record(res["record"])
-                        break
-                    except GrabCancelled:
-                        raise
-                    except BotCheckRequiredError as bc_err:
-                        await self._handle_bot_check_pause(bc_err, context=item_title)
-                        continue
-                    except Exception as e:
-                        self.progress["failed"] += 1
-                        logger.error(f"Error in /grab_all item '{item_title}': {e}", exc_info=True)
-                        await self._notify_admin(
-                            f"❌ Ошибка при обработке «{html.escape(item_title)}»: <code>{html.escape(str(e))}</code>",
-                            parse_mode="html",
-                        )
-                        break
+                            await self._notify_admin(
+                                f"⏭ [{idx}/{len(matched)}] Пропущено (уже есть в канале): <b>{html.escape(item_title)}</b>",
+                                parse_mode="html",
+                            )
+                        return False
 
-                if idx < len(matched):
-                    await self._sleep_interruptible(STEP_DELAY_SECONDS)
+                    for _attempt in range(5):
+                        try:
+                            res = await self._process_inline_result(
+                                item_title,
+                                inline_res,
+                                notify_duplicate=True,
+                                send_report=False,
+                                worker=w,
+                            )
+                            async with self._state_lock:
+                                if res["status"] == "duplicate":
+                                    self.progress["skipped"] += 1
+                                    _add_batch_record(res.get("record"))
+                                else:
+                                    self.progress["processed"] += 1
+                                    _add_batch_record(res["record"])
+                            break
+                        except GrabCancelled:
+                            raise
+                        except BotCheckRequiredError as bc_err:
+                            await self._handle_bot_check_pause(bc_err, context=item_title)
+                            continue
+                        except Exception as e:
+                            async with self._state_lock:
+                                self.progress["failed"] += 1
+                            logger.error(f"Error in /grab_all item '{item_title}' ({w.label}): {e}", exc_info=True)
+                            await self._notify_admin(
+                                f"❌ Ошибка при обработке «{html.escape(item_title)}»: <code>{html.escape(str(e))}</code>",
+                                parse_mode="html",
+                            )
+                            break
+                    return True
+                finally:
+                    async with self._state_lock:
+                        self._release_in_flight(claimed)
+
+            await self._run_worker_pool(matched, _process_inline_one)
 
             await self._send_batch_bundle(batch_records, label=f"/grab_all {query_text}")
             await self._notify_admin(
@@ -4056,101 +4886,245 @@ class GrabberManager:
                 parse_mode="html",
             )
 
-    async def _run_grab_top(self, *, preset: str, limit: int) -> None:
+    async def _run_grab_top(
+        self,
+        *,
+        source: str = "auto",
+        preset: str = "popular",
+        limit: int = 500,
+    ) -> None:
         self.progress = {
-            "mode": f"/grab_top {preset}",
+            "mode": f"/grab_top {source} {preset}",
             "total": limit,
             "index": 0,
-            "current": "Загрузка списка из Кинопоиска...",
+            "current": "Загрузка подборки...",
             "processed": 0,
             "skipped": 0,
             "not_found": 0,
             "failed": 0,
         }
         batch_records: list[dict[str, Any]] = []
+        seen_batch_keys: set[str] = set()
+        last_milestone = 0
+
+        def _add_batch_record(rec: dict[str, Any] | None) -> None:
+            if not rec:
+                return
+            dkey = self._record_dedupe_key(rec)
+            if dkey not in seen_batch_keys:
+                seen_batch_keys.add(dkey)
+                batch_records.append(rec)
+
         try:
-            await self._prepare_channel_state(full_verify=True)
-            # Fetch extra candidates so missing titles in SOURCE_BOT don't reduce target count
-            fetch_limit = min(limit + max(50, limit // 2), 1200)
-            items = await self.kinopoisk.fetch_collection(
-                preset=preset,
-                limit=fetch_limit,
-                skip_kp_ids=self.get_live_kp_ids(),
+            await self._prepare_channel_state(full_verify=False)
+            fetch_limit = min(limit + max(60, limit // 2), 1200)
+
+            has_kp = bool(self.kinopoisk and self.kinopoisk.is_configured())
+            has_tmdb = bool(self.tmdb and self.tmdb.is_configured())
+
+            kp_items: list[KinopoiskMedia] = []
+            tmdb_items: list[TmdbMedia] = []
+
+            if source in ("kp", "both", "auto") and has_kp:
+                kp_items = await self.kinopoisk.fetch_collection(
+                    preset=preset,
+                    limit=fetch_limit,
+                    skip_kp_ids=self.get_live_kp_ids(),
+                )
+
+            need_tmdb = (
+                source == "tmdb"
+                or (source == "both")
+                or (source == "auto" and (not kp_items or len(kp_items) < limit))
             )
-            if not items:
+            if need_tmdb and has_tmdb:
+                live_imdb_ids = {
+                    parse_imdb_id(item.get("imdb_id"))
+                    for item in self.catalog.values()
+                    if item.get("imdb_id")
+                }
+                live_imdb_clean = {x for x in live_imdb_ids if x}
+                tmdb_target = fetch_limit if source in ("tmdb", "both") else max(50, fetch_limit - len(kp_items))
+                tmdb_items = await self.tmdb.fetch_collection(
+                    preset=preset,
+                    limit=tmdb_target,
+                    skip_imdb_ids=live_imdb_clean,
+                )
+
+            # Build deduplicated candidate queue: ("kp", KinopoiskMedia) | ("tmdb", TmdbMedia)
+            candidates: list[tuple[str, Any]] = []
+            seen_cand_titles: set[str] = set()
+            seen_cand_imdb: set[str] = set()
+
+            def _enqueue_kp(km: KinopoiskMedia) -> None:
+                tk = f"{_title_match_key(km.title)}:{km.year or ''}"
+                if tk:
+                    seen_cand_titles.add(tk)
+                candidates.append(("kp", km))
+
+            def _enqueue_tmdb(tm: TmdbMedia) -> None:
+                iid = parse_imdb_id(tm.imdb_id or "")
+                if iid:
+                    if iid in seen_cand_imdb:
+                        return
+                    seen_cand_imdb.add(iid)
+                tk = f"{_title_match_key(tm.title)}:{tm.year or ''}"
+                if tk:
+                    if tk in seen_cand_titles:
+                        return
+                    seen_cand_titles.add(tk)
+                candidates.append(("tmdb", tm))
+
+            if source == "both" and kp_items and tmdb_items:
+                for km, tm in zip(kp_items, tmdb_items):
+                    _enqueue_kp(km)
+                    _enqueue_tmdb(tm)
+                for km in kp_items[len(tmdb_items):]:
+                    _enqueue_kp(km)
+                for tm in tmdb_items[len(kp_items):]:
+                    _enqueue_tmdb(tm)
+            else:
+                for km in kp_items:
+                    _enqueue_kp(km)
+                for tm in tmdb_items:
+                    _enqueue_tmdb(tm)
+
+            if not candidates:
                 await self._notify_admin(
-                    f"⚠️ Не удалось получить тайтлы из API Кинопоиска (подборка: <code>{html.escape(preset)}</code>). "
-                    f"Проверьте `KINOPOISK_API_KEY` или лимит запросов.",
+                    f"⚠️ Не удалось получить кандидатов (источник: <code>{html.escape(source)}</code>, "
+                    f"подборка: <code>{html.escape(preset)}</code>). Проверьте ключи API.",
                     parse_mode="html",
                 )
                 return
 
             self.progress["total"] = limit
+            workers = self._ready_workers()
             await self._notify_admin(
-                f"📚 Получено кандидатов из Кинопоиска: <code>{len(items)}</code>. Цель выгрузки: <code>{limit}</code> тайтлов "
-                f"(серии и сезоны считаются внутри тайтла и не тратят лимит!).\n"
+                f"📚 Кандидатов собрано: <code>{len(candidates)}</code> "
+                f"(KP: <code>{len(kp_items)}</code>, TMDB: <code>{len(tmdb_items)}</code>).\n"
+                f"⚡ Цель выгрузки: <code>{limit}</code> тайтлов · Аккаунтов в работе: <code>{len(workers)}</code>.\n"
                 f"Остановить: /stop_grab или /stop.",
                 parse_mode="html",
             )
 
-            for idx, kp_meta in enumerate(items, start=1):
-                if self.stop_event.is_set():
-                    raise GrabCancelled()
-                if self.progress["processed"] >= limit:
-                    break
+            async def _process_top_one(idx: int, entry: tuple[str, Any], w: AccountWorker) -> bool:
+                nonlocal last_milestone
+                if self.stop_event.is_set() or self.progress["processed"] >= limit:
+                    return False
 
-                display = kp_meta.display_title()
-                self.progress["index"] = self.progress["processed"]
-                self.progress["current"] = f"{display} (kp{kp_meta.kp_id})"
+                kind, meta = entry
+                if kind == "kp":
+                    kp_meta: KinopoiskMedia = meta
+                    display = kp_meta.display_title()
+                    cur_label = f"{display} (kp{kp_meta.kp_id})"
+                    claim_keys = [
+                        f"kp:{kp_meta.kp_id}",
+                        f"t:{_title_match_key(kp_meta.title)}:{kp_meta.year or ''}",
+                    ]
+                else:
+                    tmdb_meta: TmdbMedia = meta
+                    display = tmdb_meta.display_title()
+                    cur_label = f"{display} ({tmdb_meta.imdb_id or f'tmdb{tmdb_meta.tmdb_id}'})"
+                    claim_keys = [f"tmdb:{tmdb_meta.media_type}:{tmdb_meta.tmdb_id}"]
+                    if tmdb_meta.imdb_id:
+                        claim_keys.append(f"imdb:{parse_imdb_id(tmdb_meta.imdb_id)}")
+                    if tmdb_meta.title:
+                        claim_keys.append(f"t:{_title_match_key(tmdb_meta.title)}:{tmdb_meta.year or ''}")
 
-                if await self.is_in_channel(title=display, kp_id=kp_meta.kp_id):
-                    self.progress["skipped"] += 1
-                    continue
+                async with self._state_lock:
+                    if self.progress["processed"] >= limit:
+                        return False
+                    self.progress["current"] = cur_label
+                    claimed = self._claim_in_flight(claim_keys)
+                    if claimed is None:
+                        self.progress["skipped"] += 1
+                        return False
 
-                for _attempt in range(5):
-                    try:
-                        res = await self._process_kp_media(
-                            query_text=f"kp{kp_meta.kp_id}",
-                            kp_meta=kp_meta,
-                            notify_duplicate=False,
-                            send_report=False,
+                w.current_title = cur_label
+                hit_source = False
+                try:
+                    if kind == "kp":
+                        already = await self.is_in_channel(title=display, kp_id=kp_meta.kp_id)
+                    else:
+                        already = await self.is_in_channel(
+                            title=display,
+                            imdb_id=parse_imdb_id(tmdb_meta.imdb_id or ""),
                         )
-                        if res["status"] == "duplicate":
+                    if already:
+                        async with self._state_lock:
                             self.progress["skipped"] += 1
-                        else:
-                            self.progress["processed"] += 1
-                            self.progress["index"] = self.progress["processed"]
-                            batch_records.append(res["record"])
-                        break
-                    except GrabCancelled:
-                        raise
-                    except BotCheckRequiredError as bc_err:
-                        await self._handle_bot_check_pause(bc_err, context=f"{display} (kp{kp_meta.kp_id})")
-                        continue
-                    except SourceNotFoundError:
-                        self.progress["not_found"] += 1
-                        logger.info(f"/grab_top: kp{kp_meta.kp_id} ({display}) not found in @{self.source_bot}")
-                        break
-                    except Exception as e:
-                        self.progress["failed"] += 1
-                        logger.error(f"Error in /grab_top kp{kp_meta.kp_id} ({display}): {e}", exc_info=True)
-                        break
+                        return False
 
-                if self.progress["processed"] > 0 and self.progress["processed"] % 10 == 0 and self.progress["processed"] < limit:
-                    await self._notify_admin(
-                        f"📊 <b>Прогресс /grab_top:</b> выгружено <code>{self.progress['processed']}/{limit}</code> тайтлов\n"
-                        f"🔎 Нет у источника: <code>{self.progress['not_found']}</code> · "
-                        f"❌ Ошибок: <code>{self.progress['failed']}</code>",
-                        parse_mode="html",
-                    )
+                    for _attempt in range(5):
+                        if self.stop_event.is_set() or self.progress["processed"] >= limit:
+                            break
+                        try:
+                            hit_source = True
+                            if kind == "kp":
+                                res = await self._process_kp_media(
+                                    query_text=f"kp{kp_meta.kp_id}",
+                                    kp_meta=kp_meta,
+                                    notify_duplicate=False,
+                                    send_report=False,
+                                    worker=w,
+                                )
+                            else:
+                                res = await self._process_tmdb_media(
+                                    query_text=tmdb_meta.imdb_id or f"tmdb:{tmdb_meta.media_type}/{tmdb_meta.tmdb_id}",
+                                    tmdb_meta=tmdb_meta,
+                                    notify_duplicate=False,
+                                    send_report=False,
+                                    worker=w,
+                                )
 
-                if self.progress["processed"] < limit and idx < len(items):
-                    await self._sleep_interruptible(STEP_DELAY_SECONDS)
+                            async with self._state_lock:
+                                if res["status"] == "duplicate":
+                                    self.progress["skipped"] += 1
+                                else:
+                                    self.progress["processed"] += 1
+                                    self.progress["index"] = self.progress["processed"]
+                                    _add_batch_record(res.get("record"))
+                            break
+                        except GrabCancelled:
+                            raise
+                        except BotCheckRequiredError as bc_err:
+                            await self._handle_bot_check_pause(bc_err, context=cur_label)
+                            continue
+                        except SourceNotFoundError:
+                            async with self._state_lock:
+                                self.progress["not_found"] += 1
+                            logger.info(f"/grab_top: {cur_label} not found in @{self.source_bot}")
+                            break
+                        except Exception as e:
+                            async with self._state_lock:
+                                self.progress["failed"] += 1
+                            logger.error(f"Error in /grab_top {cur_label} ({w.label}): {e}", exc_info=True)
+                            break
+
+                    send_milestone = False
+                    async with self._state_lock:
+                        proc_now = self.progress["processed"]
+                        if proc_now > 0 and proc_now < limit and (proc_now // 10) > (last_milestone // 10):
+                            last_milestone = proc_now
+                            send_milestone = True
+                    if send_milestone:
+                        await self._notify_admin(
+                            f"📊 <b>Прогресс /grab_top:</b> выгружено <code>{self.progress['processed']}/{limit}</code> тайтлов\n"
+                            f"🔎 Нет у источника: <code>{self.progress['not_found']}</code> · "
+                            f"❌ Ошибок: <code>{self.progress['failed']}</code>",
+                            parse_mode="html",
+                        )
+                    return hit_source
+                finally:
+                    async with self._state_lock:
+                        self._release_in_flight(claimed)
+
+            await self._run_worker_pool(candidates, _process_top_one, target_limit=limit)
 
             await self._send_batch_bundle(batch_records, label=f"/grab_top {preset}")
             await self._notify_admin(
                 f"✅ <b>Массовый импорт /grab_top завершён!</b>\n"
-                f"• Подборка: <code>{html.escape(preset)}</code>\n"
+                f"• Источник: <code>{html.escape(source)}</code> · Подборка: <code>{html.escape(preset)}</code>\n"
                 f"• Добавлено: <code>{self.progress['processed']}</code>\n"
                 f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>\n"
                 f"• Нет у @{html.escape(self.source_bot)}: <code>{self.progress['not_found']}</code>\n"
