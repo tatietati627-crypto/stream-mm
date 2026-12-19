@@ -3576,6 +3576,20 @@ async def handle_callbacks(event):
         await event.answer(res_text[:180], alert=False)
         return
 
+    if data.startswith("src:"):
+        if event.sender_id != ADMIN_ID:
+            await event.answer("Доступно только владельцу.", alert=True)
+            return
+        mode = data.split(":", 1)[1]
+        active = grabber.set_search_source(mode)
+        await event.answer(f"Источник: {grabber.get_search_source_label(active)}", alert=False)
+        txt, btns = _build_source_switch_ui()
+        try:
+            await event.edit(txt, parse_mode="html", buttons=btns)
+        except Exception:
+            pass
+        return
+
     ep_match = re.match(r"^ep:(\d+):(\d+):(\d+)$", data)
     if ep_match:
         if event.is_private and not _is_user_verified(event.sender_id):
@@ -3759,8 +3773,9 @@ async def handle_start(event):
         "• `/verify_toggle` — включить/выключить обязательную проверку на бота для пользователей\n"
         "• `/verify_test` — протестировать проверку на бота на своём аккаунте\n"
         "• `/verify_reset [user_id | all]` — сбросить прохождение проверки пользователю\n"
-        "• `/grab` + список (названия или `kp2213`) — массовый импорт из Кинопоиска с сохранением в `BIN_CHANNEL` / `FORUM_GROUP`\n"
-        "• `/grab_top [категория] [число]` — авто-импорт до 500+ популярных фильмов/сериалов/аниме/мультфильмов (напр. `/grab_top 500`, `/grab_top series 200`)\n"
+        "• `/source` — переключить поиск между **Кинопоиск (`kp`)**, **TMDB (`tt`)** или **Оба**\n"
+        "• `/grab` + список (названия, `kp2213` или `tt1375666`) — массовый импорт через выбранный источник (`/source`)\n"
+        "• `/grab_top [kp|tmdb|both] [категория] [число]` — авто-импорт до 500+ популярных тайтлов (по умолчанию берёт источник из `/source`)\n"
         "• `/grab_inline` + список — классический импорт только через inline-режим\n"
         "• `/grab_all <запрос>` — импорт до 10 подходящих фильмов по запросу\n"
         "• `/grab_status` — текущий статус массового импорта\n"
@@ -5675,9 +5690,70 @@ async def handle_grab_inline(event):
     await event.respond(response_text, parse_mode="html")
 
 
+def _build_source_switch_ui() -> tuple[str, list[list]]:
+    active = grabber.get_search_source()
+    has_kp = bool(kinopoisk_client.is_configured())
+    has_tmdb = bool(tmdb_client.is_configured())
+    kp_status = "✅ настроен" if has_kp else "❌ нет KINOPOISK_API_KEY"
+    tmdb_status = "✅ настроен" if has_tmdb else "❌ нет TMDB_API_KEY"
+    active_label = html.escape(grabber.get_search_source_label(active))
+    text = (
+        f"🔎 <b>Переключение источника поиска</b>\n\n"
+        f"Сейчас выбран: <b>{active_label}</b>\n\n"
+        f"• <b>Кинопоиск (kp):</b> {kp_status}\n"
+        f"• <b>TMDB (только с tt ID):</b> {tmdb_status}\n\n"
+        f"<i>Настройка применяется для /grab и /grab_top (и сохраняется после перезапуска).</i>"
+    )
+    buttons = [
+        [
+            Button.inline(
+                ("✅ " if active == "kp" else "") + "🎞 Кинопоиск (kp)",
+                b"src:kp",
+            ),
+            Button.inline(
+                ("✅ " if active == "tmdb" else "") + "🌍 TMDB (tt)",
+                b"src:tmdb",
+            ),
+        ],
+        [
+            Button.inline(
+                ("✅ " if active == "both" else "") + "🔀 Оба (KP → TMDB)",
+                b"src:both",
+            ),
+        ],
+    ]
+    return text, buttons
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:source|search_mode|mode)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_source_switch(event):
+    """Switch active grabber search source between Kinopoisk (kp) and TMDB (tt)."""
+    if not is_owner(event):
+        return
+
+    raw_text = (event.raw_text or "").strip()
+    arg = re.sub(r"^/(?:source|search_mode|mode)(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip().lower()
+    if arg:
+        if arg in ("kp", "kinopoisk", "кинопоиск", "1"):
+            grabber.set_search_source("kp")
+        elif arg in ("tmdb", "tt", "imdb", "тмдб", "имдб", "2"):
+            grabber.set_search_source("tmdb")
+        elif arg in ("both", "all", "auto", "оба", "авто", "kp+tmdb", "3"):
+            grabber.set_search_source("both")
+        else:
+            await event.respond(
+                "⚠️ Доступные режимы: `/source kp`, `/source tmdb`, `/source both` (или просто `/source` для кнопок).",
+                parse_mode="md",
+            )
+            return
+
+    txt, btns = _build_source_switch_ui()
+    await event.respond(txt, parse_mode="html", buttons=btns)
+
+
 @bot.on(events.NewMessage(pattern=r"^/grab_top(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_grab_top(event):
-    """Auto-import up to 500+ movies/series/anime/cartoons from Kinopoisk API."""
+    """Auto-import up to 500+ movies/series/anime/cartoons from active source (KP or TMDB tt)."""
     if not is_owner(event):
         return
 
@@ -5685,29 +5761,34 @@ async def handle_grab_top(event):
     args_str = re.sub(r"^/grab_top(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
     tokens = args_str.split()
 
+    source: str | None = None
     preset = "popular"
     limit = 500
     for tok in tokens:
-        if tok.isdigit():
+        low = tok.lower()
+        if low in ("kp", "kinopoisk", "tmdb", "both"):
+            source = low
+        elif tok.isdigit():
             val = int(tok)
             if 1900 <= val <= 2035:
                 preset = tok
             else:
                 limit = val
         else:
-            preset = tok.lower()
+            preset = low
 
-    _, response_text = await grabber.start_grab_top(preset=preset, limit=limit)
+    _, response_text = await grabber.start_grab_top(preset=preset, limit=limit, source=source)
     await event.respond(response_text, parse_mode="html")
 
 
 @bot.on(events.NewMessage(pattern=r"^/grab_status(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_grab_status(event):
-    """Show progress of the active grab queue."""
+    """Show progress of the active grab queue + quick source switcher."""
     if not is_owner(event):
         return
 
-    await event.respond(grabber.get_status_text(), parse_mode="html")
+    _, btns = _build_source_switch_ui()
+    await event.respond(grabber.get_status_text(), parse_mode="html", buttons=btns)
 
 
 @bot.on(events.NewMessage(pattern=r"^/(?:export|grab_export)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))

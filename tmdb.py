@@ -69,6 +69,12 @@ class TmdbMedia:
             "cast": self.cast[:max_cast],
         }
 
+    def display_title(self) -> str:
+        t = (self.title or self.original_title or "").strip()
+        if self.year and t and f"({self.year})" not in t:
+            return f"{t} ({self.year})"
+        return t or (self.imdb_id or f"tmdb{self.tmdb_id}")
+
 
 def parse_tmdb_id(text: str) -> tuple[str | None, int] | None:
     """
@@ -788,3 +794,119 @@ class TmdbClient:
 
         self._store_media(media, aliases, save_now=save_now)
         return media
+
+    async def fetch_collection(
+        self,
+        preset: str = "popular",
+        limit: int = 500,
+        skip_imdb_ids: set[str] | None = None,
+    ) -> list[TmdbMedia]:
+        """
+        Fetch popular/top/genre collections from TMDB and resolve details so
+        only entries with a valid IMDb ID (tt...) are returned.
+        """
+        if not self.is_configured():
+            return []
+
+        preset_low = (preset or "popular").strip().lower()
+        skip_imdb = {x for x in (skip_imdb_ids or set()) if x}
+
+        endpoints: list[tuple[str, str, dict[str, Any]]] = []
+        base = {"language": "ru-RU", "include_adult": "false"}
+        if preset_low in ("films", "movies", "film"):
+            endpoints = [
+                ("/movie/popular", "movie", dict(base)),
+                ("/discover/movie", "movie", {**base, "sort_by": "vote_count.desc", "vote_average.gte": 6}),
+            ]
+        elif preset_low in ("top250", "top"):
+            endpoints = [
+                ("/movie/top_rated", "movie", dict(base)),
+            ]
+        elif preset_low in ("series", "tv"):
+            endpoints = [
+                ("/tv/popular", "tv", dict(base)),
+                ("/tv/top_rated", "tv", dict(base)),
+            ]
+        elif preset_low in ("anime",):
+            endpoints = [
+                ("/discover/tv", "tv", {**base, "with_genres": "16", "with_original_language": "ja", "sort_by": "popularity.desc"}),
+                ("/discover/movie", "movie", {**base, "with_genres": "16", "with_original_language": "ja", "sort_by": "popularity.desc"}),
+            ]
+        elif preset_low in ("cartoons", "cartoon", "mult"):
+            endpoints = [
+                ("/discover/movie", "movie", {**base, "with_genres": "16", "sort_by": "popularity.desc"}),
+                ("/discover/tv", "tv", {**base, "with_genres": "16", "sort_by": "popularity.desc"}),
+            ]
+        elif re.fullmatch(r"\d{4}", preset_low):
+            yr = int(preset_low)
+            endpoints = [
+                ("/discover/movie", "movie", {**base, "primary_release_year": yr, "sort_by": "popularity.desc"}),
+                ("/discover/tv", "tv", {**base, "first_air_date_year": yr, "sort_by": "popularity.desc"}),
+            ]
+        else:
+            endpoints = [
+                ("/movie/popular", "movie", dict(base)),
+                ("/tv/popular", "tv", dict(base)),
+            ]
+
+        raw_candidates: list[tuple[str, int]] = []
+        seen_tmdb: set[tuple[str, int]] = set()
+        page_limit = min(35, max(6, (limit // 15) + 6))
+
+        for page in range(1, page_limit + 1):
+            if len(raw_candidates) >= int(limit * 1.6) + 40:
+                break
+            any_added = False
+            for path, mtype, ep_params in endpoints:
+                status, data = await self._request_json(path, params={**ep_params, "page": page})
+                if status != 200 or not data:
+                    continue
+                for raw in data.get("results") or []:
+                    if not isinstance(raw, dict) or not raw.get("id"):
+                        continue
+                    tid = int(raw["id"])
+                    key = (mtype, tid)
+                    if key in seen_tmdb:
+                        continue
+                    seen_tmdb.add(key)
+                    raw_candidates.append(key)
+                    any_added = True
+            if not any_added:
+                break
+
+        if not raw_candidates:
+            return []
+
+        sem = asyncio.Semaphore(5)
+
+        async def _load_one(mtype: str, tid: int) -> TmdbMedia | None:
+            async with sem:
+                return await self.get_details(mtype, tid, save_now=False)
+
+        collected: list[TmdbMedia] = []
+        seen_imdb_out: set[str] = set(skip_imdb)
+        chunk_size = 20
+        for start in range(0, len(raw_candidates), chunk_size):
+            if len(collected) >= limit:
+                break
+            batch = raw_candidates[start:start + chunk_size]
+            details_list = await asyncio.gather(
+                *(_load_one(mtype, tid) for mtype, tid in batch),
+                return_exceptions=True,
+            )
+            for item in details_list:
+                if not isinstance(item, TmdbMedia):
+                    continue
+                iid = _clean_imdb_id(item.imdb_id)
+                if not iid or iid in seen_imdb_out:
+                    continue
+                item.imdb_id = iid
+                seen_imdb_out.add(iid)
+                collected.append(item)
+                if len(collected) >= limit:
+                    break
+
+        if self._dirty:
+            self.save_cache()
+
+        return collected[:limit]

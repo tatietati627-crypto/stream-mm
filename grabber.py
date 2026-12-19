@@ -40,7 +40,7 @@ from telethon.errors import (
 
 from kinopoisk import KinopoiskClient, KinopoiskMedia, parse_kp_id
 from omdb import OmdbClient, OmdbMedia, parse_imdb_id
-from tmdb import TmdbClient, TmdbMedia
+from tmdb import TmdbClient, TmdbMedia, parse_tmdb_id
 
 logger = logging.getLogger("telegram_streamer.grabber")
 
@@ -624,10 +624,23 @@ def convert_record_to_site_catalog_entry(
 def _has_video_media(msg: Any) -> bool:
     if not msg or not getattr(msg, "media", None):
         return False
+    if getattr(msg, "sticker", None) or getattr(msg, "voice", None) or getattr(msg, "audio", None):
+        return False
+    if getattr(msg, "video", None):
+        return True
     doc = getattr(msg.media, "document", None)
     if doc is not None:
+        mime = (getattr(doc, "mime_type", None) or "").lower()
+        if mime.startswith(("audio/", "image/")) or mime == "application/x-tgsticker":
+            return False
+        for attr in getattr(doc, "attributes", None) or []:
+            cls_name = type(attr).__name__
+            if cls_name == "DocumentAttributeSticker":
+                return False
+            if cls_name == "DocumentAttributeAudio":
+                return False
         return True
-    return bool(getattr(msg, "video", None))
+    return False
 
 
 def _get_doc_id(msg: Any) -> int | None:
@@ -931,6 +944,7 @@ class GrabberManager:
             "failed": 0,
         }
 
+        self.search_source: str = "kp"  # "kp" | "tmdb" | "both"
         self.grabbed_keys: set[str] = set()
         self.grabbed_kp_ids: set[int] = set()
         self.grabbed_imdb_ids: set[str] = set()
@@ -938,6 +952,35 @@ class GrabberManager:
         self.export_records: list[dict[str, Any]] = []
         self._load_grabbed()
         self._load_export_records()
+
+    # ------------------------------------------------------------------
+    # Search Source Mode Switcher ("kp" | "tmdb" | "both")
+    # ------------------------------------------------------------------
+    @staticmethod
+    def normalize_search_source(mode: str | None) -> str:
+        m = (mode or "").strip().lower()
+        if m in ("tmdb", "tt", "imdb", "тмдб", "имдб"):
+            return "tmdb"
+        if m in ("both", "all", "auto", "оба", "авто", "kp+tmdb"):
+            return "both"
+        return "kp"
+
+    def get_search_source(self) -> str:
+        return self.search_source if self.search_source in ("kp", "tmdb", "both") else "kp"
+
+    def set_search_source(self, mode: str) -> str:
+        normalized = self.normalize_search_source(mode)
+        self.search_source = normalized
+        self._save_grabbed()
+        return normalized
+
+    def get_search_source_label(self, mode: str | None = None) -> str:
+        m = self.normalize_search_source(mode or self.search_source)
+        if m == "tmdb":
+            return "TMDB (tt)"
+        if m == "both":
+            return "Оба (KP → TMDB)"
+        return "Кинопоиск (kp)"
 
     # ------------------------------------------------------------------
     # Duplicate Persistence (grabbed.json)
@@ -951,6 +994,9 @@ class GrabberManager:
                     self.grabbed_keys = {_normalize_key(str(x)) for x in data if str(x).strip()}
                     self.grabbed_items = [{"title": str(x)} for x in data if str(x).strip()]
                 elif isinstance(data, dict):
+                    saved_src = data.get("search_source")
+                    if isinstance(saved_src, str) and saved_src in ("kp", "tmdb", "both"):
+                        self.search_source = saved_src
                     keys = data.get("keys", [])
                     items = data.get("items", [])
                     kp_ids = data.get("kp_ids", [])
@@ -986,6 +1032,7 @@ class GrabberManager:
     def _save_grabbed(self) -> None:
         try:
             payload = {
+                "search_source": self.search_source,
                 "keys": sorted(self.grabbed_keys),
                 "kp_ids": sorted(self.grabbed_kp_ids),
                 "imdb_ids": sorted(self.grabbed_imdb_ids),
@@ -1776,10 +1823,12 @@ class GrabberManager:
         return self.current_task is not None and not self.current_task.done()
 
     def get_status_text(self) -> str:
+        src_label = html.escape(self.get_search_source_label())
         if not self.is_running():
             live_kp_count = len(self.get_live_kp_ids())
             return (
                 f"ℹ️ Активной задачи импорта нет.\n"
+                f"🔎 Источник поиска: <b>{src_label}</b> (/source)\n"
                 f"📚 В каталоге канала: <code>{len(self.catalog)}</code> видео "
                 f"(<code>{live_kp_count}</code> с KP ID)."
             )
@@ -1791,7 +1840,8 @@ class GrabberManager:
             else ""
         )
         return (
-            f"📊 <b>Статус импорта ({html.escape(p['mode'])})</b>\n\n"
+            f"📊 <b>Статус импорта ({html.escape(p['mode'])})</b>\n"
+            f"🔎 Источник: <b>{src_label}</b>\n\n"
             f"🎬 Текущий: <b>{html.escape(p['current'] or 'подготовка...')}</b>\n"
             f"📈 Прогресс: <code>{p['index']}/{p['total']}</code>\n"
             f"✅ Добавлено: <code>{p['processed']}</code>\n"
@@ -3222,6 +3272,66 @@ class GrabberManager:
             on_demand=on_demand,
         )
 
+    async def _process_tmdb_media(
+        self,
+        *,
+        query_text: str,
+        tmdb_meta: TmdbMedia,
+        notify_duplicate: bool = True,
+        send_report: bool = True,
+        on_demand: bool = False,
+    ) -> dict[str, Any]:
+        clean_imdb = parse_imdb_id(tmdb_meta.imdb_id or "")
+        title = tmdb_meta.display_title() or query_text
+        if not clean_imdb:
+            raise SourceNotFoundError(
+                f"У «{title}» нет IMDb ID (tt...) в TMDB — @{self.source_bot} работает только по kp и tt."
+            )
+
+        category = self._tmdb_category(tmdb_meta)
+
+        if not on_demand and await self.is_in_channel(
+            query=query_text,
+            title=title,
+            imdb_id=clean_imdb,
+        ):
+            existing_rec = await self.get_existing_export_record(
+                query=query_text,
+                title=title,
+                imdb_id=clean_imdb,
+            )
+            if notify_duplicate:
+                suffix = " (добавлен в файл)" if existing_rec else ""
+                await self._notify_admin(
+                    f"⏭ Пропущено{suffix} — уже есть в канале: <b>{html.escape(title)}</b> (<code>{html.escape(clean_imdb)}</code>)",
+                    parse_mode="html",
+                )
+            return {"status": "duplicate", "title": title, "record": existing_rec}
+
+        msg, chat_peer = await self._send_source_id_and_get_media(clean_imdb)
+
+        poster_url = tmdb_meta.poster_url or ""
+        poster_bytes = await self._download_url_bytes(poster_url) if poster_url else None
+        if not poster_url:
+            thumb_bytes, fallback_url = await self._extract_thumb_bytes(None, sent_msg=msg)
+            poster_bytes = thumb_bytes
+            poster_url = await self._upload_to_imgbb(thumb_bytes, fallback_url)
+
+        return await self._scrape_all_episodes_and_report(
+            query_text=query_text,
+            title=title,
+            category=category,
+            poster_url=poster_url,
+            poster_bytes=poster_bytes,
+            kp_id=None,
+            imdb_id=clean_imdb,
+            year=tmdb_meta.year,
+            first_msg=msg,
+            chat_peer=chat_peer,
+            send_report=send_report,
+            on_demand=on_demand,
+        )
+
     def resolve_imdb_target(
         self,
         imdb_id: str,
@@ -3630,15 +3740,29 @@ class GrabberManager:
         if any(not t.done() for t in self._on_demand_tasks.values()):
             return False, "⏳ Сейчас загружается видео по прямой ссылке `/stream/kp...`, повторите команду через пару секунд."
 
+        src = self.get_search_source()
+        if not force_inline:
+            if src == "tmdb" and not (self.tmdb and self.tmdb.is_configured()):
+                # Check if list contains direct IDs; if not, warn
+                has_only_direct = all(
+                    parse_kp_id(t) is not None or parse_imdb_id(t) is not None
+                    for t in titles
+                )
+                if not has_only_direct:
+                    return False, "❌ Выбран источник TMDB, но не задана переменная `TMDB_API_KEY`."
+            if src == "kp" and not (self.kinopoisk and self.kinopoisk.is_configured()):
+                has_only_direct = all(
+                    parse_kp_id(t) is not None or parse_imdb_id(t) is not None
+                    for t in titles
+                )
+                if not has_only_direct and not (self.tmdb and self.tmdb.is_configured()):
+                    pass  # falls back to inline as before
+
         self.stop_event.clear()
-        mode_name = (
-            "inline"
-            if force_inline
-            else ("Kinopoisk kp" if (self.kinopoisk and self.kinopoisk.is_configured()) else "inline / kp")
-        )
+        mode_name = "inline" if force_inline else self.get_search_source_label(src)
         self.current_task = asyncio.create_task(self._run_grab_list(titles, force_inline=force_inline))
         return True, (
-            f"🚀 Запущен импорт <code>{len(titles)}</code> позиций ({html.escape(mode_name)}) "
+            f"🚀 Запущен импорт <code>{len(titles)}</code> позиций (источник: <b>{html.escape(mode_name)}</b>) "
             f"из @{html.escape(self.source_bot)}."
         )
 
@@ -3658,12 +3782,27 @@ class GrabberManager:
             f"<code>{html.escape(query_text)}</code> из @{html.escape(self.source_bot)}."
         )
 
-    async def start_grab_top(self, preset: str = "popular", limit: int = 500) -> tuple[bool, str]:
+    async def start_grab_top(
+        self,
+        preset: str = "popular",
+        limit: int = 500,
+        source: str | None = None,
+    ) -> tuple[bool, str]:
         ok, err = await self._ensure_ready()
         if not ok:
             return False, err or "Ошибка инициализации."
-        if not (self.kinopoisk and self.kinopoisk.is_configured()):
-            return False, "❌ Не задана переменная `KINOPOISK_API_KEY`. Добавьте ключ в настройки окружения."
+
+        eff_source = self.normalize_search_source(source) if source else self.get_search_source()
+        has_kp = bool(self.kinopoisk and self.kinopoisk.is_configured())
+        has_tmdb = bool(self.tmdb and self.tmdb.is_configured())
+
+        if eff_source == "kp" and not has_kp:
+            return False, "❌ Выбран источник Кинопоиск, но не задан `KINOPOISK_API_KEY`. Переключите на TMDB: /source tmdb"
+        if eff_source == "tmdb" and not has_tmdb:
+            return False, "❌ Выбран источник TMDB, но не задан `TMDB_API_KEY`. Переключите на Кинопоиск: /source kp"
+        if eff_source == "both" and not has_kp and not has_tmdb:
+            return False, "❌ Не заданы ключи `KINOPOISK_API_KEY` и `TMDB_API_KEY`."
+
         if self.is_running():
             return False, "⚠️ Задача импорта уже выполняется. Используйте `/stop_grab` для остановки."
         if any(not t.done() for t in self._on_demand_tasks.values()):
@@ -3671,10 +3810,13 @@ class GrabberManager:
 
         limit = max(1, min(limit, 1000))
         self.stop_event.clear()
-        self.current_task = asyncio.create_task(self._run_grab_top(preset=preset, limit=limit))
+        src_label = self.get_search_source_label(eff_source)
+        self.current_task = asyncio.create_task(
+            self._run_grab_top(preset=preset, limit=limit, source=eff_source)
+        )
         return True, (
-            f"🚀 Собираю подборку Кинопоиска (<code>{html.escape(preset)}</code>, "
-            f"цель: <code>{limit}</code> тайтлов)..."
+            f"🚀 Собираю подборку <b>{html.escape(src_label)}</b> "
+            f"(<code>{html.escape(preset)}</code>, цель: <code>{limit}</code> тайтлов)..."
         )
 
     async def resume_from_captcha(self) -> str:
@@ -3825,7 +3967,9 @@ class GrabberManager:
             "not_found": 0,
             "failed": 0,
         }
+        src = self.get_search_source()
         kp_enabled = bool(not force_inline and self.kinopoisk and self.kinopoisk.is_configured())
+        tmdb_enabled = bool(not force_inline and self.tmdb and self.tmdb.is_configured())
         batch_records: list[dict[str, Any]] = []
         seen_batch_keys: set[str] = set()
         quiet_progress = len(titles) > 20
@@ -3850,6 +3994,7 @@ class GrabberManager:
 
                 direct_kp_id = None if force_inline else parse_kp_id(query_text)
                 direct_imdb_id = None if force_inline else parse_imdb_id(query_text)
+                direct_tmdb = None if force_inline else parse_tmdb_id(query_text)
                 if await self.is_in_channel(query=query_text, kp_id=direct_kp_id, imdb_id=direct_imdb_id):
                     self.progress["skipped"] += 1
                     existing_rec = await self.get_existing_export_record(
@@ -3910,6 +4055,59 @@ class GrabberManager:
                                 notify_duplicate=not quiet_progress,
                                 send_report=False,
                             )
+                        elif direct_tmdb is not None and self.tmdb:
+                            tm_type, tm_id = direct_tmdb
+                            tmdb_meta = await self.tmdb.get_details(tm_type or "movie", tm_id)
+                            if not tmdb_meta and not tm_type:
+                                tmdb_meta = await self.tmdb.get_details("tv", tm_id)
+                            if not tmdb_meta:
+                                raise SourceNotFoundError(f"Не найден тайтл TMDB {query_text}.")
+                            res = await self._process_tmdb_media(
+                                query_text=query_text,
+                                tmdb_meta=tmdb_meta,
+                                notify_duplicate=not quiet_progress,
+                                send_report=False,
+                            )
+                        elif not force_inline and src == "tmdb":
+                            if not tmdb_enabled:
+                                raise SourceNotFoundError("Не задан TMDB_API_KEY для поиска через TMDB.")
+                            tmdb_meta = await self.tmdb.resolve_for_item(title=query_text)
+                            if not tmdb_meta:
+                                raise SourceNotFoundError(f"В TMDB не найден тайтл «{query_text}».")
+                            res = await self._process_tmdb_media(
+                                query_text=query_text,
+                                tmdb_meta=tmdb_meta,
+                                notify_duplicate=not quiet_progress,
+                                send_report=False,
+                            )
+                        elif not force_inline and src == "both":
+                            res = None  # type: ignore[assignment]
+                            last_err: Exception | None = None
+                            if kp_enabled:
+                                kp_meta = await self.kinopoisk.search_by_keyword(query_text)
+                                if kp_meta:
+                                    try:
+                                        res = await self._process_kp_media(
+                                            query_text=query_text,
+                                            kp_meta=kp_meta,
+                                            notify_duplicate=not quiet_progress,
+                                            send_report=False,
+                                        )
+                                    except SourceNotFoundError as nf:
+                                        last_err = nf
+                            if res is None and tmdb_enabled:
+                                tmdb_meta = await self.tmdb.resolve_for_item(title=query_text)
+                                if tmdb_meta:
+                                    res = await self._process_tmdb_media(
+                                        query_text=query_text,
+                                        tmdb_meta=tmdb_meta,
+                                        notify_duplicate=not quiet_progress,
+                                        send_report=False,
+                                    )
+                            if res is None:
+                                raise last_err or SourceNotFoundError(
+                                    f"Не найден kp или tt ID для «{query_text}»."
+                                )
                         elif kp_enabled:
                             kp_meta = await self.kinopoisk.search_by_keyword(query_text)
                             if kp_meta:
@@ -4116,12 +4314,20 @@ class GrabberManager:
                 parse_mode="html",
             )
 
-    async def _run_grab_top(self, *, preset: str = "popular", limit: int = 500) -> None:
+    async def _run_grab_top(
+        self,
+        *,
+        preset: str = "popular",
+        limit: int = 500,
+        source: str | None = None,
+    ) -> None:
+        eff_source = self.normalize_search_source(source) if source else self.get_search_source()
+        src_label = self.get_search_source_label(eff_source)
         self.progress = {
-            "mode": f"/grab_top {preset}",
+            "mode": f"/grab_top {eff_source} {preset}",
             "total": limit,
             "index": 0,
-            "current": "Загрузка списка Кинопоиска...",
+            "current": f"Загрузка списка ({src_label})...",
             "processed": 0,
             "skipped": 0,
             "not_found": 0,
@@ -4141,37 +4347,108 @@ class GrabberManager:
         try:
             await self._prepare_channel_state(full_verify=False)
             fetch_limit = min(limit + max(60, limit // 2), 1000)
-            candidates = await self.kinopoisk.fetch_collection(
-                preset=preset,
-                limit=fetch_limit,
-                skip_kp_ids=self.get_live_kp_ids(),
-            )
+
+            has_kp = bool(self.kinopoisk and self.kinopoisk.is_configured())
+            has_tmdb = bool(self.tmdb and self.tmdb.is_configured())
+
+            kp_items: list[KinopoiskMedia] = []
+            tmdb_items: list[TmdbMedia] = []
+
+            if eff_source in ("kp", "both") and has_kp:
+                kp_items = await self.kinopoisk.fetch_collection(
+                    preset=preset,
+                    limit=fetch_limit,
+                    skip_kp_ids=self.get_live_kp_ids(),
+                )
+
+            if eff_source in ("tmdb", "both") and has_tmdb:
+                live_imdb_ids = {
+                    parse_imdb_id(item.get("imdb_id"))
+                    for item in self.catalog.values()
+                    if item.get("imdb_id")
+                }
+                live_imdb_clean = {x for x in live_imdb_ids if x}
+                tmdb_items = await self.tmdb.fetch_collection(
+                    preset=preset,
+                    limit=fetch_limit,
+                    skip_imdb_ids=live_imdb_clean,
+                )
+
+            candidates: list[tuple[str, Any]] = []
+            seen_cand_titles: set[str] = set()
+            seen_cand_imdb: set[str] = set()
+
+            def _enqueue_kp(km: KinopoiskMedia) -> None:
+                tk = f"{_title_match_key(km.title)}:{km.year or ''}"
+                if tk:
+                    seen_cand_titles.add(tk)
+                candidates.append(("kp", km))
+
+            def _enqueue_tmdb(tm: TmdbMedia) -> None:
+                iid = parse_imdb_id(tm.imdb_id or "")
+                if iid:
+                    if iid in seen_cand_imdb:
+                        return
+                    seen_cand_imdb.add(iid)
+                tk = f"{_title_match_key(tm.title)}:{tm.year or ''}"
+                if tk:
+                    if tk in seen_cand_titles:
+                        return
+                    seen_cand_titles.add(tk)
+                candidates.append(("tmdb", tm))
+
+            if eff_source == "both" and kp_items and tmdb_items:
+                for km, tm in zip(kp_items, tmdb_items):
+                    _enqueue_kp(km)
+                    _enqueue_tmdb(tm)
+                for km in kp_items[len(tmdb_items):]:
+                    _enqueue_kp(km)
+                for tm in tmdb_items[len(kp_items):]:
+                    _enqueue_tmdb(tm)
+            else:
+                for km in kp_items:
+                    _enqueue_kp(km)
+                for tm in tmdb_items:
+                    _enqueue_tmdb(tm)
+
             if not candidates:
                 await self._notify_admin(
-                    f"⚠️ Не удалось получить подборку Кинопоиска (<code>{html.escape(preset)}</code>). Проверьте `KINOPOISK_API_KEY`.",
+                    f"⚠️ Не удалось получить подборку <b>{html.escape(src_label)}</b> "
+                    f"(<code>{html.escape(preset)}</code>). Проверьте ключи API.",
                     parse_mode="html",
                 )
                 return
 
             self.progress["total"] = limit
             await self._notify_admin(
-                f"📚 Получено кандидатов из Кинопоиска: <code>{len(candidates)}</code>.\n"
+                f"📚 Получено кандидатов (<b>{html.escape(src_label)}</b>): <code>{len(candidates)}</code>.\n"
                 f"Начинаю выгрузку до <code>{limit}</code> новых тайтлов (дубликаты в канале и БД пропускаются). "
                 f"Остановить: /stop_grab",
                 parse_mode="html",
             )
 
-            for idx, kp_meta in enumerate(candidates, start=1):
+            for idx, (kind, meta) in enumerate(candidates, start=1):
                 if self.stop_event.is_set():
                     raise GrabCancelled()
                 if self.progress["processed"] >= limit:
                     break
 
-                display = kp_meta.display_title()
-                self.progress["index"] = idx
-                self.progress["current"] = f"{display} (kp{kp_meta.kp_id})"
+                if kind == "kp":
+                    kp_meta: KinopoiskMedia = meta
+                    display = kp_meta.display_title()
+                    cur_label = f"{display} (kp{kp_meta.kp_id})"
+                    already = await self.is_in_channel(title=display, kp_id=kp_meta.kp_id)
+                else:
+                    tmdb_meta: TmdbMedia = meta
+                    display = tmdb_meta.display_title()
+                    iid = parse_imdb_id(tmdb_meta.imdb_id or "")
+                    cur_label = f"{display} ({iid or f'tmdb{tmdb_meta.tmdb_id}'})"
+                    already = await self.is_in_channel(title=display, imdb_id=iid)
 
-                if await self.is_in_channel(title=display, kp_id=kp_meta.kp_id):
+                self.progress["index"] = idx
+                self.progress["current"] = cur_label
+
+                if already:
                     self.progress["skipped"] += 1
                     continue
 
@@ -4179,12 +4456,20 @@ class GrabberManager:
                 for _attempt in range(5):
                     try:
                         hit_source = True
-                        res = await self._process_kp_media(
-                            query_text=f"kp{kp_meta.kp_id}",
-                            kp_meta=kp_meta,
-                            notify_duplicate=False,
-                            send_report=False,
-                        )
+                        if kind == "kp":
+                            res = await self._process_kp_media(
+                                query_text=f"kp{kp_meta.kp_id}",
+                                kp_meta=kp_meta,
+                                notify_duplicate=False,
+                                send_report=False,
+                            )
+                        else:
+                            res = await self._process_tmdb_media(
+                                query_text=tmdb_meta.imdb_id or display,
+                                tmdb_meta=tmdb_meta,
+                                notify_duplicate=False,
+                                send_report=False,
+                            )
                         if res["status"] == "duplicate":
                             self.progress["skipped"] += 1
                         else:
@@ -4194,18 +4479,15 @@ class GrabberManager:
                     except GrabCancelled:
                         raise
                     except BotCheckRequiredError as bc_err:
-                        await self._handle_bot_check_pause(
-                            bc_err,
-                            context=f"{display} (kp{kp_meta.kp_id})",
-                        )
+                        await self._handle_bot_check_pause(bc_err, context=cur_label)
                         continue
                     except SourceNotFoundError:
                         self.progress["not_found"] += 1
-                        logger.info(f"/grab_top: kp{kp_meta.kp_id} ({display}) not found in @{self.source_bot}")
+                        logger.info(f"/grab_top: {cur_label} not found in @{self.source_bot}")
                         break
                     except Exception as e:
                         self.progress["failed"] += 1
-                        logger.error(f"Error in /grab_top kp{kp_meta.kp_id}: {e}", exc_info=True)
+                        logger.error(f"Error in /grab_top {cur_label}: {e}", exc_info=True)
                         break
 
                 if self.progress["processed"] > 0 and self.progress["processed"] % 10 == 0:
@@ -4224,7 +4506,7 @@ class GrabberManager:
             await self._send_batch_bundle(batch_records, label=f"/grab_top {preset}")
             await self._notify_admin(
                 f"✅ <b>Массовый импорт /grab_top завершён!</b>\n"
-                f"• Подборка: <code>{html.escape(preset)}</code>\n"
+                f"• Источник: <b>{html.escape(src_label)}</b> · Подборка: <code>{html.escape(preset)}</code>\n"
                 f"• Добавлено: <code>{self.progress['processed']}</code>\n"
                 f"• Пропущено (уже были в канале): <code>{self.progress['skipped']}</code>\n"
                 f"• Нет у @{html.escape(self.source_bot)}: <code>{self.progress['not_found']}</code>\n"
