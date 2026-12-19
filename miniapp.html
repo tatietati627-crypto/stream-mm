@@ -2318,6 +2318,385 @@
         opacity: 1 !important;
       }
     }
+    /* Profile & Settings Screen (matched to grouped matte reference layout) */
+    .profile-view {
+      display: none;
+      width: 100%;
+      max-width: 560px;
+      margin: 0 auto;
+      padding: 8px 0 24px;
+    }
+
+    .profile-view.active {
+      display: block;
+      animation: viewFadeSlide 260ms var(--ease-out);
+    }
+
+    .profile-hero {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      padding: 14px 16px 20px;
+      gap: 10px;
+    }
+
+    .profile-avatar {
+      position: relative;
+      width: 82px;
+      height: 82px;
+      border-radius: 9999px;
+      background: linear-gradient(135deg, #ee5087 0%, #8b5cf6 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      flex-shrink: 0;
+      border: 1px solid var(--hairline-strong);
+      color: #ffffff;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .profile-avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .profile-avatar.guest {
+      background: var(--tg-theme-secondary-bg-color);
+      color: var(--tg-theme-hint-color);
+      border-color: var(--hairline);
+    }
+
+    .profile-hero-name {
+      margin: 0;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--tg-theme-text-color);
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .profile-hero-sub {
+      margin: -4px 0 0;
+      font-size: 13.5px;
+      color: var(--tg-theme-hint-color);
+      max-width: 340px;
+      line-height: 1.4;
+      word-break: break-word;
+    }
+
+    .settings-group-label {
+      margin: 18px 12px 8px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--tg-theme-hint-color);
+      letter-spacing: 0.005em;
+    }
+
+    .settings-group-label:first-of-type {
+      margin-top: 4px;
+    }
+
+    .settings-card {
+      background: #1c1c20;
+      border-radius: 22px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.055);
+    }
+
+    :root[data-theme="light"] .settings-card {
+      background: #ffffff;
+      border-color: rgba(15, 23, 42, 0.07);
+    }
+
+    .settings-row {
+      position: relative;
+      width: 100%;
+      min-height: 54px;
+      padding: 10px 16px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      border: none;
+      background: transparent;
+      color: var(--tg-theme-text-color);
+      text-align: left;
+      cursor: pointer;
+      transition: background-color 150ms var(--ease-out);
+    }
+
+    .settings-row:active {
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    :root[data-theme="light"] .settings-row:active {
+      background: rgba(15, 23, 42, 0.05);
+    }
+
+    @media (hover: hover) {
+      .settings-row:hover {
+        background: rgba(255, 255, 255, 0.04);
+      }
+      :root[data-theme="light"] .settings-row:hover {
+        background: rgba(15, 23, 42, 0.035);
+      }
+    }
+
+    .settings-row + .settings-row::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 52px;
+      right: 16px;
+      height: 1px;
+      background: rgba(255, 255, 255, 0.07);
+    }
+
+    :root[data-theme="light"] .settings-row + .settings-row::before {
+      background: rgba(15, 23, 42, 0.07);
+    }
+
+    .settings-row-icon {
+      width: 24px;
+      height: 24px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--tg-theme-text-color);
+    }
+
+    .settings-row-icon svg {
+      width: 22px;
+      height: 22px;
+    }
+
+    .settings-row.accent .settings-row-icon,
+    .settings-row.accent .settings-row-label {
+      color: #ee5087;
+    }
+
+    :root[data-theme="light"] .settings-row.accent .settings-row-icon,
+    :root[data-theme="light"] .settings-row.accent .settings-row-label {
+      color: #d63663;
+    }
+
+    .settings-row.danger .settings-row-icon,
+    .settings-row.danger .settings-row-label {
+      color: #f87171;
+    }
+
+    :root[data-theme="light"] .settings-row.danger .settings-row-icon,
+    :root[data-theme="light"] .settings-row.danger .settings-row-label {
+      color: #dc2626;
+    }
+
+    .settings-row-label {
+      flex: 1;
+      min-width: 0;
+      font-size: 16px;
+      font-weight: 500;
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .settings-row-value {
+      font-size: 15px;
+      font-weight: 400;
+      color: var(--tg-theme-hint-color);
+      max-width: 44%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      text-align: right;
+    }
+
+    .settings-row-value.linked {
+      color: #ee5087;
+      font-weight: 500;
+    }
+
+    :root[data-theme="light"] .settings-row-value.linked {
+      color: #d63663;
+    }
+
+    .settings-row-chevron {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      color: var(--tg-theme-hint-color);
+      opacity: 0.65;
+    }
+
+    .settings-note {
+      margin: 12px 14px 0;
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: var(--tg-theme-hint-color);
+    }
+
+    /* Auth / Profile Bottom Sheet */
+    .auth-sheet-body {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      padding: 4px 0 6px;
+    }
+
+    .auth-sheet-desc {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.45;
+      color: var(--tg-theme-hint-color);
+    }
+
+    .auth-input {
+      width: 100%;
+      height: 48px;
+      border-radius: 14px;
+      border: 1px solid var(--hairline-strong);
+      background: var(--tg-theme-bg-color);
+      color: var(--tg-theme-text-color);
+      padding: 0 14px;
+      font-size: 16px;
+      outline: none;
+      transition: border-color 160ms var(--ease-out);
+    }
+
+    .auth-input:focus {
+      border-color: #ee5087;
+    }
+
+    .auth-input.otp {
+      text-align: center;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: 0.34em;
+      padding: 0 8px 0 16px;
+      height: 56px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .auth-primary-btn {
+      width: 100%;
+      min-height: 48px;
+      border: none;
+      border-radius: 15px;
+      background: #ee5087;
+      color: #ffffff;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform 140ms var(--ease-out), opacity 160ms var(--ease-out);
+    }
+
+    .auth-primary-btn:active {
+      transform: scale(0.98);
+    }
+
+    .auth-primary-btn:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+    }
+
+    .auth-secondary-btn {
+      width: 100%;
+      min-height: 46px;
+      border: 1px solid var(--hairline-strong);
+      border-radius: 15px;
+      background: transparent;
+      color: var(--tg-theme-text-color);
+      font-size: 14.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      text-decoration: none;
+      transition: background-color 150ms var(--ease-out), transform 140ms var(--ease-out);
+    }
+
+    .auth-secondary-btn:active {
+      transform: scale(0.98);
+    }
+
+    .auth-secondary-btn.tg-btn {
+      border-color: rgba(42, 171, 238, 0.38);
+      background: rgba(42, 171, 238, 0.12);
+      color: #38bdf8;
+    }
+
+    :root[data-theme="light"] .auth-secondary-btn.tg-btn {
+      color: #0284c7;
+      background: rgba(2, 132, 199, 0.1);
+    }
+
+    .auth-secondary-btn.danger-btn {
+      border-color: rgba(248, 113, 113, 0.35);
+      color: #f87171;
+    }
+
+    .auth-error {
+      font-size: 13px;
+      color: #f87171;
+      line-height: 1.4;
+      min-height: 18px;
+    }
+
+    :root[data-theme="light"] .auth-error {
+      color: #dc2626;
+    }
+
+    .auth-link-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--tg-theme-hint-color);
+    }
+
+    .auth-text-btn {
+      border: none;
+      background: transparent;
+      color: #ee5087;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 2px;
+    }
+
+    .auth-text-btn:disabled {
+      color: var(--tg-theme-hint-color);
+      cursor: default;
+    }
+
+    .auth-steps-pill {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: var(--surface-soft);
+      font-size: 13.5px;
+      line-height: 1.4;
+      color: var(--tg-theme-text-color);
+    }
   </style>
 </head>
 <body>
@@ -2516,6 +2895,9 @@
           </div>
         </div>
       </section>
+
+      <!-- Profile & Settings View -->
+      <section class="profile-view" id="profileView" aria-label="Профиль и настройки"></section>
     </main>
 
     <div class="toast" id="toastEl" role="status" aria-live="polite"></div>
@@ -2534,6 +2916,23 @@
           </button>
         </div>
         <div class="share-actions-list" id="shareActionsList"></div>
+      </div>
+    </div>
+
+    <!-- Auth / Profile Bottom Sheet Modal -->
+    <div class="share-backdrop" id="authSheetBackdrop" role="dialog" aria-modal="true" aria-labelledby="authSheetTitle">
+      <div class="share-sheet" id="authSheet">
+        <div class="share-handle"></div>
+        <div class="share-sheet-head">
+          <h3 class="share-sheet-title" id="authSheetTitle">Вход</h3>
+          <button class="share-close-btn" id="closeAuthSheetBtn" type="button" aria-label="Закрыть">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+        <div class="auth-sheet-body" id="authSheetBody"></div>
       </div>
     </div>
 
@@ -2559,19 +2958,6 @@
           </span>
           <span class="nav-tab-label">Каталог</span>
         </button>
-        <button class="nav-tab" data-tab="search" type="button" aria-label="Поиск">
-          <span class="nav-icon-wrap" aria-hidden="true">
-            <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="10.8" cy="10.8" r="6.8"></circle>
-              <line x1="16" y1="16" x2="20.5" y2="20.5"></line>
-            </svg>
-            <svg class="icon-solid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="10.8" cy="10.8" r="6.8" fill="currentColor" fill-opacity="0.2"></circle>
-              <line x1="16" y1="16" x2="20.5" y2="20.5"></line>
-            </svg>
-          </span>
-          <span class="nav-tab-label">Поиск</span>
-        </button>
         <button class="nav-tab" data-tab="continue" type="button" aria-label="История">
           <span class="nav-icon-wrap" aria-hidden="true">
             <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
@@ -2594,6 +2980,18 @@
             </svg>
           </span>
           <span class="nav-tab-label">Избранное</span>
+        </button>
+        <button class="nav-tab" data-tab="profile" type="button" aria-label="Профиль">
+          <span class="nav-icon-wrap" aria-hidden="true">
+            <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3.2"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+            <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
+              <path fill-rule="evenodd" clip-rule="evenodd" d="M10.325 2.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM12 15.2a3.2 3.2 0 100-6.4 3.2 3.2 0 000 6.4z"></path>
+            </svg>
+          </span>
+          <span class="nav-tab-label">Профиль</span>
         </button>
       </div>
     </nav>
@@ -2821,6 +3219,10 @@
         deepLinkHandled: false,
         progressMap: loadJson(LS_PROGRESS, {}),
         favorites: loadJson(LS_FAVS, {}),
+        authLoaded: false,
+        authConfigured: false,
+        resendEnabled: false,
+        user: null,
       };
 
       let toastTimer = null;
@@ -3214,12 +3616,20 @@
           verifyGate.innerHTML = "";
           bottomNav.style.display = "";
           if (!state.selectedItem) {
-            catalogView.classList.remove("hidden");
+            if (state.tab === "profile") {
+              catalogView.classList.add("hidden");
+              const pv = document.getElementById("profileView");
+              if (pv) pv.classList.add("active");
+            } else {
+              catalogView.classList.remove("hidden");
+            }
           }
           return false;
         }
 
         catalogView.classList.add("hidden");
+        const pvHide = document.getElementById("profileView");
+        if (pvHide) pvHide.classList.remove("active");
         detailView.classList.remove("active");
         bottomNav.style.display = "none";
         topCount.textContent = "Проверка";
@@ -3571,6 +3981,8 @@
         document.title = (item.title ? (item.title + " — Kino+") : "Kino+");
 
         document.getElementById("catalogView").classList.add("hidden");
+        const pvOnOpen = document.getElementById("profileView");
+        if (pvOnOpen) pvOnOpen.classList.remove("active");
         const detailView = document.getElementById("detailView");
         detailView.classList.remove("active");
         void detailView.offsetWidth; // trigger smooth entrance animation
@@ -3655,7 +4067,10 @@
         const clearSearchBtn = document.getElementById("clearSearchBtn");
         if (searchInput) searchInput.value = term;
         if (clearSearchBtn) clearSearchBtn.classList.add("visible");
-        setActiveNavTab(term ? "search" : "catalog", true);
+        const pvSearch = document.getElementById("profileView");
+        if (pvSearch) pvSearch.classList.remove("active");
+        document.getElementById("catalogView").classList.remove("hidden");
+        setActiveNavTab("catalog", true);
         renderCatalog();
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
@@ -3804,7 +4219,14 @@
         state.detailStageMode = "preview";
         setDetailsExpanded(false);
         document.getElementById("detailView").classList.remove("active");
-        document.getElementById("catalogView").classList.remove("hidden");
+        if (state.tab === "profile") {
+          document.getElementById("catalogView").classList.add("hidden");
+          const pvBack = document.getElementById("profileView");
+          if (pvBack) pvBack.classList.add("active");
+          renderProfileView();
+        } else {
+          document.getElementById("catalogView").classList.remove("hidden");
+        }
 
         if (!isTelegramEnv && window.history && typeof window.history.replaceState === "function") {
           try {
@@ -4596,6 +5018,7 @@
           updatedAt: Date.now(),
         };
         saveJson(LS_PROGRESS, state.progressMap);
+        scheduleLibrarySync();
       }
 
       function handleDeepLinkIfNeeded() {
@@ -4820,36 +5243,36 @@
       }
 
       function activateNavTab(nextTab, fromUser) {
-        if (nextTab === "search") {
-          const prevDataTab = state.tab;
-          if (state.selectedItem) {
-            closeDetail();
-          }
-          state.tab = "catalog";
-          setActiveNavTab("search", true);
-          if (prevDataTab !== "catalog") {
-            state.visibleCount = PAGE_SIZE;
-            renderCatalog();
-            replayCatalogViewTransition();
-          }
-          window.scrollTo({ top: 0, behavior: "smooth" });
-          try {
-            searchInput.focus({ preventScroll: true });
-          } catch (e) {
-            try { searchInput.focus(); } catch (err) {}
-          }
-          return;
-        }
+        const profileViewEl = document.getElementById("profileView");
+        const catalogViewEl = document.getElementById("catalogView");
         const prevTab = state.tab;
         const wasDetailOpen = Boolean(state.selectedItem);
         if (wasDetailOpen) {
           closeDetail();
         }
         state.tab = nextTab;
+        setActiveNavTab(nextTab, true);
+
+        if (nextTab === "profile") {
+          catalogViewEl.classList.add("hidden");
+          if (profileViewEl) {
+            profileViewEl.classList.remove("active");
+            void profileViewEl.offsetWidth;
+            profileViewEl.classList.add("active");
+          }
+          renderProfileView();
+          if (!state.authLoaded) {
+            fetchAuthMe();
+          }
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        }
+
+        if (profileViewEl) profileViewEl.classList.remove("active");
+        catalogViewEl.classList.remove("hidden");
         if (prevTab !== nextTab || fromUser) {
           state.visibleCount = PAGE_SIZE;
         }
-        setActiveNavTab(nextTab, true);
         renderCatalog();
         if (prevTab !== nextTab || wasDetailOpen) {
           replayCatalogViewTransition();
@@ -4938,11 +5361,7 @@
         bottomNavInner.addEventListener("pointercancel", function (e) { finishNavPointer(e, true); });
       }
 
-      searchInput.addEventListener("focus", function () {
-        if (!state.selectedItem && state.tab === "catalog" && activeNavKey !== "search") {
-          setActiveNavTab("search", true);
-        }
-      });
+      // Keep focus cleanly inside catalog tab without hijacking bottom nav
 
       navTabs.forEach(function (tabBtn) {
         tabBtn.addEventListener("click", function () {
@@ -5032,6 +5451,7 @@
           showToast("Добавлено в избранное");
         }
         saveJson(LS_FAVS, state.favorites);
+        scheduleLibrarySync();
         renderDetail(false);
       });
 
@@ -5071,6 +5491,9 @@
         state.visibleCount = PAGE_SIZE;
         searchInput.value = "";
         clearSearchBtn.classList.remove("visible");
+        const pvLogo = document.getElementById("profileView");
+        if (pvLogo) pvLogo.classList.remove("active");
+        document.getElementById("catalogView").classList.remove("hidden");
         setActiveNavTab("catalog", true);
         renderCatalog();
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -5200,7 +5623,808 @@
         }
       });
 
-      // Automatically re-check verification when returning from bot chat
+      // ------------------------------------------------------------------
+      // Profile, Settings, Supabase Auth (Email Resend OTP + Telegram Bot Code)
+      // ------------------------------------------------------------------
+      const authSheetBackdrop = document.getElementById("authSheetBackdrop");
+      const authSheetTitle = document.getElementById("authSheetTitle");
+      const authSheetBody = document.getElementById("authSheetBody");
+      const closeAuthSheetBtn = document.getElementById("closeAuthSheetBtn");
+      let syncTimer = null;
+      let resendTimer = null;
+
+      function createSvgIcon(pathsHtml, viewBox) {
+        const span = document.createElement("span");
+        span.className = "settings-row-icon";
+        span.innerHTML = '<svg viewBox="' + (viewBox || "0 0 24 24") + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + pathsHtml + "</svg>";
+        return span;
+      }
+
+      function createChevronSvg() {
+        const span = document.createElement("span");
+        span.className = "settings-row-chevron";
+        span.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+        return span;
+      }
+
+      function makeSettingsRow(opts) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "settings-row" + (opts.accent ? " accent" : "") + (opts.danger ? " danger" : "");
+        btn.appendChild(createSvgIcon(opts.iconPaths));
+        const label = document.createElement("span");
+        label.className = "settings-row-label";
+        label.textContent = opts.label || "";
+        btn.appendChild(label);
+        if (opts.value) {
+          const val = document.createElement("span");
+          val.className = "settings-row-value" + (opts.valueLinked ? " linked" : "");
+          val.textContent = opts.value;
+          btn.appendChild(val);
+        }
+        if (opts.chevron !== false) {
+          btn.appendChild(createChevronSvg());
+        }
+        if (typeof opts.onClick === "function") {
+          btn.addEventListener("click", function () {
+            haptic("light");
+            opts.onClick();
+          });
+        }
+        return btn;
+      }
+
+      function makeSettingsSection(titleText, rows) {
+        const frag = document.createDocumentFragment();
+        const label = document.createElement("div");
+        label.className = "settings-group-label";
+        label.textContent = titleText;
+        frag.appendChild(label);
+        const card = document.createElement("div");
+        card.className = "settings-card";
+        rows.forEach(function (r) { card.appendChild(r); });
+        frag.appendChild(card);
+        return frag;
+      }
+
+      function getInitials(name, fallback) {
+        const s = String(name || fallback || "K").replace(/^@/, "").trim();
+        if (!s) return "K";
+        const parts = s.split(/\s+/).filter(Boolean);
+        if (parts.length >= 2) {
+          return (parts[0][0] + parts[1][0]).toUpperCase();
+        }
+        return s.slice(0, 2).toUpperCase();
+      }
+
+      function safeAvatarUrl(raw) {
+        const s = String(raw || "").trim();
+        if (/^\/api\/avatar\/tg\/\d+$/.test(s)) return s;
+        if (s.startsWith("https://")) return s;
+        return "";
+      }
+
+      function getBotDeepLink(payload) {
+        const botName = (state.botUsername || "").replace(/^@/, "").trim();
+        if (!botName) return "";
+        return "https://t.me/" + encodeURIComponent(botName) + "?start=" + encodeURIComponent(payload || "auth_login");
+      }
+
+      function openUrlExternally(url) {
+        if (!url) return;
+        if (tg && typeof tg.openTelegramLink === "function" && url.startsWith("https://t.me/")) {
+          try { tg.openTelegramLink(url); return; } catch (e) {}
+        }
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+
+      async function apiAuthRequest(path, payload, method) {
+        const opts = {
+          method: method || (payload ? "POST" : "GET"),
+          credentials: "same-origin",
+          headers: {
+            "X-Requested-With": "KinoPlus",
+          },
+        };
+        if (payload !== undefined && opts.method !== "GET") {
+          opts.headers["Content-Type"] = "application/json";
+          opts.body = JSON.stringify(payload);
+        }
+        const resp = await fetch(path, opts);
+        let data = {};
+        try { data = await resp.json(); } catch (e) {}
+        return { status: resp.status, ok: resp.ok, data: data };
+      }
+
+      function applyServerUser(userObj, mergeLocal) {
+        state.user = userObj || null;
+        if (!state.user) return;
+        const sFavs = Array.isArray(state.user.favorites) ? state.user.favorites : [];
+        let changedFavs = false;
+        sFavs.forEach(function (id) {
+          if (id && !state.favorites[id]) {
+            state.favorites[id] = true;
+            changedFavs = true;
+          }
+        });
+        if (changedFavs) saveJson(LS_FAVS, state.favorites);
+
+        const sProg = (state.user.progress && typeof state.user.progress === "object") ? state.user.progress : {};
+        let changedProg = false;
+        Object.keys(sProg).forEach(function (id) {
+          const sv = sProg[id];
+          const lv = state.progressMap[id];
+          if (sv && (!lv || Number(sv.updatedAt || 0) > Number(lv.updatedAt || 0))) {
+            state.progressMap[id] = sv;
+            changedProg = true;
+          }
+        });
+        if (changedProg) saveJson(LS_PROGRESS, state.progressMap);
+        if (mergeLocal) {
+          syncLibraryWithServer(false);
+        }
+      }
+
+      function scheduleLibrarySync() {
+        if (!state.user || !state.authConfigured) return;
+        if (syncTimer) clearTimeout(syncTimer);
+        syncTimer = setTimeout(function () {
+          syncLibraryWithServer(false);
+        }, 1600);
+      }
+
+      async function syncLibraryWithServer(showMessage) {
+        if (!state.user || !state.authConfigured) return;
+        const favList = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); });
+        try {
+          const res = await apiAuthRequest("/api/profile/sync", {
+            favorites: favList,
+            progress: state.progressMap,
+          });
+          if (res.ok && res.data && res.data.user) {
+            applyServerUser(res.data.user, false);
+            if (state.tab === "profile") renderProfileView();
+            if (showMessage) showToast("Библиотека синхронизирована");
+          } else if (showMessage) {
+            showToast((res.data && res.data.error) || "Ошибка синхронизации");
+          }
+        } catch (e) {
+          if (showMessage) showToast("Ошибка сети при синхронизации");
+        }
+      }
+
+      async function fetchAuthMe() {
+        try {
+          const res = await apiAuthRequest("/api/auth/me", undefined, "GET");
+          state.authLoaded = true;
+          if (res.ok && res.data) {
+            state.authConfigured = Boolean(res.data.configured);
+            state.resendEnabled = Boolean(res.data.resend_enabled);
+            if (res.data.bot_username) state.botUsername = res.data.bot_username;
+            if (res.data.authenticated && res.data.user) {
+              applyServerUser(res.data.user, true);
+            } else {
+              state.user = null;
+            }
+          }
+        } catch (e) {
+          state.authLoaded = true;
+        }
+        if (state.tab === "profile") renderProfileView();
+      }
+
+      function closeAuthSheet() {
+        if (resendTimer) {
+          clearInterval(resendTimer);
+          resendTimer = null;
+        }
+        if (authSheetBackdrop) authSheetBackdrop.classList.remove("visible");
+      }
+
+      function openAuthSheet(titleText) {
+        if (resendTimer) {
+          clearInterval(resendTimer);
+          resendTimer = null;
+        }
+        authSheetTitle.textContent = titleText;
+        authSheetBody.innerHTML = "";
+        authSheetBackdrop.classList.add("visible");
+      }
+
+      if (closeAuthSheetBtn) {
+        closeAuthSheetBtn.addEventListener("click", closeAuthSheet);
+      }
+      if (authSheetBackdrop) {
+        authSheetBackdrop.addEventListener("click", function (e) {
+          if (e.target === authSheetBackdrop) closeAuthSheet();
+        });
+      }
+
+      function openEmailAuthSheet(mode) {
+        const isLink = mode === "link";
+        openAuthSheet(isLink ? "Привязать Email" : "Вход по Email");
+
+        const desc = document.createElement("p");
+        desc.className = "auth-sheet-desc";
+        desc.textContent = isLink
+          ? "Введите почту — мы отправим 6-значный код для привязки к вашему профилю."
+          : "Введите почту — мы отправим одноразовый 6-значный код для входа или регистрации.";
+
+        const emailInput = document.createElement("input");
+        emailInput.type = "email";
+        emailInput.className = "auth-input";
+        emailInput.placeholder = "name@example.com";
+        emailInput.autocomplete = "email";
+        emailInput.inputMode = "email";
+
+        const errEl = document.createElement("div");
+        errEl.className = "auth-error";
+
+        const sendBtn = document.createElement("button");
+        sendBtn.type = "button";
+        sendBtn.className = "auth-primary-btn";
+        sendBtn.textContent = "Отправить код";
+
+        authSheetBody.appendChild(desc);
+        authSheetBody.appendChild(emailInput);
+        authSheetBody.appendChild(errEl);
+        authSheetBody.appendChild(sendBtn);
+
+        let sentEmail = "";
+
+        function showOtpStep(emailVal, cooldownSec) {
+          sentEmail = emailVal;
+          authSheetBody.innerHTML = "";
+
+          const otpDesc = document.createElement("p");
+          otpDesc.className = "auth-sheet-desc";
+          otpDesc.textContent = "Мы отправили 6-значный код на " + emailVal + ". Проверьте входящие и папку «Спам».";
+
+          const codeInput = document.createElement("input");
+          codeInput.type = "text";
+          codeInput.className = "auth-input otp";
+          codeInput.placeholder = "••••••";
+          codeInput.inputMode = "numeric";
+          codeInput.autocomplete = "one-time-code";
+          codeInput.maxLength = 6;
+
+          const otpErr = document.createElement("div");
+          otpErr.className = "auth-error";
+
+          const verifyBtn = document.createElement("button");
+          verifyBtn.type = "button";
+          verifyBtn.className = "auth-primary-btn";
+          verifyBtn.textContent = isLink ? "Подтвердить и привязать" : "Войти";
+
+          const linkRow = document.createElement("div");
+          linkRow.className = "auth-link-row";
+
+          const changeBtn = document.createElement("button");
+          changeBtn.type = "button";
+          changeBtn.className = "auth-text-btn";
+          changeBtn.textContent = "Изменить почту";
+          changeBtn.addEventListener("click", function () {
+            openEmailAuthSheet(mode);
+          });
+
+          const resendBtn = document.createElement("button");
+          resendBtn.type = "button";
+          resendBtn.className = "auth-text-btn";
+          let remaining = Number(cooldownSec || 45);
+          function tickResend() {
+            if (remaining > 0) {
+              resendBtn.disabled = true;
+              resendBtn.textContent = "Повторить (" + remaining + "с)";
+              remaining -= 1;
+            } else {
+              resendBtn.disabled = false;
+              resendBtn.textContent = "Отправить снова";
+              if (resendTimer) { clearInterval(resendTimer); resendTimer = null; }
+            }
+          }
+          tickResend();
+          resendTimer = setInterval(tickResend, 1000);
+
+          resendBtn.addEventListener("click", async function () {
+            resendBtn.disabled = true;
+            otpErr.textContent = "";
+            const rr = await apiAuthRequest("/api/auth/email/send", { email: sentEmail, mode: mode });
+            if (rr.ok) {
+              remaining = Number((rr.data && rr.data.resend_after) || 45);
+              tickResend();
+              if (!resendTimer) resendTimer = setInterval(tickResend, 1000);
+              showToast("Код отправлен повторно");
+            } else {
+              otpErr.textContent = (rr.data && rr.data.error) || "Не удалось отправить код";
+              resendBtn.disabled = false;
+            }
+          });
+
+          linkRow.appendChild(changeBtn);
+          linkRow.appendChild(resendBtn);
+
+          async function submitOtp() {
+            const rawCode = codeInput.value.replace(/\D+/g, "").slice(0, 6);
+            codeInput.value = rawCode;
+            if (rawCode.length !== 6) {
+              otpErr.textContent = "Введите 6 цифр из письма";
+              return;
+            }
+            verifyBtn.disabled = true;
+            otpErr.textContent = "";
+            try {
+              const res = await apiAuthRequest("/api/auth/email/verify", {
+                email: sentEmail,
+                code: rawCode,
+                mode: mode,
+              });
+              if (res.ok && res.data && res.data.user) {
+                applyServerUser(res.data.user, !isLink);
+                closeAuthSheet();
+                renderProfileView();
+                showToast(isLink ? "Почта успешно привязана" : "Вы вошли в Kino+");
+              } else {
+                otpErr.textContent = (res.data && res.data.error) || "Неверный код";
+              }
+            } catch (e) {
+              otpErr.textContent = "Ошибка соединения с сервером";
+            } finally {
+              verifyBtn.disabled = false;
+            }
+          }
+
+          codeInput.addEventListener("input", function () {
+            codeInput.value = codeInput.value.replace(/\D+/g, "").slice(0, 6);
+            if (codeInput.value.length === 6) {
+              submitOtp();
+            }
+          });
+          verifyBtn.addEventListener("click", submitOtp);
+
+          authSheetBody.appendChild(otpDesc);
+          authSheetBody.appendChild(codeInput);
+          authSheetBody.appendChild(otpErr);
+          authSheetBody.appendChild(verifyBtn);
+          authSheetBody.appendChild(linkRow);
+          setTimeout(function () { try { codeInput.focus(); } catch (e) {} }, 120);
+        }
+
+        async function handleSendEmail() {
+          const emailVal = emailInput.value.trim().toLowerCase();
+          if (!emailVal || emailVal.indexOf("@") < 1 || emailVal.indexOf(".") < 3) {
+            errEl.textContent = "Введите корректный адрес почты";
+            return;
+          }
+          sendBtn.disabled = true;
+          errEl.textContent = "";
+          try {
+            const res = await apiAuthRequest("/api/auth/email/send", { email: emailVal, mode: mode });
+            if (res.ok) {
+              showOtpStep(emailVal, (res.data && res.data.resend_after) || 45);
+            } else {
+              errEl.textContent = (res.data && res.data.error) || "Не удалось отправить код";
+            }
+          } catch (e) {
+            errEl.textContent = "Ошибка соединения с сервером";
+          } finally {
+            sendBtn.disabled = false;
+          }
+        }
+
+        sendBtn.addEventListener("click", handleSendEmail);
+        emailInput.addEventListener("keydown", function (e) {
+          if (e.key === "Enter") handleSendEmail();
+        });
+        setTimeout(function () { try { emailInput.focus(); } catch (e) {} }, 120);
+      }
+
+      function openTelegramAuthSheet(mode) {
+        const isLink = mode === "link";
+        openAuthSheet(isLink ? "Привязать Telegram" : "Вход через Telegram");
+
+        const steps = document.createElement("div");
+        steps.className = "auth-steps-pill";
+        const s1 = document.createElement("div");
+        s1.textContent = "1. Нажмите «Открыть бота», чтобы получить 6-значный код.";
+        const s2 = document.createElement("div");
+        s2.textContent = "2. Скопируйте код из сообщения бота и вставьте его ниже.";
+        steps.appendChild(s1);
+        steps.appendChild(s2);
+
+        const deepLink = getBotDeepLink(isLink ? "auth_link" : "auth_login");
+        const openBotBtn = document.createElement("button");
+        openBotBtn.type = "button";
+        openBotBtn.className = "auth-secondary-btn tg-btn";
+        openBotBtn.textContent = state.botUsername
+          ? ("Открыть @" + state.botUsername)
+          : "Открыть Telegram бота";
+        openBotBtn.addEventListener("click", function () {
+          if (deepLink) {
+            openUrlExternally(deepLink);
+          } else {
+            showToast("Отправьте команду /login в боте");
+          }
+        });
+
+        const codeInput = document.createElement("input");
+        codeInput.type = "text";
+        codeInput.className = "auth-input otp";
+        codeInput.placeholder = "••••••";
+        codeInput.inputMode = "numeric";
+        codeInput.autocomplete = "one-time-code";
+        codeInput.maxLength = 6;
+
+        const errEl = document.createElement("div");
+        errEl.className = "auth-error";
+
+        const submitBtn = document.createElement("button");
+        submitBtn.type = "button";
+        submitBtn.className = "auth-primary-btn";
+        submitBtn.textContent = isLink ? "Привязать Telegram" : "Войти по коду";
+
+        async function submitTgCode() {
+          const rawCode = codeInput.value.replace(/\D+/g, "").slice(0, 6);
+          codeInput.value = rawCode;
+          if (rawCode.length !== 6) {
+            errEl.textContent = "Введите 6-значный код из бота";
+            return;
+          }
+          submitBtn.disabled = true;
+          errEl.textContent = "";
+          try {
+            const res = await apiAuthRequest("/api/auth/telegram/verify", {
+              code: rawCode,
+              mode: mode,
+            });
+            if (res.ok && res.data && res.data.user) {
+              applyServerUser(res.data.user, !isLink);
+              closeAuthSheet();
+              renderProfileView();
+              showToast(isLink ? "Telegram успешно привязан" : "Вы вошли через Telegram");
+            } else {
+              errEl.textContent = (res.data && res.data.error) || "Неверный или устаревший код";
+            }
+          } catch (e) {
+            errEl.textContent = "Ошибка соединения с сервером";
+          } finally {
+            submitBtn.disabled = false;
+          }
+        }
+
+        codeInput.addEventListener("input", function () {
+          codeInput.value = codeInput.value.replace(/\D+/g, "").slice(0, 6);
+          if (codeInput.value.length === 6) {
+            submitTgCode();
+          }
+        });
+        submitBtn.addEventListener("click", submitTgCode);
+
+        authSheetBody.appendChild(steps);
+        authSheetBody.appendChild(openBotBtn);
+        authSheetBody.appendChild(codeInput);
+        authSheetBody.appendChild(errEl);
+        authSheetBody.appendChild(submitBtn);
+
+        if (isTelegramEnv && tg && tg.initData) {
+          const oneTapBtn = document.createElement("button");
+          oneTapBtn.type = "button";
+          oneTapBtn.className = "auth-secondary-btn";
+          oneTapBtn.textContent = isLink
+            ? "Привязать текущий Telegram в 1 клик"
+            : "Войти текущим Telegram в 1 клик";
+          oneTapBtn.addEventListener("click", async function () {
+            oneTapBtn.disabled = true;
+            errEl.textContent = "";
+            try {
+              const res = await apiAuthRequest("/api/auth/telegram/initdata", {
+                init_data: tg.initData,
+                mode: mode,
+              });
+              if (res.ok && res.data && res.data.user) {
+                applyServerUser(res.data.user, !isLink);
+                closeAuthSheet();
+                renderProfileView();
+                showToast(isLink ? "Telegram привязан" : "Вы вошли в Kino+");
+              } else {
+                errEl.textContent = (res.data && res.data.error) || "Не удалось войти";
+              }
+            } catch (e) {
+              errEl.textContent = "Ошибка соединения";
+            } finally {
+              oneTapBtn.disabled = false;
+            }
+          });
+          authSheetBody.appendChild(oneTapBtn);
+        }
+      }
+
+      function openEditNameSheet() {
+        if (!state.user) return;
+        openAuthSheet("Имя профиля");
+        const input = document.createElement("input");
+        input.type = "text";
+        input.className = "auth-input";
+        input.maxLength = 40;
+        input.value = state.user.display_name || "";
+        input.placeholder = "Ваше имя";
+
+        const errEl = document.createElement("div");
+        errEl.className = "auth-error";
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "auth-primary-btn";
+        saveBtn.textContent = "Сохранить";
+
+        saveBtn.addEventListener("click", async function () {
+          const nameVal = input.value.trim();
+          if (!nameVal) {
+            errEl.textContent = "Введите имя";
+            return;
+          }
+          saveBtn.disabled = true;
+          errEl.textContent = "";
+          try {
+            const res = await apiAuthRequest("/api/profile/update", { display_name: nameVal });
+            if (res.ok && res.data && res.data.user) {
+              applyServerUser(res.data.user, false);
+              closeAuthSheet();
+              renderProfileView();
+              showToast("Имя обновлено");
+            } else {
+              errEl.textContent = (res.data && res.data.error) || "Не удалось сохранить";
+            }
+          } catch (e) {
+            errEl.textContent = "Ошибка соединения";
+          } finally {
+            saveBtn.disabled = false;
+          }
+        });
+
+        authSheetBody.appendChild(input);
+        authSheetBody.appendChild(errEl);
+        authSheetBody.appendChild(saveBtn);
+        setTimeout(function () { try { input.focus(); } catch (e) {} }, 120);
+      }
+
+      function openUnlinkSheet(provider) {
+        if (!state.user) return;
+        const isEmail = provider === "email";
+        openAuthSheet(isEmail ? "Почта (Email)" : "Telegram");
+
+        const info = document.createElement("p");
+        info.className = "auth-sheet-desc";
+        info.textContent = isEmail
+          ? ("Привязанная почта: " + (state.user.email || ""))
+          : ("Привязанный Telegram: " + (state.user.telegram_username ? ("@" + state.user.telegram_username) : ("ID " + state.user.telegram_id)));
+
+        const errEl = document.createElement("div");
+        errEl.className = "auth-error";
+
+        const unlinkBtn = document.createElement("button");
+        unlinkBtn.type = "button";
+        unlinkBtn.className = "auth-secondary-btn danger-btn";
+        unlinkBtn.textContent = isEmail ? "Отвязать почту" : "Отвязать Telegram";
+        unlinkBtn.addEventListener("click", async function () {
+          unlinkBtn.disabled = true;
+          errEl.textContent = "";
+          try {
+            const res = await apiAuthRequest("/api/profile/unlink", { provider: provider });
+            if (res.ok && res.data && res.data.user) {
+              applyServerUser(res.data.user, false);
+              closeAuthSheet();
+              renderProfileView();
+              showToast(isEmail ? "Почта отвязана" : "Telegram отвязан");
+            } else {
+              errEl.textContent = (res.data && res.data.error) || "Не удалось отвязать";
+            }
+          } catch (e) {
+            errEl.textContent = "Ошибка соединения";
+          } finally {
+            unlinkBtn.disabled = false;
+          }
+        });
+
+        authSheetBody.appendChild(info);
+        authSheetBody.appendChild(errEl);
+        authSheetBody.appendChild(unlinkBtn);
+      }
+
+      function renderProfileView() {
+        const container = document.getElementById("profileView");
+        if (!container) return;
+        container.innerHTML = "";
+
+        const user = state.user;
+        const favCount = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); }).length;
+        const histCount = Object.keys(state.progressMap).length;
+        const themeLabel = isDarkThemeActive() ? "Тёмная" : "Светлая";
+
+        // Top Profile Hero (Avatar + Email or @username)
+        const hero = document.createElement("div");
+        hero.className = "profile-hero";
+
+        const avatar = document.createElement("div");
+        avatar.className = "profile-avatar" + (user ? "" : " guest");
+        if (user) {
+          const avUrl = safeAvatarUrl(user.avatar_url);
+          if (avUrl) {
+            const img = document.createElement("img");
+            img.src = avUrl;
+            img.alt = user.display_name || "Аватар";
+            img.referrerPolicy = "no-referrer";
+            img.addEventListener("error", function () {
+              avatar.innerHTML = "";
+              avatar.textContent = getInitials(user.display_name, user.email || user.telegram_username);
+            });
+            avatar.appendChild(img);
+          } else {
+            avatar.textContent = getInitials(user.display_name, user.email || user.telegram_username);
+          }
+        } else {
+          avatar.innerHTML = '<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 20c1.8-4 14.2-4 16 0"></path></svg>';
+        }
+        hero.appendChild(avatar);
+
+        const heroName = document.createElement("h2");
+        heroName.className = "profile-hero-name";
+        const heroSub = document.createElement("p");
+        heroSub.className = "profile-hero-sub";
+
+        if (user) {
+          heroName.textContent = user.display_name || user.email || (user.telegram_username ? "@" + user.telegram_username : "Профиль Kino+");
+          const idParts = [];
+          if (user.email) idParts.push(user.email);
+          if (user.telegram_username) idParts.push("@" + user.telegram_username);
+          else if (user.telegram_id) idParts.push("TG ID " + user.telegram_id);
+          heroSub.textContent = idParts.join(" · ") || "Аккаунт активен";
+        } else {
+          heroName.textContent = "Профиль Kino+";
+          heroSub.textContent = "Войдите, чтобы сохранять историю и избранное на всех устройствах";
+        }
+        hero.appendChild(heroName);
+        hero.appendChild(heroSub);
+        container.appendChild(hero);
+
+        const ICONS = {
+          mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"></rect><polyline points="3.5 6.5 12 13 20.5 6.5"></polyline>',
+          tg: '<path d="M21 5L2.5 12.2L9.5 14.8L17.5 8.5L11.8 15.8L16.8 19.5L21 5Z"></path>',
+          user: '<circle cx="12" cy="8" r="4"></circle><path d="M4.5 20c1.6-3.8 13.4-3.8 15 0"></path>',
+          bookmark: '<path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path>',
+          history: '<circle cx="12" cy="12" r="8.5"></circle><polyline points="12 7.5 12 12 15.2 13.8"></polyline>',
+          palette: '<path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.5 6.5 0 0 0 9.8 9.8Z"></path>',
+          sync: '<path d="M21 12a9 9 0 0 0-15.5-6.3L3 8"></path><polyline points="3 3 3 8 8 8"></polyline><path d="M3 12a9 9 0 0 0 15.5 6.3L21 16"></path><polyline points="21 21 21 16 16 16"></polyline>',
+          logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line>',
+          trash: '<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>',
+        };
+
+        if (!user) {
+          container.appendChild(makeSettingsSection("Вход", [
+            makeSettingsRow({
+              iconPaths: ICONS.mail,
+              label: "Войти по Email",
+              value: "Код на почту",
+              accent: true,
+              onClick: function () { openEmailAuthSheet("login"); },
+            }),
+            makeSettingsRow({
+              iconPaths: ICONS.tg,
+              label: "Войти через Telegram",
+              value: "Код из бота",
+              accent: true,
+              onClick: function () { openTelegramAuthSheet("login"); },
+            }),
+          ]));
+        } else {
+          container.appendChild(makeSettingsSection("Профиль", [
+            makeSettingsRow({
+              iconPaths: ICONS.user,
+              label: "Имя профиля",
+              value: user.display_name || "",
+              onClick: openEditNameSheet,
+            }),
+            makeSettingsRow({
+              iconPaths: ICONS.bookmark,
+              label: "Избранное",
+              value: String(favCount),
+              onClick: function () { activateNavTab("favorites", true); },
+            }),
+            makeSettingsRow({
+              iconPaths: ICONS.history,
+              label: "История просмотров",
+              value: String(histCount),
+              onClick: function () { activateNavTab("continue", true); },
+            }),
+          ]));
+
+          container.appendChild(makeSettingsSection("Привязки", [
+            makeSettingsRow({
+              iconPaths: ICONS.mail,
+              label: "Почта (Email)",
+              value: user.email || "Привязать",
+              valueLinked: !user.email,
+              onClick: function () {
+                if (user.email) openUnlinkSheet("email");
+                else openEmailAuthSheet("link");
+              },
+            }),
+            makeSettingsRow({
+              iconPaths: ICONS.tg,
+              label: "Telegram",
+              value: user.telegram_id
+                ? (user.telegram_username ? "@" + user.telegram_username : "Привязан")
+                : "Привязать",
+              valueLinked: !user.telegram_id,
+              onClick: function () {
+                if (user.telegram_id) openUnlinkSheet("telegram");
+                else openTelegramAuthSheet("link");
+              },
+            }),
+          ]));
+        }
+
+        const appRows = [];
+        if (!isTelegramEnv) {
+          appRows.push(makeSettingsRow({
+            iconPaths: ICONS.palette,
+            label: "Тема оформления",
+            value: themeLabel,
+            onClick: function () {
+              const next = isDarkThemeActive() ? "light" : "dark";
+              document.documentElement.setAttribute("data-theme", next);
+              try { localStorage.setItem(LS_THEME, next); } catch (e) {}
+              syncAdaptiveLogoAndThemeUi();
+              renderProfileView();
+            },
+          }));
+        }
+        if (user) {
+          appRows.push(makeSettingsRow({
+            iconPaths: ICONS.sync,
+            label: "Синхронизировать данные",
+            value: "Обновить",
+            onClick: function () { syncLibraryWithServer(true); },
+          }));
+        }
+        appRows.push(makeSettingsRow({
+          iconPaths: ICONS.trash,
+          label: "Очистить кэш каталога",
+          value: "",
+          onClick: function () {
+            try { localStorage.removeItem(LS_CATALOG); } catch (e) {}
+            showToast("Кэш каталога очищен");
+          },
+        }));
+        container.appendChild(makeSettingsSection("Приложение", appRows));
+
+        if (user) {
+          container.appendChild(makeSettingsSection("Аккаунт", [
+            makeSettingsRow({
+              iconPaths: ICONS.logout,
+              label: "Выйти из аккаунта",
+              danger: true,
+              chevron: false,
+              onClick: async function () {
+                try {
+                  await apiAuthRequest("/api/auth/logout", {});
+                } catch (e) {}
+                state.user = null;
+                renderProfileView();
+                showToast("Вы вышли из аккаунта");
+              },
+            }),
+          ]));
+        }
+
+        if (state.authLoaded && !state.authConfigured) {
+          const note = document.createElement("div");
+          note.className = "settings-note";
+          note.textContent = "База профилей ещё не подключена: укажите SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY и RESEND_API_KEY в переменных сервера.";
+          container.appendChild(note);
+        }
+      }
+
+      // Automatically re-check verification/session when returning from bot chat
       document.addEventListener("visibilitychange", function () {
         if (!document.hidden && state.requiresVerification) {
           fetchCatalog();
@@ -5217,6 +6441,7 @@
       }
 
       fetchCatalog();
+      fetchAuthMe();
     })();
   </script>
 </body>

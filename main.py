@@ -51,6 +51,7 @@ from grabber import (
 )
 from kinopoisk import KinopoiskClient, parse_kp_id
 from omdb import OmdbClient, parse_imdb_id
+from supabase_auth import SESSION_COOKIE_NAME, SESSION_TTL_DAYS, SupabaseAuthManager
 from tmdb import TmdbClient, parse_tmdb_id
 
 load_dotenv()
@@ -105,6 +106,23 @@ SITE_WEBHOOK_SECRET = os.getenv("SITE_WEBHOOK_SECRET", "").strip()
 WEBHOOK_INCLUDE_UNBOUND = os.getenv("WEBHOOK_INCLUDE_UNBOUND", "false").strip().lower() in ("1", "true", "yes")
 MINIAPP_SHORT_NAME = os.getenv("MINIAPP_SHORT_NAME", "films").strip().strip("/")
 BOT_CAPTCHA_ENABLED = os.getenv("BOT_CAPTCHA_ENABLED", "true").strip().lower() not in ("0", "false", "no")
+
+# Supabase Profiles & Resend Email Auth
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
+RESEND_FROM = os.getenv("RESEND_FROM", "Kino+ <noreply@ikino.plus>").strip()
+AUTH_CODE_SECRET = os.getenv("AUTH_CODE_SECRET", "").strip()
+
+auth_manager = SupabaseAuthManager(
+    supabase_url=SUPABASE_URL,
+    service_role_key=SUPABASE_SERVICE_ROLE_KEY,
+    resend_api_key=RESEND_API_KEY,
+    resend_from=RESEND_FROM,
+    auth_secret=AUTH_CODE_SECRET,
+    site_name="Kino+",
+)
+_tg_avatar_cache: dict[int, tuple[float, bytes | None, str]] = {}
 
 # Basic Validation
 missing_vars = []
@@ -3013,11 +3031,58 @@ async def _send_captcha_challenge(
     await bot.send_message(chat_id, prompt_text, parse_mode="html", buttons=buttons)
 
 
+async def _issue_and_send_tg_login_code(
+    chat_id: int,
+    user_id: int,
+    *,
+    sender_username: str | None = None,
+    sender_first_name: str | None = None,
+    edit_event=None,
+) -> None:
+    if sender_username is None and sender_first_name is None:
+        try:
+            ent = await bot.get_entity(user_id)
+            sender_username = getattr(ent, "username", None)
+            fn = str(getattr(ent, "first_name", "") or "").strip()
+            ln = str(getattr(ent, "last_name", "") or "").strip()
+            sender_first_name = f"{fn} {ln}".strip() or None
+        except Exception:
+            pass
+
+    ok, result = await auth_manager.issue_telegram_login_code(
+        telegram_id=int(user_id),
+        telegram_username=sender_username,
+        telegram_first_name=sender_first_name,
+    )
+    if ok:
+        text_html = (
+            "🔑 <b>Код для входа в Kino+</b>\n\n"
+            f"<code>{html.escape(result)}</code>\n\n"
+            "Нажмите на код, чтобы скопировать, и вставьте его в окне входа или привязки Telegram.\n"
+            "⏱ Код действует <b>5 минут</b>. Никому его не передавайте."
+        )
+        btns = [[Button.inline("🔄 Новый код", b"auth:code")]]
+        if FQDN.startswith("https://"):
+            btns.append([_build_webapp_button("🎬 Вернуться в Kino+", f"{FQDN}/app")])
+    else:
+        text_html = f"⚠️ {html.escape(result)}"
+        btns = [[Button.inline("🔄 Попробовать снова", b"auth:code")]]
+
+    if edit_event is not None:
+        try:
+            await edit_event.edit(text_html, parse_mode="html", buttons=btns)
+            return
+        except Exception:
+            pass
+    await bot.send_message(chat_id, text_html, parse_mode="html", buttons=btns)
+
+
 async def _send_user_welcome_menu(chat_id: int, *, edit_event=None, prefix_html: str = "") -> None:
     bot_mention = f"@{BOT_USERNAME}" if BOT_USERNAME else "бота"
     user_buttons = [
         [_build_webapp_button("🎬 Открыть кинотеатр", f"{FQDN}/app")],
         [Button.switch_inline("🔍 Найти фильм", query="", same_peer=True)],
+        [Button.inline("🔑 Код для входа", b"auth:code")],
     ]
     body = (
         f"{prefix_html}"
@@ -3454,12 +3519,37 @@ async def handle_callbacks(event):
             if kp_match:
                 await _deliver_kp_on_demand_to_chat(event.chat_id, int(kp_match.group(1)))
                 return
+            if pending_payload.lower() in ("auth_login", "auth_link", "login", "code"):
+                await _issue_and_send_tg_login_code(
+                    event.chat_id,
+                    uid,
+                    sender_username=getattr(event.sender, "username", None),
+                    sender_first_name=getattr(event.sender, "first_name", None),
+                )
+                return
             tt_match = re.match(r"^(?:imdb_)?(tt\d{6,10})$", pending_payload, re.IGNORECASE)
             if tt_match:
                 await _deliver_imdb_on_demand_to_chat(event.chat_id, tt_match.group(1).lower())
                 return
         elif pending_text:
             await _run_dm_text_search(event.chat_id, pending_text, is_admin=(uid == ADMIN_ID))
+        return
+
+    if data == "auth:code":
+        if not event.is_private:
+            await event.answer("Запросите код в личных сообщениях с ботом.", alert=True)
+            return
+        if not _is_user_verified(event.sender_id):
+            await event.answer("Сначала пройдите проверку.", alert=False)
+            await _send_captcha_challenge(event.chat_id, event.sender_id, pending_payload="auth_login")
+            return
+        await event.answer("Генерирую код…", alert=False)
+        await _issue_and_send_tg_login_code(
+            event.chat_id,
+            event.sender_id,
+            sender_username=getattr(event.sender, "username", None),
+            sender_first_name=getattr(event.sender, "first_name", None),
+        )
         return
 
     if data == "grab_resume":
@@ -3608,6 +3698,15 @@ async def handle_start(event):
         return
 
     if event.is_private and payload:
+        if payload.lower() in ("auth_login", "auth_link", "login", "code"):
+            sender = await event.get_sender()
+            await _issue_and_send_tg_login_code(
+                event.chat_id,
+                event.sender_id,
+                sender_username=getattr(sender, "username", None),
+                sender_first_name=getattr(sender, "first_name", None),
+            )
+            return
         if payload.lower() == "verify":
             await _send_user_welcome_menu(
                 event.chat_id,
@@ -3670,7 +3769,28 @@ async def handle_start(event):
     )
     await event.respond(
         welcome_text,
-        buttons=[[_build_webapp_button("🎬 Открыть Mini App кинотеатр", f"{FQDN}/app")]],
+        buttons=[
+            [_build_webapp_button("🎬 Открыть Mini App кинотеатр", f"{FQDN}/app")],
+            [Button.inline("🔑 Код для входа", b"auth:code")],
+        ],
+    )
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:login|code)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_login_code_cmd(event):
+    """Issue a one-time 6-digit Telegram code for signing in or linking accounts in Kino+."""
+    if not event.is_private:
+        await event.reply("🔐 Запросите код для входа в личных сообщениях с ботом.")
+        return
+    if not _is_user_verified(event.sender_id):
+        await _send_captcha_challenge(event.chat_id, event.sender_id, pending_payload="auth_login")
+        return
+    sender = await event.get_sender()
+    await _issue_and_send_tg_login_code(
+        event.chat_id,
+        event.sender_id,
+        sender_username=getattr(sender, "username", None),
+        sender_first_name=getattr(sender, "first_name", None),
     )
 
 
@@ -7036,6 +7156,278 @@ async def _http_error_safety_middleware(request, handler):
         return web.Response(status=500, text="Internal Server Error")
 
 
+def _get_request_client_ip(request) -> str:
+    xf = str(request.headers.get("X-Forwarded-For") or "").strip()
+    if xf:
+        return xf.split(",", 1)[0].strip()[:64]
+    xr = str(request.headers.get("X-Real-IP") or "").strip()
+    if xr:
+        return xr[:64]
+    return str(request.remote or "")[:64]
+
+
+def _is_https_request(request) -> bool:
+    proto = str(request.headers.get("X-Forwarded-Proto") or "").strip().lower()
+    if proto:
+        return proto.split(",", 1)[0].strip() == "https"
+    return request.scheme == "https" or FQDN.startswith("https://")
+
+
+def _extract_session_token(request) -> tuple[str, bool]:
+    auth_hdr = str(request.headers.get("Authorization") or "").strip()
+    if auth_hdr.lower().startswith("bearer "):
+        tok = auth_hdr[7:].strip()
+        if tok:
+            return tok, False
+    cookie_tok = str(request.cookies.get(SESSION_COOKIE_NAME) or "").strip()
+    return cookie_tok, bool(cookie_tok)
+
+
+def _passes_csrf_check(request, used_cookie: bool) -> bool:
+    if not used_cookie:
+        return True
+    if str(request.headers.get("X-Requested-With") or "").strip():
+        return True
+    origin = str(request.headers.get("Origin") or "").strip()
+    if not origin:
+        return False
+    try:
+        from urllib.parse import urlparse as _urlparse
+        orig_host = (_urlparse(origin).netloc or "").lower()
+    except Exception:
+        return False
+    expected_host = str(request.headers.get("X-Forwarded-Host") or request.headers.get("Host") or "").split(",", 1)[0].strip().lower()
+    return bool(orig_host and expected_host and orig_host == expected_host)
+
+
+def _set_session_cookie(resp: web.Response, request, token: str) -> None:
+    is_https = _is_https_request(request)
+    if is_https:
+        cookie = (
+            f"{SESSION_COOKIE_NAME}={token}; Path=/; Max-Age={SESSION_TTL_DAYS * 86400}; "
+            "HttpOnly; Secure; SameSite=None; Partitioned"
+        )
+    else:
+        cookie = (
+            f"{SESSION_COOKIE_NAME}={token}; Path=/; Max-Age={SESSION_TTL_DAYS * 86400}; "
+            "HttpOnly; SameSite=Lax"
+        )
+    resp.headers.add("Set-Cookie", cookie)
+
+
+def _clear_session_cookie(resp: web.Response, request) -> None:
+    is_https = _is_https_request(request)
+    if is_https:
+        cookie = f"{SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=None; Partitioned"
+    else:
+        cookie = f"{SESSION_COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+    resp.headers.add("Set-Cookie", cookie)
+
+
+async def _get_authenticated_user(request) -> tuple[dict[str, Any] | None, str, bool]:
+    token, used_cookie = _extract_session_token(request)
+    if not token:
+        return None, "", False
+    user = await auth_manager.get_user_by_session_token(token)
+    return user, token, used_cookie
+
+
+async def _read_json_dict(request) -> dict[str, Any] | None:
+    try:
+        body = await request.json()
+        return body if isinstance(body, dict) else None
+    except Exception:
+        return None
+
+
+def _no_store_json(payload: dict[str, Any], status: int = 200) -> web.Response:
+    return web.json_response(payload, status=status, headers={"Cache-Control": "no-store"})
+
+
+async def handle_auth_me(request):
+    user, _, _ = await _get_authenticated_user(request)
+    return _no_store_json({
+        "configured": auth_manager.is_configured,
+        "resend_enabled": auth_manager.resend_configured,
+        "bot_username": BOT_USERNAME,
+        "authenticated": user is not None,
+        "user": auth_manager.serialize_user(user) if user else None,
+    })
+
+
+async def handle_auth_email_send(request):
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    mode = "link" if str(body.get("mode") or "").strip().lower() == "link" else "login"
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if mode == "link" and not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    status, data = await auth_manager.send_email_code(
+        body.get("email"),
+        mode=mode,
+        current_user=user,
+        client_ip=_get_request_client_ip(request),
+    )
+    return _no_store_json(data, status)
+
+
+async def handle_auth_email_verify(request):
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    mode = "link" if str(body.get("mode") or "").strip().lower() == "link" else "login"
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if mode == "link" and not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    status, data, session_token = await auth_manager.verify_email_code(
+        body.get("email"),
+        body.get("code"),
+        mode=mode,
+        current_user=user,
+        user_agent=str(request.headers.get("User-Agent") or ""),
+        client_ip=_get_request_client_ip(request),
+    )
+    resp = _no_store_json(data, status)
+    if session_token:
+        _set_session_cookie(resp, request, session_token)
+    return resp
+
+
+async def handle_auth_telegram_verify(request):
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    mode = "link" if str(body.get("mode") or "").strip().lower() == "link" else "login"
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if mode == "link" and not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    status, data, session_token = await auth_manager.verify_telegram_code(
+        body.get("code"),
+        mode=mode,
+        current_user=user,
+        user_agent=str(request.headers.get("User-Agent") or ""),
+        client_ip=_get_request_client_ip(request),
+    )
+    resp = _no_store_json(data, status)
+    if session_token:
+        _set_session_cookie(resp, request, session_token)
+    return resp
+
+
+async def handle_auth_telegram_initdata(request):
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    init_data = str(body.get("init_data") or "").strip()
+    tg_user = _verify_telegram_init_data(init_data)
+    if not tg_user:
+        return _no_store_json({"error": "Не удалось подтвердить данные Telegram"}, 401)
+    mode = "link" if str(body.get("mode") or "").strip().lower() == "link" else "login"
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if mode == "link" and not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    status, data, session_token = await auth_manager.login_or_link_via_init_data(
+        tg_user,
+        mode=mode,
+        current_user=user,
+        user_agent=str(request.headers.get("User-Agent") or ""),
+    )
+    resp = _no_store_json(data, status)
+    if session_token:
+        _set_session_cookie(resp, request, session_token)
+    return resp
+
+
+async def handle_auth_logout(request):
+    _, token, used_cookie = await _get_authenticated_user(request)
+    if used_cookie and not _passes_csrf_check(request, True):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    if token:
+        await auth_manager.delete_session_token(token)
+    resp = _no_store_json({"ok": True})
+    _clear_session_cookie(resp, request)
+    return resp
+
+
+async def handle_profile_update(request):
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if not user:
+        return _no_store_json({"error": "Требуется вход в аккаунт"}, 401)
+    if not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    status, data = await auth_manager.update_display_name(user, body.get("display_name"))
+    return _no_store_json(data, status)
+
+
+async def handle_profile_sync(request):
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if not user:
+        return _no_store_json({"error": "Требуется вход в аккаунт"}, 401)
+    if not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    status, data = await auth_manager.sync_library(
+        user,
+        favorites_raw=body.get("favorites"),
+        progress_raw=body.get("progress"),
+    )
+    return _no_store_json(data, status)
+
+
+async def handle_profile_unlink(request):
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if not user:
+        return _no_store_json({"error": "Требуется вход в аккаунт"}, 401)
+    if not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    provider = str(body.get("provider") or "").strip().lower()
+    status, data = await auth_manager.unlink_provider(user, provider)
+    return _no_store_json(data, status)
+
+
+async def handle_tg_avatar(request):
+    raw_id = str(request.match_info.get("telegram_id") or "").strip()
+    if not re.match(r"^\d{3,16}$", raw_id):
+        return web.Response(status=404)
+    tg_id = int(raw_id)
+    now = time.monotonic()
+    cached = _tg_avatar_cache.get(tg_id)
+    if cached and cached[0] > now:
+        if cached[1] is None:
+            return web.Response(status=404)
+        return web.Response(
+            body=cached[1],
+            content_type=cached[2],
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
+    if not await _ensure_bot_ready(timeout=4.0):
+        return web.Response(status=404)
+    try:
+        raw_bytes = await bot.download_profile_photo(tg_id, file=bytes, download_big=False)
+        if raw_bytes:
+            if len(_tg_avatar_cache) > 500:
+                _tg_avatar_cache.clear()
+            _tg_avatar_cache[tg_id] = (now + 3600, raw_bytes, "image/jpeg")
+            return web.Response(
+                body=raw_bytes,
+                content_type="image/jpeg",
+                headers={"Cache-Control": "public, max-age=3600"},
+            )
+    except Exception:
+        pass
+    _tg_avatar_cache[tg_id] = (now + 600, None, "")
+    return web.Response(status=404)
+
+
 def create_app():
     """Create aiohttp application with routes."""
     app = web.Application(middlewares=[_http_error_safety_middleware])
@@ -7049,6 +7441,18 @@ def create_app():
     app.router.add_get("/api/title/{id}", handle_api_title)
     app.router.add_get("/api/miniapp/catalog", handle_miniapp_catalog)
     app.router.add_get("/api/miniapp/tmdb", handle_miniapp_tmdb)
+
+    # Profile & Auth API (Supabase + Resend + Telegram Bot code)
+    app.router.add_get("/api/auth/me", handle_auth_me)
+    app.router.add_post("/api/auth/email/send", handle_auth_email_send)
+    app.router.add_post("/api/auth/email/verify", handle_auth_email_verify)
+    app.router.add_post("/api/auth/telegram/verify", handle_auth_telegram_verify)
+    app.router.add_post("/api/auth/telegram/initdata", handle_auth_telegram_initdata)
+    app.router.add_post("/api/auth/logout", handle_auth_logout)
+    app.router.add_post("/api/profile/update", handle_profile_update)
+    app.router.add_post("/api/profile/sync", handle_profile_sync)
+    app.router.add_post("/api/profile/unlink", handle_profile_unlink)
+    app.router.add_get("/api/avatar/tg/{telegram_id}", handle_tg_avatar)
     
     # Stream routes (add_get automatically handles HEAD requests in aiohttp)
     app.router.add_get("/stream/{message_id}", handle_stream)
@@ -7166,6 +7570,7 @@ async def main():
             grabber.stop_event.set()
             grabber.current_task.cancel()
         await runner.cleanup()
+        await auth_manager.close()
         if user_client and user_client.is_connected():
             await user_client.disconnect()
         await bot.disconnect()
