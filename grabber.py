@@ -880,7 +880,10 @@ class GrabberManager:
         self.brand_footer = brand_footer.strip()
         self.admin_id = admin_id
         self.imgbb_api_key = imgbb_api_key.strip()
-        self.fqdn = fqdn.rstrip("/")
+        fqdn_clean = str(fqdn or "").strip().strip('"').strip("'").strip().rstrip("/")
+        if fqdn_clean and not fqdn_clean.startswith(("http://", "https://")):
+            fqdn_clean = f"https://{fqdn_clean}"
+        self.fqdn = fqdn_clean
         self.id_prefix = id_prefix
         self.forum_group = forum_group
         self.forum_id_prefix = (forum_id_prefix or "g").strip() or "g"
@@ -996,6 +999,28 @@ class GrabberManager:
                     data = json.load(f)
                 if isinstance(data, list):
                     self.export_records = [r for r in data if isinstance(r, dict)]
+                    rewritten = 0
+                    if self.fqdn:
+                        for rec in self.export_records:
+                            for s in rec.get("seasons") or []:
+                                if not isinstance(s, dict):
+                                    continue
+                                for ep in s.get("episodes") or []:
+                                    if not isinstance(ep, dict):
+                                        continue
+                                    old_url = str(ep.get("url") or "").strip()
+                                    if not old_url:
+                                        continue
+                                    parsed = self._extract_storage_from_url(old_url)
+                                    if not parsed:
+                                        continue
+                                    new_url = self._build_stream_url(*parsed)
+                                    if new_url and new_url != old_url:
+                                        ep["url"] = new_url
+                                        rewritten += 1
+                    if rewritten > 0:
+                        logger.info(f"Migrated {rewritten} cached episode URL(s) in {EXPORT_FILE} -> {self.fqdn}")
+                        self._save_export_records()
         except Exception as e:
             logger.warning(f"Failed to load {EXPORT_FILE}: {e}")
             self.export_records = []

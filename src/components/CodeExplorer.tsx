@@ -459,7 +459,7 @@ const caddyfileCode = `{
 \t}
 }
 
-tokkki.xyz {
+ikino.plus {
 \t@stream path /stream/*
 
 \thandle @stream {
@@ -518,10 +518,10 @@ BIN_CHANNEL=-1001234567890
 # Optional: Public Catalog Channel ID & Custom Ecosystem Branding
 # PUBLIC_CHANNEL=-1009876543210
 ID_PREFIX="br"
-# BRAND_FOOTER="🎬 @YourBot • tokkki.xyz"
+# BRAND_FOOTER="🎬 @YourBot • ikino.plus"
 
 # Public Domain (without trailing slash)
-FQDN="https://tokkki.xyz"
+FQDN="https://ikino.plus"
 
 # Server Port
 PORT=8080

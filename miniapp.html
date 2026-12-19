@@ -146,7 +146,7 @@
       min-height: 100vh;
       display: flex;
       flex-direction: column;
-      padding-bottom: calc(70px + var(--safe-bottom));
+      padding-bottom: calc(96px + var(--safe-bottom));
     }
 
     /* Sticky Top App Bar (compact height, crisp prominent logo) */
@@ -1423,40 +1423,6 @@
       margin-top: 4px;
     }
 
-    .player-intro-badge {
-      position: absolute;
-      top: 12px;
-      left: 12px;
-      z-index: 6;
-      display: none;
-      align-items: center;
-      gap: 7px;
-      padding: 5px 11px;
-      border-radius: 999px;
-      background: rgba(16, 16, 20, 0.78);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      color: #f5f5f7;
-      font-size: 11.5px;
-      font-weight: 700;
-      letter-spacing: 0.01em;
-      pointer-events: none;
-    }
-
-    .player-intro-badge::before {
-      content: "";
-      width: 7px;
-      height: 7px;
-      border-radius: 999px;
-      background: var(--tg-theme-button-color);
-      flex-shrink: 0;
-    }
-
-    .player-intro-badge.visible {
-      display: inline-flex;
-    }
-
     .skip-intro-btn {
       position: absolute;
       right: 12px;
@@ -1929,7 +1895,7 @@
     .toast {
       position: fixed;
       left: 50%;
-      bottom: calc(82px + var(--safe-bottom));
+      bottom: calc(88px + var(--safe-bottom));
       transform: translateX(-50%) translateY(12px);
       background: var(--tg-theme-text-color);
       color: var(--tg-theme-bg-color);
@@ -1949,60 +1915,242 @@
       transform: translateX(-50%) translateY(0);
     }
 
-    /* Fixed Bottom Tab Bar (Thumb Zone) */
+    /* Floating Glass Capsule Bottom Navigation */
+    @keyframes navIconPop {
+      0% { transform: scale(0.84); }
+      52% { transform: scale(1.13); }
+      100% { transform: scale(1); }
+    }
+
+    @keyframes navPillStretch {
+      0% { transform: scaleX(1) scaleY(1); }
+      38% { transform: scaleX(1.09) scaleY(0.94); }
+      72% { transform: scaleX(0.985) scaleY(1.02); }
+      100% { transform: scaleX(1) scaleY(1); }
+    }
+
+    @keyframes navLabelShift {
+      0% { opacity: 0.72; transform: translateY(1.5px); }
+      100% { opacity: 1; transform: translateY(0); }
+    }
+
+    :root {
+      --nav-dock-bg: linear-gradient(180deg, rgba(48, 48, 54, 0.78) 0%, rgba(28, 28, 32, 0.84) 100%);
+      --nav-dock-border: rgba(255, 255, 255, 0.14);
+      --nav-dock-shadow: 0 14px 36px rgba(0, 0, 0, 0.50), 0 2px 10px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.11);
+      --nav-pill-bg: linear-gradient(180deg, rgba(116, 114, 126, 0.44) 0%, rgba(84, 82, 94, 0.36) 100%);
+      --nav-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 10px rgba(0, 0, 0, 0.22);
+      --nav-inactive-color: rgba(247, 247, 250, 0.96);
+      --nav-active-color: #ee5087;
+    }
+
+    :root[data-theme="light"] {
+      --nav-dock-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(238, 240, 246, 0.86) 100%);
+      --nav-dock-border: rgba(15, 23, 42, 0.10);
+      --nav-dock-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+      --nav-pill-bg: rgba(15, 23, 42, 0.08);
+      --nav-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 1px 4px rgba(15, 23, 42, 0.06);
+      --nav-inactive-color: rgba(20, 22, 28, 0.86);
+      --nav-active-color: #d63663;
+    }
+
+    :root[data-theme="dark"] {
+      --nav-dock-bg: linear-gradient(180deg, rgba(48, 48, 54, 0.78) 0%, rgba(28, 28, 32, 0.84) 100%);
+      --nav-dock-border: rgba(255, 255, 255, 0.14);
+      --nav-dock-shadow: 0 14px 36px rgba(0, 0, 0, 0.50), 0 2px 10px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.11);
+      --nav-pill-bg: linear-gradient(180deg, rgba(116, 114, 126, 0.44) 0%, rgba(84, 82, 94, 0.36) 100%);
+      --nav-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 10px rgba(0, 0, 0, 0.22);
+      --nav-inactive-color: rgba(247, 247, 250, 0.96);
+      --nav-active-color: #ee5087;
+    }
+
     .bottom-nav {
       position: fixed;
       left: 0;
       right: 0;
-      bottom: 0;
+      bottom: calc(10px + var(--safe-bottom));
       z-index: 40;
-      background: var(--tg-theme-header-bg-color);
-      border-top: 1px solid var(--hairline);
-      border-top-left-radius: 22px;
-      border-top-right-radius: 22px;
-      padding-bottom: var(--safe-bottom);
+      display: flex;
+      justify-content: center;
+      padding: 0 12px;
+      pointer-events: none;
+      transition: transform 280ms var(--ease-out), opacity 220ms var(--ease-out);
+      will-change: transform, opacity;
     }
 
     .bottom-nav-inner {
-      max-width: 1200px;
-      margin: 0 auto;
+      pointer-events: auto;
+      position: relative;
+      width: 100%;
+      max-width: 440px;
+      height: 64px;
+      padding: 4px;
       display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      height: 58px;
-      padding: 4px 8px;
-      gap: 4px;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      align-items: stretch;
+      gap: 0;
+      border-radius: 9999px;
+      background: var(--nav-dock-bg);
+      border: 1px solid var(--nav-dock-border);
+      box-shadow: var(--nav-dock-shadow);
+      backdrop-filter: blur(28px) saturate(165%);
+      -webkit-backdrop-filter: blur(28px) saturate(165%);
+      touch-action: pan-y;
+      user-select: none;
+      -webkit-user-select: none;
+      overflow: hidden;
+    }
+
+    .nav-indicator {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      left: 4px;
+      width: calc((100% - 8px) / 4);
+      border-radius: 9999px;
+      pointer-events: none;
+      z-index: 0;
+      transform: translate3d(0, 0, 0);
+      transition: transform 380ms cubic-bezier(0.22, 1.18, 0.36, 1), opacity 200ms var(--ease-out);
+      will-change: transform;
+    }
+
+    .nav-indicator.dragging {
+      transition: none;
+    }
+
+    .nav-indicator-fill {
+      width: 100%;
+      height: 100%;
+      border-radius: 9999px;
+      background: var(--nav-pill-bg);
+      box-shadow: var(--nav-pill-shadow);
+      transform-origin: center center;
+      will-change: transform;
+    }
+
+    .nav-indicator.stretching .nav-indicator-fill {
+      animation: navPillStretch 340ms cubic-bezier(0.22, 1, 0.36, 1);
     }
 
     .nav-tab {
+      position: relative;
+      z-index: 1;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
-      gap: 2px;
+      gap: 3px;
       border: none;
-      border-radius: 16px;
+      border-radius: 9999px;
       background: transparent;
-      color: var(--tg-theme-hint-color);
+      color: var(--nav-inactive-color);
       font-size: 11px;
-      font-weight: 600;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      line-height: 1.1;
       cursor: pointer;
       min-height: 44px;
-      padding: 0;
-      transition: transform 140ms var(--ease-out), background-color 160ms var(--ease-out), color 160ms var(--ease-out);
+      min-width: 0;
+      padding: 0 4px;
+      white-space: nowrap;
+      transition: color 220ms var(--ease-out), opacity 180ms var(--ease-out);
     }
 
-    .nav-tab:active {
-      transform: scale(0.95);
+    .nav-tab:focus-visible {
+      outline: 2px solid var(--nav-active-color);
+      outline-offset: -3px;
+    }
+
+    .nav-icon-wrap {
+      position: relative;
+      width: 25px;
+      height: 25px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: transform 160ms var(--ease-out);
+      will-change: transform;
+    }
+
+    .nav-tab:active .nav-icon-wrap {
+      transform: scale(0.86);
     }
 
     .nav-tab.active {
-      color: var(--tg-theme-button-color);
-      background: var(--tg-theme-secondary-bg-color);
+      color: var(--nav-active-color);
+      font-weight: 600;
+    }
+
+    .nav-tab.active .nav-icon-wrap {
+      animation: navIconPop 340ms cubic-bezier(0.22, 1.24, 0.36, 1);
+    }
+
+    .nav-tab-label {
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      transition: transform 200ms var(--ease-out);
+    }
+
+    .nav-tab.active .nav-tab-label {
+      animation: navLabelShift 240ms var(--ease-out);
+    }
+
+    @media (hover: hover) {
+      .nav-tab:not(.active):hover {
+        opacity: 0.82;
+      }
+      .nav-tab:not(.active):hover .nav-icon-wrap {
+        transform: translateY(-1px);
+      }
     }
 
     .nav-tab svg {
-      width: 20px;
-      height: 20px;
+      position: absolute;
+      inset: 0;
+      width: 25px;
+      height: 25px;
+      transition: opacity 200ms var(--ease-out), transform 220ms var(--ease-out);
+    }
+
+    .nav-tab .icon-solid {
+      opacity: 0;
+      transform: scale(0.82);
+    }
+
+    .nav-tab .icon-outline {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .nav-tab.active .icon-solid {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .nav-tab.active .icon-outline {
+      opacity: 0;
+      transform: scale(0.86);
+    }
+
+    .catalog-view.tab-switching {
+      animation: viewFadeSlide 260ms var(--ease-out);
+    }
+
+    @media (max-width: 360px) {
+      .bottom-nav-inner {
+        height: 60px;
+      }
+      .nav-tab {
+        font-size: 10px;
+        gap: 2px;
+      }
+      .nav-icon-wrap,
+      .nav-tab svg {
+        width: 23px;
+        height: 23px;
+      }
     }
 
     .load-more-wrap {
@@ -2290,13 +2438,12 @@
             x5-playsinline="true"
             x5-video-player-type="h5-page"
             x5-video-player-fullscreen="true"
-            preload="auto"
+            preload="metadata"
           ></video>
           <div class="player-top-controls" id="playerTopControls">
             <button class="player-ctrl-pill" id="playerZoomBtn" type="button" aria-label="Масштаб видео">Масштаб</button>
             <button class="player-ctrl-pill" id="playerFullscreenBtn" type="button" aria-label="На весь экран">На весь экран</button>
           </div>
-          <div class="player-intro-badge" id="playerIntroBadge">Kino+ · Заставка</div>
           <button class="skip-intro-btn" id="skipIntroBtn" type="button">Пропустить заставку ›</button>
           <div class="player-overlay" id="playerOverlay"></div>
         </div>
@@ -2382,27 +2529,62 @@
     </div>
 
     <nav class="bottom-nav" id="bottomNav" aria-label="Навигация">
-      <div class="bottom-nav-inner">
-        <button class="nav-tab active" data-tab="catalog" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
-            <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
-            <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
-            <rect x="14" y="14" width="7" height="7" rx="1.5"></rect>
-          </svg>
-          <span>Каталог</span>
+      <div class="bottom-nav-inner" id="bottomNavInner">
+        <div class="nav-indicator" id="navIndicator" aria-hidden="true">
+          <div class="nav-indicator-fill"></div>
+        </div>
+        <button class="nav-tab active" data-tab="catalog" type="button" aria-label="Каталог">
+          <span class="nav-icon-wrap" aria-hidden="true">
+            <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3.5" y="3.5" width="7" height="7" rx="2"></rect>
+              <rect x="13.5" y="3.5" width="7" height="7" rx="2"></rect>
+              <rect x="3.5" y="13.5" width="7" height="7" rx="2"></rect>
+              <rect x="13.5" y="13.5" width="7" height="7" rx="2"></rect>
+            </svg>
+            <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
+              <rect x="3" y="3" width="8" height="8" rx="2.4"></rect>
+              <rect x="13" y="3" width="8" height="8" rx="2.4"></rect>
+              <rect x="3" y="13" width="8" height="8" rx="2.4"></rect>
+              <rect x="13" y="13" width="8" height="8" rx="2.4"></rect>
+            </svg>
+          </span>
+          <span class="nav-tab-label">Каталог</span>
         </button>
-        <button class="nav-tab" data-tab="continue" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <polygon points="5 3 19 12 5 21 5 3"></polygon>
-          </svg>
-          <span>История</span>
+        <button class="nav-tab" data-tab="search" type="button" aria-label="Поиск">
+          <span class="nav-icon-wrap" aria-hidden="true">
+            <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10.8" cy="10.8" r="6.8"></circle>
+              <line x1="16" y1="16" x2="20.5" y2="20.5"></line>
+            </svg>
+            <svg class="icon-solid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="10.8" cy="10.8" r="6.8" fill="currentColor" fill-opacity="0.2"></circle>
+              <line x1="16" y1="16" x2="20.5" y2="20.5"></line>
+            </svg>
+          </span>
+          <span class="nav-tab-label">Поиск</span>
         </button>
-        <button class="nav-tab" data-tab="favorites" type="button">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path>
-          </svg>
-          <span>Избранное</span>
+        <button class="nav-tab" data-tab="continue" type="button" aria-label="История">
+          <span class="nav-icon-wrap" aria-hidden="true">
+            <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="8.5"></circle>
+              <polyline points="12 7.5 12 12 15.2 13.8"></polyline>
+            </svg>
+            <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
+              <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5C6.753 2.5 2.5 6.753 2.5 12C2.5 17.247 6.753 21.5 12 21.5C17.247 21.5 21.5 17.247 21.5 12C21.5 6.753 17.247 2.5 12 2.5ZM12.95 7.4C12.95 6.875 12.525 6.45 12 6.45C11.475 6.45 11.05 6.875 11.05 7.4V12C11.05 12.342 11.234 12.658 11.531 12.826L14.781 14.676C15.237 14.936 15.817 14.776 16.076 14.32C16.336 13.864 16.176 13.284 15.72 13.024L12.95 11.448V7.4Z"></path>
+            </svg>
+          </span>
+          <span class="nav-tab-label">История</span>
+        </button>
+        <button class="nav-tab" data-tab="favorites" type="button" aria-label="Избранное">
+          <span class="nav-icon-wrap" aria-hidden="true">
+            <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path>
+            </svg>
+            <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 2.5C6.62 2.5 5.5 3.62 5.5 5V20.3C5.5 20.92 6.19 21.3 6.72 20.95L12 17.5L17.28 20.95C17.81 21.3 18.5 20.92 18.5 20.3V5C18.5 3.62 17.38 2.5 16 2.5H8Z"></path>
+            </svg>
+          </span>
+          <span class="nav-tab-label">Избранное</span>
         </button>
       </div>
     </nav>
@@ -3464,9 +3646,7 @@
         const clearSearchBtn = document.getElementById("clearSearchBtn");
         if (searchInput) searchInput.value = term;
         if (clearSearchBtn) clearSearchBtn.classList.add("visible");
-        document.querySelectorAll(".nav-tab").forEach(function (el) {
-          el.classList.toggle("active", el.getAttribute("data-tab") === "catalog");
-        });
+        setActiveNavTab(term ? "search" : "catalog", true);
         renderCatalog();
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
@@ -3548,14 +3728,49 @@
         });
       }
 
+      let introWatchdogTimer = null;
+      let streamWatchdogTimer = null;
+      let streamRetryCount = 0;
+
+      function clearMediaWatchdogs() {
+        if (introWatchdogTimer) {
+          clearTimeout(introWatchdogTimer);
+          introWatchdogTimer = null;
+        }
+        if (streamWatchdogTimer) {
+          clearTimeout(streamWatchdogTimer);
+          streamWatchdogTimer = null;
+        }
+      }
+
+      function armIntroWatchdog() {
+        if (introWatchdogTimer) clearTimeout(introWatchdogTimer);
+        introWatchdogTimer = setTimeout(function () {
+          introWatchdogTimer = null;
+          if (state.playingIntro && state.detailStageMode === "player") {
+            finishIntroAndPlayMovie(true);
+          }
+        }, 6000);
+      }
+
+      function armStreamWatchdog() {
+        if (streamWatchdogTimer) clearTimeout(streamWatchdogTimer);
+        streamWatchdogTimer = setTimeout(function () {
+          streamWatchdogTimer = null;
+          const v = document.getElementById("videoPlayer");
+          if (state.detailStageMode === "player" && !state.playingIntro && v && v.readyState < 2 && v.getAttribute("data-src")) {
+            showPlayerError("Поток отвечает слишком долго. Нажмите «Повторить» или откройте плеер в новой вкладке / в чате бота.");
+          }
+        }, 18000);
+      }
+
       function setIntroUiVisible(visible) {
-        const badge = document.getElementById("playerIntroBadge");
         const skipBtn = document.getElementById("skipIntroBtn");
-        if (badge) badge.classList.toggle("visible", Boolean(visible));
         if (skipBtn) skipBtn.classList.toggle("visible", Boolean(visible));
       }
 
       function clearIntroPlaybackState() {
+        clearMediaWatchdogs();
         state.playingIntro = false;
         state.pendingMainPlayback = null;
         setIntroUiVisible(false);
@@ -3964,6 +4179,7 @@
 
           if (shouldPlayIntro && !alreadyPendingSameMovie) {
             state.playingIntro = true;
+            streamRetryCount = 0;
             state.pendingMainPlayback = {
               streamUrl: streamUrl,
               playbackKey: playbackKey,
@@ -3973,18 +4189,17 @@
             };
             setIntroUiVisible(true);
             hidePlayerOverlay();
-            showPlayerLoading("Загрузка заставки...");
+            showPlayerLoading("Загрузка...");
             video.setAttribute("data-src", introUrl);
             video.src = introUrl;
             video.removeAttribute("poster");
-            try {
-              video.load();
-            } catch (e) {}
+            armIntroWatchdog();
             const pIntro = video.play();
             if (pIntro && typeof pIntro.catch === "function") {
               pIntro.catch(function (err) {
                 if (state.detailStageMode !== "player") return;
                 if (err && err.name === "NotAllowedError") {
+                  clearMediaWatchdogs();
                   showPlayerTapToPlay();
                 } else if (err && err.name !== "AbortError") {
                   finishIntroAndPlayMovie(true);
@@ -3997,6 +4212,7 @@
           if (!alreadyPendingSameMovie) {
             clearIntroPlaybackState();
             if (video.getAttribute("data-src") !== streamUrl || Boolean(video.error)) {
+              streamRetryCount = 0;
               hidePlayerOverlay();
               showPlayerLoading("Подключение видеопотока...");
               video.setAttribute("data-src", streamUrl);
@@ -4018,10 +4234,9 @@
                 };
                 video.addEventListener("loadedmetadata", seekHandler);
               }
-              try {
-                video.load();
-              } catch (e) {}
-            } else if (video.readyState >= 3) {
+              armStreamWatchdog();
+            } else if (video.readyState >= 2) {
+              clearMediaWatchdogs();
               hidePlayerOverlay();
             }
           }
@@ -4031,11 +4246,13 @@
               p.catch(function (err) {
                 if (state.detailStageMode !== "player") return;
                 if (err && err.name === "NotAllowedError") {
+                  clearMediaWatchdogs();
                   showPlayerTapToPlay();
                 } else if (err && err.name !== "AbortError") {
                   if (state.playingIntro) {
                     finishIntroAndPlayMovie(true);
                   } else {
+                    clearMediaWatchdogs();
                     showPlayerError("Встроенный плеер не смог запустить видео. Откройте его в браузере или в чате бота.");
                   }
                 }
@@ -4048,6 +4265,7 @@
       }
 
       function finishIntroAndPlayMovie(shouldAutoPlay) {
+        clearMediaWatchdogs();
         const video = document.getElementById("videoPlayer");
         const pending = state.pendingMainPlayback;
         state.playingIntro = false;
@@ -4062,6 +4280,7 @@
         state.introPlayedKeys[pending.playbackKey] = true;
         if (state.detailStageMode !== "player") return;
 
+        streamRetryCount = 0;
         hidePlayerOverlay();
         showPlayerLoading("Запуск фильма...");
         video.setAttribute("data-src", pending.streamUrl);
@@ -4083,9 +4302,7 @@
           };
           video.addEventListener("loadedmetadata", seekHandler);
         }
-        try {
-          video.load();
-        } catch (e) {}
+        armStreamWatchdog();
         if (shouldAutoPlay !== false) {
           const p = video.play();
           if (p && typeof p.catch === "function") {
@@ -4535,19 +4752,194 @@
         renderCatalog();
       });
 
-      document.querySelectorAll(".nav-tab").forEach(function (tabBtn) {
-        tabBtn.addEventListener("click", function () {
-          haptic("light");
-          const nextTab = tabBtn.getAttribute("data-tab") || "catalog";
+      const bottomNavInner = document.getElementById("bottomNavInner");
+      const navIndicator = document.getElementById("navIndicator");
+      const navTabs = Array.prototype.slice.call(document.querySelectorAll(".nav-tab"));
+      let activeNavKey = "catalog";
+      let navStretchTimer = null;
+
+      function getNavTabIndex(tabKey) {
+        const idx = navTabs.findIndex(function (el) {
+          return (el.getAttribute("data-tab") || "") === tabKey;
+        });
+        return idx >= 0 ? idx : 0;
+      }
+
+      function positionNavIndicator(index, animateStretch) {
+        if (!navIndicator || !bottomNavInner || !navTabs.length) return;
+        const innerW = bottomNavInner.clientWidth - 8;
+        if (innerW <= 0) return;
+        const slotW = innerW / navTabs.length;
+        const clamped = Math.max(0, Math.min(navTabs.length - 1, index));
+        const x = clamped * slotW;
+        navIndicator.style.width = slotW + "px";
+        navIndicator.style.transform = "translate3d(" + x.toFixed(2) + "px, 0, 0)";
+        if (animateStretch) {
+          navIndicator.classList.remove("stretching");
+          void navIndicator.offsetWidth;
+          navIndicator.classList.add("stretching");
+          if (navStretchTimer) clearTimeout(navStretchTimer);
+          navStretchTimer = setTimeout(function () {
+            navIndicator.classList.remove("stretching");
+          }, 360);
+        }
+      }
+
+      function replayCatalogViewTransition() {
+        const catalogViewEl = document.getElementById("catalogView");
+        if (!catalogViewEl || catalogViewEl.classList.contains("hidden")) return;
+        catalogViewEl.classList.remove("tab-switching");
+        void catalogViewEl.offsetWidth;
+        catalogViewEl.classList.add("tab-switching");
+      }
+
+      function setActiveNavTab(tabKey, animate) {
+        const resolvedKey = tabKey || "catalog";
+        const changed = resolvedKey !== activeNavKey;
+        activeNavKey = resolvedKey;
+        const nextIdx = getNavTabIndex(resolvedKey);
+        navTabs.forEach(function (el, i) {
+          const isMatch = i === nextIdx;
+          if (isMatch && changed && animate) {
+            el.classList.remove("active");
+            void el.offsetWidth;
+          }
+          el.classList.toggle("active", isMatch);
+          el.setAttribute("aria-current", isMatch ? "page" : "false");
+        });
+        positionNavIndicator(nextIdx, Boolean(animate && changed));
+      }
+
+      function activateNavTab(nextTab, fromUser) {
+        if (nextTab === "search") {
+          const prevDataTab = state.tab;
           if (state.selectedItem) {
             closeDetail();
           }
-          state.tab = nextTab;
+          state.tab = "catalog";
+          setActiveNavTab("search", true);
+          if (prevDataTab !== "catalog") {
+            state.visibleCount = PAGE_SIZE;
+            renderCatalog();
+            replayCatalogViewTransition();
+          }
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          try {
+            searchInput.focus({ preventScroll: true });
+          } catch (e) {
+            try { searchInput.focus(); } catch (err) {}
+          }
+          return;
+        }
+        const prevTab = state.tab;
+        const wasDetailOpen = Boolean(state.selectedItem);
+        if (wasDetailOpen) {
+          closeDetail();
+        }
+        state.tab = nextTab;
+        if (prevTab !== nextTab || fromUser) {
           state.visibleCount = PAGE_SIZE;
-          document.querySelectorAll(".nav-tab").forEach(function (el) {
-            el.classList.toggle("active", el === tabBtn);
-          });
-          renderCatalog();
+        }
+        setActiveNavTab(nextTab, true);
+        renderCatalog();
+        if (prevTab !== nextTab || wasDetailOpen) {
+          replayCatalogViewTransition();
+        }
+        if (prevTab !== nextTab) {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      }
+
+      // Sync indicator on initial layout and resize
+      positionNavIndicator(getNavTabIndex(activeNavKey), false);
+      window.addEventListener("resize", function () {
+        positionNavIndicator(getNavTabIndex(activeNavKey), false);
+      });
+      if (typeof ResizeObserver !== "undefined" && bottomNavInner) {
+        const navResizeObs = new ResizeObserver(function () {
+          positionNavIndicator(getNavTabIndex(activeNavKey), false);
+        });
+        navResizeObs.observe(bottomNavInner);
+      }
+
+      // Pointer scrub across floating glass dock for fluid native feel
+      let navPointerState = null;
+      let suppressNavClickOnce = false;
+
+      if (bottomNavInner && navIndicator) {
+        bottomNavInner.addEventListener("pointerdown", function (e) {
+          if (e.button && e.button !== 0) return;
+          const rect = bottomNavInner.getBoundingClientRect();
+          navPointerState = {
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            rectLeft: rect.left + 4,
+            innerW: rect.width - 8,
+            dragging: false,
+            lastIdx: getNavTabIndex(activeNavKey),
+          };
+        });
+
+        bottomNavInner.addEventListener("pointermove", function (e) {
+          if (!navPointerState || e.pointerId !== navPointerState.pointerId) return;
+          const dx = Math.abs(e.clientX - navPointerState.startX);
+          if (!navPointerState.dragging && dx > 10) {
+            navPointerState.dragging = true;
+            navIndicator.classList.add("dragging");
+            navIndicator.classList.remove("stretching");
+            try { bottomNavInner.setPointerCapture(e.pointerId); } catch (err) {}
+          }
+          if (!navPointerState.dragging) return;
+          const slotW = navPointerState.innerW / navTabs.length;
+          const relX = e.clientX - navPointerState.rectLeft - slotW / 2;
+          const clampedX = Math.max(0, Math.min(navPointerState.innerW - slotW, relX));
+          navIndicator.style.width = slotW + "px";
+          navIndicator.style.transform = "translate3d(" + clampedX.toFixed(2) + "px, 0, 0)";
+          const hoverIdx = Math.max(0, Math.min(navTabs.length - 1, Math.floor((e.clientX - navPointerState.rectLeft) / slotW)));
+          if (hoverIdx !== navPointerState.lastIdx) {
+            navPointerState.lastIdx = hoverIdx;
+            haptic("light");
+            navTabs.forEach(function (el, i) {
+              el.classList.toggle("active", i === hoverIdx);
+            });
+          }
+        });
+
+        function finishNavPointer(e, canceled) {
+          if (!navPointerState || e.pointerId !== navPointerState.pointerId) return;
+          const wasDragging = navPointerState.dragging;
+          const targetIdx = navPointerState.lastIdx;
+          navPointerState = null;
+          if (!wasDragging) return;
+          navIndicator.classList.remove("dragging");
+          try { bottomNavInner.releasePointerCapture(e.pointerId); } catch (err) {}
+          suppressNavClickOnce = true;
+          setTimeout(function () { suppressNavClickOnce = false; }, 120);
+          if (canceled) {
+            setActiveNavTab(activeNavKey, true);
+            return;
+          }
+          const chosenBtn = navTabs[targetIdx];
+          if (chosenBtn) {
+            activateNavTab(chosenBtn.getAttribute("data-tab") || "catalog", true);
+          }
+        }
+
+        bottomNavInner.addEventListener("pointerup", function (e) { finishNavPointer(e, false); });
+        bottomNavInner.addEventListener("pointercancel", function (e) { finishNavPointer(e, true); });
+      }
+
+      searchInput.addEventListener("focus", function () {
+        if (!state.selectedItem && state.tab === "catalog" && activeNavKey !== "search") {
+          setActiveNavTab("search", true);
+        }
+      });
+
+      navTabs.forEach(function (tabBtn) {
+        tabBtn.addEventListener("click", function () {
+          if (suppressNavClickOnce) return;
+          haptic("light");
+          activateNavTab(tabBtn.getAttribute("data-tab") || "catalog", true);
         });
       });
 
@@ -4670,9 +5062,7 @@
         state.visibleCount = PAGE_SIZE;
         searchInput.value = "";
         clearSearchBtn.classList.remove("visible");
-        document.querySelectorAll(".nav-tab").forEach(function (el) {
-          el.classList.toggle("active", el.getAttribute("data-tab") === "catalog");
-        });
+        setActiveNavTab("catalog", true);
         renderCatalog();
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
@@ -4729,27 +5119,52 @@
       let lastSaveTs = 0;
       videoEl.addEventListener("loadstart", function () {
         if (state.detailStageMode === "player" && videoEl.getAttribute("data-src")) {
-          showPlayerLoading(state.playingIntro ? "Загрузка заставки..." : "Загрузка потока...");
+          showPlayerLoading(state.playingIntro ? "Загрузка..." : "Загрузка потока...");
         }
       });
       videoEl.addEventListener("waiting", function () {
-        if (state.detailStageMode === "player" && videoEl.getAttribute("data-src")) {
-          showPlayerLoading(state.playingIntro ? "Буферизация заставки..." : "Буферизация...");
+        if (state.detailStageMode === "player" && videoEl.getAttribute("data-src") && videoEl.readyState < 3) {
+          showPlayerLoading("Буферизация...");
         }
       });
-      videoEl.addEventListener("canplay", hidePlayerOverlay);
-      videoEl.addEventListener("playing", hidePlayerOverlay);
+      videoEl.addEventListener("loadeddata", function () {
+        clearMediaWatchdogs();
+        hidePlayerOverlay();
+      });
+      videoEl.addEventListener("canplay", function () {
+        clearMediaWatchdogs();
+        hidePlayerOverlay();
+      });
+      videoEl.addEventListener("playing", function () {
+        clearMediaWatchdogs();
+        streamRetryCount = 0;
+        hidePlayerOverlay();
+      });
       videoEl.addEventListener("error", function () {
         if (state.detailStageMode !== "player" || !videoEl.getAttribute("data-src")) return;
+        clearMediaWatchdogs();
         if (state.playingIntro) {
           finishIntroAndPlayMovie(true);
+          return;
+        }
+        const curSrc = videoEl.getAttribute("data-src");
+        if (curSrc && streamRetryCount < 1) {
+          streamRetryCount += 1;
+          showPlayerLoading("Переподключение потока...");
+          setTimeout(function () {
+            if (state.detailStageMode !== "player" || videoEl.getAttribute("data-src") !== curSrc) return;
+            videoEl.src = curSrc;
+            armStreamWatchdog();
+            const rp = videoEl.play();
+            if (rp && typeof rp.catch === "function") rp.catch(function () {});
+          }, 1500);
           return;
         }
         const code = videoEl.error ? videoEl.error.code : 0;
         let msg = "Формат файла не поддерживается встроенным плеером.";
         if (code === 2) msg = "Ошибка сети при загрузке потока.";
         else if (code === 3) msg = "Ошибка декодирования видео.";
-        else if (code === 4) msg = "Формат (MKV / HEVC) или поток не поддерживается этим WebView.";
+        else if (code === 4) msg = "Формат (MKV / HEVC) или поток не поддерживается этим браузером.";
         showPlayerError(msg);
       });
       videoEl.addEventListener("timeupdate", function () {

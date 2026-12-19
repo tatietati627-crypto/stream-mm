@@ -79,7 +79,14 @@ FORUM_ID_PREFIX = os.environ.get("FORUM_ID_PREFIX", "g").strip() or "g"
 BRAND_FOOTER = os.environ.get("BRAND_FOOTER", "").strip()
 SITE_URL = os.environ.get("SITE_URL", "").strip()
 SESSION_STRING = os.environ.get("SESSION_STRING", "").strip()
-FQDN = os.environ.get("FQDN", "").rstrip("/")
+def _normalize_fqdn(raw: str) -> str:
+    val = str(raw or "").strip().strip('"').strip("'").strip().rstrip("/")
+    if val and not val.startswith(("http://", "https://")):
+        val = f"https://{val}"
+    return val
+
+
+FQDN = _normalize_fqdn(os.environ.get("FQDN", ""))
 PORT = int(os.environ.get("PORT", 8080))
 
 # Mass Inline & Kinopoisk Grabber Configuration
@@ -1500,8 +1507,9 @@ def _build_site_item_from_grabber_record(rec: dict[str, Any], kp_meta=None) -> d
     for s in rec.get("seasons") or []:
         eps_out: list[dict[str, Any]] = []
         for ep in s.get("episodes") or []:
-            ep_url = str(ep.get("url") or "")
-            parsed = extract_storage_from_url(ep_url)
+            raw_ep_url = str(ep.get("url") or "")
+            parsed = extract_storage_from_url(raw_ep_url)
+            ep_url = f"{FQDN}{build_stream_path(*parsed)}" if (parsed and FQDN) else raw_ep_url
             tok = build_stream_token(*parsed) if parsed else str(ep.get("number") or "")
             if not first_tok and parsed:
                 first_tok = build_code_id(*parsed)
@@ -1765,6 +1773,10 @@ async def verify_catalog_ids_in_channel(storage_keys: list[str]) -> tuple[set[st
                 live_key = make_storage_key(storage, msg.id)
                 if _maybe_recover_intro_from_msg(storage, msg):
                     continue
+                if len(_STREAM_MSG_CACHE) >= 256:
+                    oldest_key = min(_STREAM_MSG_CACHE.items(), key=lambda kv: kv[1][0])[0]
+                    _STREAM_MSG_CACHE.pop(oldest_key, None)
+                _STREAM_MSG_CACHE[live_key] = (time.monotonic(), msg)
                 live_keys.add(live_key)
                 if DISABLED_MARKER in (msg.raw_text or "") and live_key not in DISABLED_IDS:
                     DISABLED_IDS.add(live_key)
@@ -6171,6 +6183,7 @@ async def handle_stream(request):
         "Content-Disposition": build_content_disposition(file_name),
         "ETag": etag,
         "Cache-Control": "private, max-age=60",
+        "X-Accel-Buffering": "no",
     }
 
     if content_range:
@@ -6189,22 +6202,40 @@ async def handle_stream(request):
         logger.debug(f"Client disconnected before stream start for message {msg_id}")
         return response
 
-    # Use smaller MTProto request_size for tiny probes (e.g. AppleCoreMedia Range: bytes=0-1)
-    # and align offset to chunk_size so Telegram upload.getFile never rejects unaligned offsets.
-    chunk_size = 4096 if content_length <= 65536 else 512 * 1024
+    # Pick valid MTProto chunk sizes (multiples of 4KB dividing 1MB):
+    # small probes use 4KB, short seeks use 64KB, sustained streams use 256KB for snappy TTFF.
+    if content_length <= 65536:
+        chunk_size = 4096
+    elif content_length <= 512 * 1024:
+        chunk_size = 64 * 1024
+    else:
+        chunk_size = 256 * 1024
+
     aligned_offset = (start // chunk_size) * chunk_size
+    bytes_from_aligned = (start + content_length) - aligned_offset
+    chunk_limit = ((bytes_from_aligned + chunk_size - 1) // chunk_size) + 1
     bytes_remaining = content_length
+    client_disconnected = False
 
     for dl_attempt in range(2):
         skip_bytes = start - aligned_offset
         bytes_written = 0
+        dl_iter = None
         try:
-            async for chunk in bot.iter_download(
+            dl_iter = bot.iter_download(
                 msg.media,
                 offset=aligned_offset,
-                request_size=chunk_size
-            ):
-                if bytes_remaining <= 0:
+                request_size=chunk_size,
+                chunk_size=chunk_size,
+                limit=chunk_limit,
+                file_size=file_size,
+            ).__aiter__()
+            while bytes_remaining > 0:
+                try:
+                    chunk = await asyncio.wait_for(dl_iter.__anext__(), timeout=25.0)
+                except StopAsyncIteration:
+                    break
+                if not chunk:
                     break
 
                 if skip_bytes > 0:
@@ -6222,7 +6253,20 @@ async def handle_stream(request):
                 bytes_remaining -= len(chunk)
             break
         except (asyncio.CancelledError, ConnectionResetError, BrokenPipeError):
+            client_disconnected = True
             logger.debug(f"Client disconnected during stream for message {msg_id} (range {start}-{end})")
+            break
+        except FloodWaitError as fw:
+            if dl_attempt == 0 and bytes_written == 0 and fw.seconds <= 5:
+                await asyncio.sleep(fw.seconds + 0.3)
+                continue
+            logger.warning(f"FloodWait during stream for message {msg_id}: {fw.seconds}s")
+            break
+        except asyncio.TimeoutError:
+            if dl_attempt == 0 and bytes_written == 0:
+                logger.warning(f"Chunk timeout starting stream for {s_key}, retrying once...")
+                continue
+            logger.error(f"Timed out waiting for Telegram chunk on {s_key} (range {start}-{end})")
             break
         except Exception as e:
             if dl_attempt == 0 and bytes_written == 0 and "filereferenceexpired" in type(e).__name__.lower():
@@ -6236,6 +6280,20 @@ async def handle_stream(request):
                     pass
             logger.error(f"Error during chunk streaming for message {msg_id}: {e}")
             break
+        finally:
+            if dl_iter is not None:
+                aclose = getattr(dl_iter, "aclose", None)
+                if callable(aclose):
+                    try:
+                        await aclose()
+                    except Exception:
+                        pass
+
+    if not client_disconnected:
+        try:
+            await response.write_eof()
+        except Exception:
+            pass
 
     return response
 
@@ -6284,7 +6342,6 @@ async def handle_watch(request):
     (function () {{
       var box = document.getElementById("watchPlayerBox");
       var v = document.getElementById("watchVideo");
-      var badge = document.getElementById("watchIntroBadge");
       var skipBtn = document.getElementById("watchSkipIntroBtn");
       var fsBtn = document.getElementById("watchFsBtn");
       var zoomBtn = document.getElementById("watchZoomBtn");
@@ -6292,7 +6349,11 @@ async def handle_watch(request):
       var mainSrc = {json.dumps(stream_url)};
       var hasIntro = {json.dumps(bool(intro_stream_url))};
       var playingIntro = hasIntro;
+      var introTimer = null;
       var zoomed = false;
+      function clearIntroTimer() {{
+        if (introTimer) {{ clearTimeout(introTimer); introTimer = null; }}
+      }}
       function syncFsBtns() {{
         var isFs = Boolean((box && box.classList.contains("pseudo-fs")) || document.fullscreenElement || document.webkitFullscreenElement);
         if (fsBtn) {{
@@ -6346,19 +6407,22 @@ async def handle_watch(request):
       function switchToMovie() {{
         if (!playingIntro) return;
         playingIntro = false;
-        if (badge) badge.style.display = "none";
+        clearIntroTimer();
         if (skipBtn) skipBtn.style.display = "none";
         v.src = mainSrc;
-        try {{ v.load(); }} catch (e) {{}}
         var p = v.play();
         if (p && typeof p.catch === "function") p.catch(function () {{}});
       }}
       if (hasIntro) {{
-        if (badge) badge.style.display = "inline-flex";
         if (skipBtn) {{
           skipBtn.style.display = "inline-flex";
           skipBtn.addEventListener("click", switchToMovie);
         }}
+        introTimer = setTimeout(function () {{
+          if (playingIntro && v.readyState < 2) switchToMovie();
+        }}, 6000);
+        v.addEventListener("playing", clearIntroTimer);
+        v.addEventListener("canplay", clearIntroTimer);
         v.addEventListener("ended", function () {{
           if (playingIntro) switchToMovie();
         }});
@@ -6404,8 +6468,6 @@ async def handle_watch(request):
     .watch-top-ctrls {{ position: absolute; top: 10px; right: 10px; z-index: 6; display: flex; gap: 6px; }}
     .watch-ctrl-pill {{ min-height: 34px; padding: 0 11px; border-radius: 999px; background: rgba(16, 16, 20, 0.78); border: 1px solid rgba(255, 255, 255, 0.2); color: #fff; font-size: 11.5px; font-weight: 700; cursor: pointer; }}
     .watch-ctrl-pill.active {{ background: var(--accent); border-color: var(--accent); }}
-    .intro-badge {{ display: none; position: absolute; top: 12px; left: 12px; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px; background: rgba(16, 16, 20, 0.78); border: 1px solid rgba(255, 255, 255, 0.14); font-size: 12px; font-weight: 700; color: #f5f5f7; pointer-events: none; }}
-    .intro-badge::before {{ content: ""; width: 7px; height: 7px; border-radius: 999px; background: var(--accent); }}
     .skip-intro-btn {{ display: none; position: absolute; right: 14px; bottom: 54px; align-items: center; justify-content: center; min-height: 36px; padding: 0 14px; border-radius: 999px; background: rgba(20, 20, 23, 0.86); border: 1px solid rgba(255, 255, 255, 0.22); color: #fff; font-size: 13px; font-weight: 700; cursor: pointer; }}
     .skip-intro-btn:hover {{ background: var(--accent); border-color: var(--accent); }}
   </style>
@@ -6430,7 +6492,6 @@ async def handle_watch(request):
         <button class="watch-ctrl-pill" id="watchZoomBtn" type="button">Масштаб</button>
         <button class="watch-ctrl-pill" id="watchFsBtn" type="button">На весь экран</button>
       </div>
-      <div class="intro-badge" id="watchIntroBadge">Kino+ · Заставка</div>
       <button class="skip-intro-btn" id="watchSkipIntroBtn" type="button">Пропустить заставку ›</button>
     </div>
   </div>

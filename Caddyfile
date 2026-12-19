@@ -4,7 +4,7 @@
 	}
 }
 
-tokkki.xyz {
+ikino.plus {
 	@stream path /stream/*
 
 	handle @stream {
