@@ -114,6 +114,22 @@ RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
 RESEND_FROM = os.getenv("RESEND_FROM", "Kino+ <code@ikino.plus>").strip() or "Kino+ <code@ikino.plus>"
 AUTH_CODE_SECRET = os.getenv("AUTH_CODE_SECRET", "").strip()
 
+# Cloudflare Turnstile Anti-Bot Verification
+TURNSTILE_SITE_KEY = os.getenv("TURNSTILE_SITE_KEY", "").strip()
+TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "").strip()
+TURNSTILE_ENABLED = bool(TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY)
+SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "").strip().lstrip("@")
+VERIFY_COOKIE_NAME = "kinoplus_verified"
+VERIFY_COOKIE_TTL_DAYS = 30
+_FEEDBACK_RATE_LOG: dict[str, list[float]] = {}
+_VERIFY_SIGNING_SECRET: bytes = (
+    hashlib.sha256(
+        f"kinoplus-verify:{AUTH_CODE_SECRET or ((BOT_TOKEN or '') + ':' + (API_HASH or ''))}".encode("utf-8")
+    ).digest()
+    if (AUTH_CODE_SECRET or BOT_TOKEN or API_HASH)
+    else secrets.token_bytes(32)
+)
+
 auth_manager = SupabaseAuthManager(
     supabase_url=SUPABASE_URL,
     service_role_key=SUPABASE_SERVICE_ROLE_KEY,
@@ -3063,7 +3079,7 @@ async def _issue_and_send_tg_login_code(
         )
         btns = [[Button.inline("🔄 Новый код", b"auth:code")]]
         if FQDN.startswith("https://"):
-            btns.append([_build_webapp_button("🎬 Вернуться в Kino+", f"{FQDN}/app")])
+            btns.append([_build_webapp_button("🎬 Вернуться в Kino+", FQDN)])
     else:
         text_html = f"⚠️ {html.escape(result)}"
         btns = [[Button.inline("🔄 Попробовать снова", b"auth:code")]]
@@ -3080,7 +3096,7 @@ async def _issue_and_send_tg_login_code(
 async def _send_user_welcome_menu(chat_id: int, *, edit_event=None, prefix_html: str = "") -> None:
     bot_mention = f"@{BOT_USERNAME}" if BOT_USERNAME else "бота"
     user_buttons = [
-        [_build_webapp_button("🎬 Открыть кинотеатр", f"{FQDN}/app")],
+        [_build_webapp_button("🎬 Открыть кинотеатр", FQDN)],
         [Button.switch_inline("🔍 Найти фильм", query="", same_peer=True)],
         [Button.inline("🔑 Код для входа", b"auth:code")],
     ]
@@ -3770,7 +3786,7 @@ async def handle_start(event):
     await event.respond(
         welcome_text,
         buttons=[
-            [_build_webapp_button("🎬 Открыть Mini App кинотеатр", f"{FQDN}/app")],
+            [_build_webapp_button("🎬 Открыть Mini App кинотеатр", FQDN)],
             [Button.inline("🔑 Код для входа", b"auth:code")],
         ],
     )
@@ -3908,7 +3924,7 @@ async def handle_app_command(event):
         "🎬 <b>Кинотека в Telegram Mini App</b>\n"
         "Нажмите кнопку ниже, чтобы открыть каталог и смотреть фильмы/сериалы прямо внутри Telegram.",
         parse_mode="html",
-        buttons=[[_build_webapp_button("🎬 Открыть кинотеатр", f"{FQDN}/app")]],
+        buttons=[[_build_webapp_button("🎬 Открыть кинотеатр", FQDN)]],
     )
 
 
@@ -6822,6 +6838,100 @@ async def handle_miniapp(request):
     )
 
 
+def _make_verified_cookie_value(tg_user_id: int | None = None) -> str:
+    exp = int(time.time()) + VERIFY_COOKIE_TTL_DAYS * 86400
+    uid_part = str(int(tg_user_id)) if tg_user_id is not None else "0"
+    payload = f"{exp}.{uid_part}"
+    sig = hmac.new(_VERIFY_SIGNING_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def _is_verified_cookie_valid(request) -> bool:
+    raw = str(request.cookies.get(VERIFY_COOKIE_NAME) or "").strip()
+    if not raw or len(raw) > 200:
+        return False
+    parts = raw.split(".")
+    if len(parts) != 3:
+        return False
+    exp_s, uid_s, sig = parts
+    if not (exp_s.isdigit() and uid_s.lstrip("-").isdigit() and re.match(r"^[0-9a-f]{64}$", sig)):
+        return False
+    try:
+        exp = int(exp_s)
+    except Exception:
+        return False
+    if exp <= int(time.time()):
+        return False
+    payload = f"{exp_s}.{uid_s}"
+    expected = hmac.new(_VERIFY_SIGNING_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected)
+
+
+def _set_verified_cookie(resp: web.Response, request, tg_user_id: int | None = None) -> None:
+    val = _make_verified_cookie_value(tg_user_id)
+    is_https = _is_https_request(request)
+    if is_https:
+        cookie = (
+            f"{VERIFY_COOKIE_NAME}={val}; Path=/; Max-Age={VERIFY_COOKIE_TTL_DAYS * 86400}; "
+            "HttpOnly; Secure; SameSite=None; Partitioned"
+        )
+    else:
+        cookie = (
+            f"{VERIFY_COOKIE_NAME}={val}; Path=/; Max-Age={VERIFY_COOKIE_TTL_DAYS * 86400}; "
+            "HttpOnly; SameSite=Lax"
+        )
+    resp.headers.add("Set-Cookie", cookie)
+
+
+async def verify_turnstile_token(token: Any, client_ip: str = "") -> tuple[bool, str]:
+    """Verify a Cloudflare Turnstile response token server-side."""
+    if not TURNSTILE_ENABLED:
+        return True, ""
+    tok = str(token or "").strip()
+    if not tok:
+        return False, "Подтвердите, что вы не робот"
+    if len(tok) > 4096:
+        return False, "Некорректный токен проверки"
+    form_data: dict[str, str] = {
+        "secret": TURNSTILE_SECRET_KEY,
+        "response": tok,
+    }
+    if client_ip:
+        form_data["remoteip"] = client_ip[:64]
+    try:
+        timeout = aiohttp.ClientTimeout(total=8)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.post(
+                "https://challenges.cloudflare.com/turnstile/v0/siteverify",
+                data=form_data,
+            ) as resp:
+                if resp.status != 200:
+                    return False, "Ошибка проверки Cloudflare. Попробуйте ещё раз."
+                data = await resp.json()
+                if isinstance(data, dict) and data.get("success") is True:
+                    return True, ""
+                return False, "Проверка не пройдена. Попробуйте ещё раз."
+    except Exception as exc:
+        logger.warning(f"Turnstile verification failed: {exc}")
+        return False, "Не удалось связаться с сервисом проверки. Попробуйте снова."
+
+
+def _extract_verified_tg_uid_from_header(request) -> int | None:
+    init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
+    if not init_data:
+        return None
+    tg_data = _verify_telegram_init_data(init_data)
+    if not tg_data or not tg_data.get("user"):
+        return None
+    try:
+        tg_user_obj = json.loads(tg_data["user"])
+        if isinstance(tg_user_obj, dict) and tg_user_obj.get("id"):
+            return int(tg_user_obj["id"])
+    except Exception:
+        return None
+    return None
+
+
 def _authenticate_miniapp_request(request) -> tuple[int | None, web.Response | None]:
     init_data = (request.headers.get("X-Telegram-Init-Data") or "").strip()
     tg_data = _verify_telegram_init_data(init_data) if init_data else None
@@ -6837,18 +6947,38 @@ def _authenticate_miniapp_request(request) -> tuple[int | None, web.Response | N
         except Exception:
             tg_user_id = None
 
-    if BOT_CAPTCHA_ENABLED and tg_user_id is not None and not _is_user_verified(tg_user_id):
-        verify_url = f"https://t.me/{BOT_USERNAME}?start=verify" if BOT_USERNAME else ""
-        return tg_user_id, web.json_response(
-            {
-                "requires_verification": True,
-                "bot_username": BOT_USERNAME,
-                "verify_url": verify_url,
-                "items": [],
-                "total": 0,
-            },
-            headers={"Cache-Control": "no-store"},
-        )
+    if BOT_CAPTCHA_ENABLED:
+        if TURNSTILE_ENABLED:
+            cookie_ok = _is_verified_cookie_valid(request)
+            tg_ok = tg_user_id is not None and _is_user_verified(tg_user_id)
+            if not cookie_ok and not tg_ok:
+                verify_url = f"https://t.me/{BOT_USERNAME}?start=verify" if BOT_USERNAME else ""
+                return tg_user_id, web.json_response(
+                    {
+                        "requires_verification": True,
+                        "turnstile_enabled": True,
+                        "turnstile_site_key": TURNSTILE_SITE_KEY,
+                        "bot_username": BOT_USERNAME,
+                        "verify_url": verify_url,
+                        "items": [],
+                        "total": 0,
+                    },
+                    headers={"Cache-Control": "no-store"},
+                )
+        elif tg_user_id is not None and not _is_user_verified(tg_user_id):
+            verify_url = f"https://t.me/{BOT_USERNAME}?start=verify" if BOT_USERNAME else ""
+            return tg_user_id, web.json_response(
+                {
+                    "requires_verification": True,
+                    "turnstile_enabled": False,
+                    "turnstile_site_key": "",
+                    "bot_username": BOT_USERNAME,
+                    "verify_url": verify_url,
+                    "items": [],
+                    "total": 0,
+                },
+                headers={"Cache-Control": "no-store"},
+            )
     return tg_user_id, None
 
 
@@ -6875,13 +7005,15 @@ async def handle_miniapp_catalog(request):
         intro_payload.get("msg_id") if intro_payload else 0,
         bool(intro_payload),
     )
-    cache_key = ("v6", _catalog_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME, intro_sig)
+    cache_key = ("v7", _catalog_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME, intro_sig, TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "")
     if not search_q and not type_filter:
         if _MINIAPP_CATALOG_CACHE["key"] != cache_key or not _MINIAPP_CATALOG_CACHE["raw"]:
             all_items = _build_site_catalog_items(include_unbound=True)
             payload_bytes = json.dumps(
                 {
                     "requires_verification": False,
+                    "turnstile_enabled": TURNSTILE_ENABLED,
+                    "turnstile_site_key": TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "",
                     "bot_username": BOT_USERNAME,
                     "miniapp_short_name": MINIAPP_SHORT_NAME,
                     "tmdb_enabled": tmdb_client.is_configured(),
@@ -6925,6 +7057,8 @@ async def handle_miniapp_catalog(request):
         raw_bytes = json.dumps(
             {
                 "requires_verification": False,
+                "turnstile_enabled": TURNSTILE_ENABLED,
+                "turnstile_site_key": TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "",
                 "bot_username": BOT_USERNAME,
                 "miniapp_short_name": MINIAPP_SHORT_NAME,
                 "tmdb_enabled": tmdb_client.is_configured(),
@@ -7123,14 +7257,14 @@ async def _configure_telegram_menu_button() -> None:
         "menu_button": {
             "type": "web_app",
             "text": "🎬 Kino+",
-            "web_app": {"url": f"{FQDN}/app"},
+            "web_app": {"url": FQDN},
         }
     }
     try:
         async with aiohttp.ClientSession() as session:
             async with session.post(api_url, json=payload, timeout=aiohttp.ClientTimeout(total=10)) as resp:
                 if resp.status == 200:
-                    logger.info(f"Configured Telegram Mini App Menu Button -> {FQDN}/app")
+                    logger.info(f"Configured Telegram Mini App Menu Button -> {FQDN}")
                 else:
                     body = await resp.text()
                     logger.warning(f"setChatMenuButton returned {resp.status}: {body[:200]}")
@@ -7244,15 +7378,219 @@ def _no_store_json(payload: dict[str, Any], status: int = 200) -> web.Response:
     return web.json_response(payload, status=status, headers={"Cache-Control": "no-store"})
 
 
+async def handle_verify_turnstile(request):
+    if not _passes_csrf_check(request, used_cookie=True):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    if not TURNSTILE_ENABLED:
+        return _no_store_json({"ok": True, "verified": True, "turnstile_enabled": False})
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    token = body.get("turnstile_token") or body.get("token")
+    ok, err = await verify_turnstile_token(token, _get_request_client_ip(request))
+    if not ok:
+        return _no_store_json({"error": err}, 403)
+    tg_uid = _extract_verified_tg_uid_from_header(request)
+    if tg_uid is not None:
+        VERIFIED_USERS[int(tg_uid)] = _utc_now_iso()
+        _TEST_CAPTCHA_USERS.discard(int(tg_uid))
+        save_verified_users()
+    resp = _no_store_json({"ok": True, "verified": True})
+    _set_verified_cookie(resp, request, tg_uid)
+    return resp
+
+
 async def handle_auth_me(request):
     user, _, _ = await _get_authenticated_user(request)
     return _no_store_json({
         "configured": auth_manager.is_configured,
         "resend_enabled": auth_manager.resend_configured,
+        "turnstile_enabled": TURNSTILE_ENABLED,
+        "turnstile_site_key": TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "",
+        "support_username": SUPPORT_USERNAME,
         "bot_username": BOT_USERNAME,
         "authenticated": user is not None,
         "user": auth_manager.serialize_user(user) if user else None,
     })
+
+
+_SUPPORT_TOPICS: dict[str, str] = {
+    "question": "Общий вопрос",
+    "bug": "Ошибка в приложении",
+    "content": "Проблема с фильмом / добавление",
+    "account": "Вход и профиль",
+    "other": "Другое",
+}
+
+_REPORT_REASONS: dict[str, str] = {
+    "broken": "Не запускается видео / ошибка",
+    "audio_quality": "Нет звука или плохое качество",
+    "wrong_video": "Не тот фильм или серия",
+    "copyright": "Жалоба правообладателя",
+    "other": "Другое",
+}
+
+
+def _check_feedback_rate_limit(key: str, cooldown_sec: float = 25.0, max_per_hour: int = 10) -> tuple[bool, int]:
+    now = time.monotonic()
+    cutoff = now - 3600.0
+    if len(_FEEDBACK_RATE_LOG) > 2000:
+        stale_keys = [k for k, ts_list in _FEEDBACK_RATE_LOG.items() if not ts_list or ts_list[-1] < cutoff]
+        for k in stale_keys:
+            _FEEDBACK_RATE_LOG.pop(k, None)
+    recent = [t for t in _FEEDBACK_RATE_LOG.get(key, []) if t > cutoff]
+    if recent:
+        elapsed = now - recent[-1]
+        if elapsed < cooldown_sec:
+            return False, max(1, int(cooldown_sec - elapsed))
+    if len(recent) >= max_per_hour:
+        return False, max(60, int(3600.0 - (now - recent[0])))
+    recent.append(now)
+    _FEEDBACK_RATE_LOG[key] = recent
+    return True, 0
+
+
+def _format_feedback_sender(user: dict[str, Any] | None, tg_uid: int | None, contact: str) -> str:
+    parts: list[str] = []
+    if user:
+        if user.get("display_name"):
+            parts.append(html.escape(str(user["display_name"])[:60]))
+        if user.get("email"):
+            parts.append(html.escape(str(user["email"])[:100]))
+        if user.get("telegram_username"):
+            parts.append("@" + html.escape(str(user["telegram_username"])[:64]))
+        elif user.get("telegram_id"):
+            parts.append(f"TG ID <code>{int(user['telegram_id'])}</code>")
+    elif tg_uid is not None:
+        parts.append(f"TG ID <code>{int(tg_uid)}</code>")
+    else:
+        parts.append("Гость (сайт)")
+    if contact:
+        parts.append(f"Контакт: <code>{html.escape(contact[:120])}</code>")
+    return " · ".join(parts)
+
+
+async def handle_support_submit(request):
+    if not _passes_csrf_check(request, used_cookie=True):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+
+    topic_key = str(body.get("topic") or "question").strip().lower()
+    topic_label = _SUPPORT_TOPICS.get(topic_key, _SUPPORT_TOPICS["other"])
+    message = str(body.get("message") or "").strip()
+    contact = str(body.get("contact") or "").strip()[:120]
+
+    if len(message) < 5:
+        return _no_store_json({"error": "Опишите вопрос подробнее (минимум 5 символов)"}, 400)
+    if len(message) > 1500:
+        return _no_store_json({"error": "Сообщение слишком длинное (максимум 1500 символов)"}, 400)
+
+    user, _, _ = await _get_authenticated_user(request)
+    tg_uid = _extract_verified_tg_uid_from_header(request)
+    client_ip = _get_request_client_ip(request)
+
+    if TURNSTILE_ENABLED and not user:
+        ok, err = await verify_turnstile_token(body.get("turnstile_token"), client_ip)
+        if not ok:
+            return _no_store_json({"error": err, "turnstile_required": True}, 403)
+
+    rate_key = f"support:{user['id']}" if (user and user.get("id")) else f"support:{client_ip or 'anon'}"
+    allowed, wait_sec = _check_feedback_rate_limit(rate_key, cooldown_sec=25.0, max_per_hour=10)
+    if not allowed:
+        return _no_store_json({"error": f"Слишком часто. Повторите через {wait_sec} сек."}, 429)
+
+    if not ADMIN_ID:
+        return _no_store_json({"error": "Служба поддержки временно недоступна"}, 503)
+    if not await _ensure_bot_ready(timeout=5.0):
+        return _no_store_json({"error": "Не удалось отправить сообщение — попробуйте позже"}, 503)
+
+    sender_line = _format_feedback_sender(user, tg_uid, contact)
+    text_html = (
+        "🆘 <b>Новое обращение в поддержку Kino+</b>\n\n"
+        f"<b>Тема:</b> {html.escape(topic_label)}\n"
+        f"<b>От:</b> {sender_line}\n\n"
+        f"<b>Сообщение:</b>\n{html.escape(message)}"
+    )
+    try:
+        await bot.send_message(ADMIN_ID, text_html, parse_mode="html")
+    except Exception as exc:
+        logger.warning(f"Failed delivering support message to admin: {exc}")
+        return _no_store_json({"error": "Не удалось доставить обращение. Попробуйте позже."}, 502)
+
+    return _no_store_json({"ok": True})
+
+
+async def handle_report_submit(request):
+    if not _passes_csrf_check(request, used_cookie=True):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+
+    bot_id = str(body.get("bot_id") or "").strip()[:64]
+    title = str(body.get("title") or "").strip()[:200]
+    reason_key = str(body.get("reason") or "broken").strip().lower()
+    reason_label = _REPORT_REASONS.get(reason_key, _REPORT_REASONS["other"])
+    comment = str(body.get("comment") or "").strip()[:1000]
+
+    if not bot_id or not re.match(r"^[A-Za-z0-9_:\-]{1,64}$", bot_id):
+        return _no_store_json({"error": "Не удалось определить видео"}, 400)
+
+    ep_label = ""
+    try:
+        s_raw = body.get("season_idx")
+        e_raw = body.get("episode_idx")
+        if s_raw is not None and e_raw is not None:
+            s_idx = int(s_raw)
+            e_idx = int(e_raw)
+            if 0 <= s_idx <= 500 and 0 <= e_idx <= 5000:
+                ep_label = f"Сезон {s_idx + 1}, серия {e_idx + 1}"
+    except Exception:
+        ep_label = ""
+
+    user, _, _ = await _get_authenticated_user(request)
+    tg_uid = _extract_verified_tg_uid_from_header(request)
+    client_ip = _get_request_client_ip(request)
+
+    if TURNSTILE_ENABLED and not user:
+        ok, err = await verify_turnstile_token(body.get("turnstile_token"), client_ip)
+        if not ok:
+            return _no_store_json({"error": err, "turnstile_required": True}, 403)
+
+    rate_key = f"report:{user['id']}" if (user and user.get("id")) else f"report:{client_ip or 'anon'}"
+    allowed, wait_sec = _check_feedback_rate_limit(rate_key, cooldown_sec=20.0, max_per_hour=12)
+    if not allowed:
+        return _no_store_json({"error": f"Слишком часто. Повторите через {wait_sec} сек."}, 429)
+
+    if not ADMIN_ID:
+        return _no_store_json({"error": "Отправка жалоб временно недоступна"}, 503)
+    if not await _ensure_bot_ready(timeout=5.0):
+        return _no_store_json({"error": "Не удалось отправить жалобу — попробуйте позже"}, 503)
+
+    sender_line = _format_feedback_sender(user, tg_uid, "")
+    lines = [
+        "🚩 <b>Жалоба на видео — Kino+</b>",
+        "",
+        f"<b>Фильм/сериал:</b> {html.escape(title or bot_id)}",
+        f"<b>ID:</b> <code>{html.escape(bot_id)}</code>",
+    ]
+    if ep_label:
+        lines.append(f"<b>Эпизод:</b> {html.escape(ep_label)}")
+    lines.append(f"<b>Причина:</b> {html.escape(reason_label)}")
+    lines.append(f"<b>От:</b> {sender_line}")
+    if comment:
+        lines.append("")
+        lines.append(f"<b>Комментарий:</b>\n{html.escape(comment)}")
+
+    try:
+        await bot.send_message(ADMIN_ID, "\n".join(lines), parse_mode="html")
+    except Exception as exc:
+        logger.warning(f"Failed delivering video report to admin: {exc}")
+        return _no_store_json({"error": "Не удалось доставить жалобу. Попробуйте позже."}, 502)
+
+    return _no_store_json({"ok": True})
 
 
 async def handle_auth_email_send(request):
@@ -7263,11 +7601,16 @@ async def handle_auth_email_send(request):
     user, _, used_cookie = await _get_authenticated_user(request)
     if mode == "link" and not _passes_csrf_check(request, used_cookie):
         return _no_store_json({"error": "Запрос отклонён"}, 403)
+    client_ip = _get_request_client_ip(request)
+    if TURNSTILE_ENABLED:
+        ok, err = await verify_turnstile_token(body.get("turnstile_token"), client_ip)
+        if not ok:
+            return _no_store_json({"error": err, "turnstile_required": True}, 403)
     status, data = await auth_manager.send_email_code(
         body.get("email"),
         mode=mode,
         current_user=user,
-        client_ip=_get_request_client_ip(request),
+        client_ip=client_ip,
     )
     return _no_store_json(data, status)
 
@@ -7302,12 +7645,17 @@ async def handle_auth_telegram_verify(request):
     user, _, used_cookie = await _get_authenticated_user(request)
     if mode == "link" and not _passes_csrf_check(request, used_cookie):
         return _no_store_json({"error": "Запрос отклонён"}, 403)
+    client_ip = _get_request_client_ip(request)
+    if TURNSTILE_ENABLED:
+        ok, err = await verify_turnstile_token(body.get("turnstile_token"), client_ip)
+        if not ok:
+            return _no_store_json({"error": err, "turnstile_required": True}, 403)
     status, data, session_token = await auth_manager.verify_telegram_code(
         body.get("code"),
         mode=mode,
         current_user=user,
         user_agent=str(request.headers.get("User-Agent") or ""),
-        client_ip=_get_request_client_ip(request),
+        client_ip=client_ip,
     )
     resp = _no_store_json(data, status)
     if session_token:
@@ -7327,6 +7675,10 @@ async def handle_auth_telegram_initdata(request):
     user, _, used_cookie = await _get_authenticated_user(request)
     if mode == "link" and not _passes_csrf_check(request, used_cookie):
         return _no_store_json({"error": "Запрос отклонён"}, 403)
+    if TURNSTILE_ENABLED and mode == "login":
+        ok, err = await verify_turnstile_token(body.get("turnstile_token"), _get_request_client_ip(request))
+        if not ok:
+            return _no_store_json({"error": err, "turnstile_required": True}, 403)
     status, data, session_token = await auth_manager.login_or_link_via_init_data(
         tg_user,
         mode=mode,
@@ -7442,7 +7794,10 @@ def create_app():
     app.router.add_get("/api/miniapp/catalog", handle_miniapp_catalog)
     app.router.add_get("/api/miniapp/tmdb", handle_miniapp_tmdb)
 
-    # Profile & Auth API (Supabase + Resend + Telegram Bot code)
+    # Cloudflare Turnstile verification + Profile & Auth API + Support & Video Reports
+    app.router.add_post("/api/verify/turnstile", handle_verify_turnstile)
+    app.router.add_post("/api/support", handle_support_submit)
+    app.router.add_post("/api/report", handle_report_submit)
     app.router.add_get("/api/auth/me", handle_auth_me)
     app.router.add_post("/api/auth/email/send", handle_auth_email_send)
     app.router.add_post("/api/auth/email/verify", handle_auth_email_verify)

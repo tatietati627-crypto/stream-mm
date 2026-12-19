@@ -6,6 +6,7 @@
   <title>Kino+</title>
   <meta name="theme-color" content="#000000" id="themeColorMeta" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
   <style>
     :root {
       --tg-theme-bg-color: #000000;
@@ -146,17 +147,20 @@
       min-height: 100vh;
       display: flex;
       flex-direction: column;
+      padding-top: calc(53px + var(--safe-top));
       padding-bottom: calc(96px + var(--safe-bottom));
     }
 
-    /* Sticky Top App Bar (compact height, crisp prominent logo) */
+    /* Fixed Top App Bar (always follows user, compact height, prominent logo) */
     .top-bar {
-      position: sticky;
+      position: fixed;
       top: 0;
-      z-index: 30;
+      left: 0;
+      right: 0;
+      z-index: 45;
       background: var(--tg-theme-header-bg-color);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+      backdrop-filter: blur(24px) saturate(135%);
+      -webkit-backdrop-filter: blur(24px) saturate(135%);
       border-bottom: 1px solid var(--hairline);
       padding: calc(4px + var(--safe-top)) 16px 4px;
     }
@@ -183,11 +187,11 @@
     }
 
     .brand-logo {
-      height: 50px;
+      height: 56px;
       width: auto;
-      max-width: 195px;
-      margin: -3px 0;
-      transform: scale(1.16);
+      max-width: 220px;
+      margin: -6px 0;
+      transform: scale(1.24);
       transform-origin: left center;
       object-fit: contain;
       object-position: left center;
@@ -195,16 +199,19 @@
     }
 
     @media (min-width: 720px) {
+      .app-shell {
+        padding-top: calc(57px + var(--safe-top));
+      }
       .top-bar-inner,
       .brand-logo-link {
         min-height: 48px;
         height: 48px;
       }
       .brand-logo {
-        height: 54px;
-        max-width: 220px;
-        margin: -3px 0;
-        transform: scale(1.18);
+        height: 62px;
+        max-width: 250px;
+        margin: -7px 0;
+        transform: scale(1.26);
       }
     }
 
@@ -274,9 +281,9 @@
       align-items: center;
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      border-radius: 18px;
+      border-radius: 999px;
       min-height: 46px;
-      padding: 0 14px;
+      padding: 0 18px;
       margin-bottom: 12px;
       transition: border-color 180ms var(--ease-out), transform 180ms var(--ease-out);
     }
@@ -372,89 +379,85 @@
       border-color: var(--tg-theme-button-color);
     }
 
-    /* Featured Spotlight Card */
-    .featured-card {
+    /* Featured Recommendation Hero — Clean frameless cinematic banner (no card box) */
+    .featured-hero {
       position: relative;
-      display: grid;
-      grid-template-columns: 104px 1fr;
-      gap: 14px;
-      padding: 14px;
-      margin-bottom: 20px;
-      background: var(--tg-theme-secondary-bg-color);
-      border: 1px solid var(--hairline);
-      border-radius: 22px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      width: 100%;
+      aspect-ratio: 4 / 5;
+      max-height: 440px;
+      margin: 0 0 24px;
+      padding: 20px 18px 20px;
+      border: none;
+      border-radius: 24px;
+      background: #0d0d10;
+      box-shadow: none;
       overflow: hidden;
       cursor: pointer;
       text-align: left;
-      width: 100%;
-      transition: transform 180ms var(--ease-out);
-      animation: cardReveal 300ms var(--ease-out) both;
+      transition: transform 200ms var(--ease-out);
+      animation: cardReveal 320ms var(--ease-out) both;
     }
 
-    .featured-card:active {
-      transform: scale(0.982);
+    .featured-hero:active {
+      transform: scale(0.985);
     }
 
-    .featured-backdrop {
-      position: absolute;
-      inset: -20px;
-      background-size: cover;
-      background-position: center;
-      filter: blur(26px) saturate(1.2);
-      opacity: 0.22;
-      pointer-events: none;
-    }
-
-    .featured-poster-wrap {
-      position: relative;
-      z-index: 1;
-      display: block;
-      width: 104px;
-      aspect-ratio: 2 / 3;
-      height: auto;
-      border-radius: var(--radius-poster);
-      overflow: hidden;
-      background: var(--tg-theme-bg-color);
-      border: 1px solid var(--hairline);
-      flex-shrink: 0;
-      align-self: start;
-    }
-
-    .featured-poster-wrap > .poster-box,
-    .detail-poster-box > .poster-box {
+    .featured-hero-img {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
-      aspect-ratio: auto;
-      padding-bottom: 0;
-      margin: 0;
-      border: none;
-      border-radius: 0;
+      object-fit: cover;
+      object-position: center 22%;
+      pointer-events: none;
+      transition: transform 520ms var(--ease-out);
+    }
+
+    .featured-hero:hover .featured-hero-img {
+      transform: scale(1.02);
+    }
+
+    .featured-hero-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.04) 0%,
+        rgba(0, 0, 0, 0.14) 42%,
+        rgba(0, 0, 0, 0.78) 76%,
+        rgba(0, 0, 0, 0.94) 100%
+      );
+      pointer-events: none;
     }
 
     .featured-info {
       position: relative;
-      z-index: 1;
+      z-index: 2;
       display: flex;
       flex-direction: column;
-      justify-content: space-between;
+      gap: 6px;
       min-width: 0;
+      max-width: 560px;
     }
 
     .featured-kicker {
-      font-size: 12px;
+      font-size: 12.5px;
       font-weight: 700;
-      color: var(--tg-theme-link-color);
-      margin-bottom: 4px;
+      letter-spacing: 0.02em;
+      color: #ff6b9d;
+      margin: 0;
     }
 
     .featured-title {
-      font-size: 18px;
+      font-size: 26px;
       font-weight: 800;
-      line-height: 1.24;
-      color: var(--tg-theme-text-color);
-      margin: 0 0 6px;
+      line-height: 1.12;
+      letter-spacing: -0.025em;
+      color: #ffffff;
+      margin: 0;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
@@ -462,51 +465,91 @@
     }
 
     .featured-meta {
-      font-size: 12px;
-      color: var(--tg-theme-hint-color);
-      margin-bottom: 8px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.8);
+      margin: 0 0 8px;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
 
-    .featured-desc {
-      font-size: 13px;
-      color: var(--tg-theme-hint-color);
-      margin: 0 0 12px;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
+    .featured-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 2px;
     }
 
     .featured-cta {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
-      min-height: 40px;
-      padding: 0 18px;
-      border-radius: var(--radius-pill);
-      background: var(--tg-theme-button-color);
-      color: var(--tg-theme-button-text-color);
-      font-size: 13px;
+      gap: 7px;
+      min-height: 44px;
+      padding: 0 22px;
+      border: none;
+      border-radius: 999px;
+      background: #ee5087;
+      color: #ffffff;
+      font-size: 14px;
       font-weight: 700;
-      align-self: flex-start;
+      cursor: pointer;
+      transition: transform 140ms var(--ease-out), opacity 160ms var(--ease-out);
+    }
+
+    .featured-cta:active {
+      transform: scale(0.96);
+    }
+
+    .featured-cta-ghost {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 44px;
+      padding: 0 20px;
+      border: none;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      color: #ffffff;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 140ms var(--ease-out), background-color 160ms var(--ease-out);
+    }
+
+    .featured-cta-ghost:active {
+      transform: scale(0.96);
+      background: rgba(255, 255, 255, 0.24);
     }
 
     @media (min-width: 720px) {
-      .featured-card {
-        grid-template-columns: 132px 1fr;
-        gap: 18px;
-        padding: 18px;
+      .featured-hero {
+        aspect-ratio: 21 / 9;
+        min-height: 330px;
+        max-height: 440px;
+        padding: 28px 30px 28px;
       }
-      .featured-poster-wrap {
-        width: 132px;
+      .featured-hero-scrim {
+        background: linear-gradient(
+          90deg,
+          rgba(0, 0, 0, 0.86) 0%,
+          rgba(0, 0, 0, 0.56) 44%,
+          rgba(0, 0, 0, 0.08) 100%
+        ),
+        linear-gradient(
+          180deg,
+          rgba(0, 0, 0, 0.02) 0%,
+          rgba(0, 0, 0, 0.65) 100%
+        );
       }
       .featured-title {
-        font-size: 21px;
+        font-size: 34px;
       }
     }
 
@@ -1318,52 +1361,6 @@
       max-height: none;
     }
 
-    .player-stage.video-zoomed video {
-      object-fit: cover !important;
-    }
-
-    .player-top-controls {
-      position: absolute;
-      top: calc(10px + var(--safe-top));
-      right: 10px;
-      z-index: 7;
-      display: flex;
-      align-items: center;
-      gap: 6px;
-    }
-
-    .player-stage:not(.pseudo-fullscreen) .player-top-controls {
-      top: 10px;
-    }
-
-    .player-ctrl-pill {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      gap: 5px;
-      min-height: 34px;
-      padding: 0 11px;
-      border-radius: 999px;
-      background: rgba(16, 16, 20, 0.76);
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      color: #ffffff;
-      font-size: 11.5px;
-      font-weight: 700;
-      cursor: pointer;
-      transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
-    }
-
-    .player-ctrl-pill:active {
-      transform: scale(0.94);
-    }
-
-    .player-ctrl-pill.active {
-      background: var(--tg-theme-button-color);
-      border-color: var(--tg-theme-button-color);
-    }
-
     .player-overlay {
       position: absolute;
       inset: 0;
@@ -1870,7 +1867,6 @@
 
     @supports not (aspect-ratio: 2 / 3) {
       .poster-box,
-      .featured-poster-wrap,
       .detail-poster-box,
       .skeleton-poster {
         height: 0;
@@ -1935,17 +1931,17 @@
     }
 
     :root {
-      --nav-dock-bg: rgba(44, 44, 48, 0.56);
-      --nav-dock-border: rgba(255, 255, 255, 0.14);
+      --nav-dock-bg: rgba(48, 48, 54, 0.62);
+      --nav-dock-border: rgba(255, 255, 255, 0.15);
       --nav-dock-shadow: none;
-      --nav-pill-bg: rgba(255, 255, 255, 0.11);
+      --nav-pill-bg: rgba(255, 255, 255, 0.13);
       --nav-pill-shadow: none;
       --nav-inactive-color: rgba(247, 247, 250, 0.96);
       --nav-active-color: #ee5087;
     }
 
     :root[data-theme="light"] {
-      --nav-dock-bg: rgba(244, 244, 247, 0.62);
+      --nav-dock-bg: rgba(242, 242, 246, 0.72);
       --nav-dock-border: rgba(15, 23, 42, 0.10);
       --nav-dock-shadow: none;
       --nav-pill-bg: rgba(15, 23, 42, 0.08);
@@ -1955,10 +1951,10 @@
     }
 
     :root[data-theme="dark"] {
-      --nav-dock-bg: rgba(44, 44, 48, 0.56);
-      --nav-dock-border: rgba(255, 255, 255, 0.14);
+      --nav-dock-bg: rgba(48, 48, 54, 0.62);
+      --nav-dock-border: rgba(255, 255, 255, 0.15);
       --nav-dock-shadow: none;
-      --nav-pill-bg: rgba(255, 255, 255, 0.11);
+      --nav-pill-bg: rgba(255, 255, 255, 0.13);
       --nav-pill-shadow: none;
       --nav-inactive-color: rgba(247, 247, 250, 0.96);
       --nav-active-color: #ee5087;
@@ -1974,8 +1970,7 @@
       justify-content: center;
       padding: 0 12px;
       pointer-events: none;
-      transition: transform 280ms var(--ease-out), opacity 220ms var(--ease-out);
-      will-change: transform, opacity;
+      transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms var(--ease-out);
     }
 
     .bottom-nav-inner {
@@ -1993,12 +1988,23 @@
       background: var(--nav-dock-bg);
       border: 1px solid var(--nav-dock-border);
       box-shadow: var(--nav-dock-shadow);
-      backdrop-filter: blur(36px) saturate(145%);
-      -webkit-backdrop-filter: blur(36px) saturate(145%);
+      backdrop-filter: blur(30px) saturate(135%);
+      -webkit-backdrop-filter: blur(30px) saturate(135%);
       touch-action: pan-y;
       user-select: none;
       -webkit-user-select: none;
       overflow: hidden;
+    }
+
+    .bottom-nav-inner::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.045;
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
     }
 
     @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -2168,53 +2174,62 @@
       margin-top: 18px;
     }
 
-    /* Share Sheet Modal */
+    /* Share Sheet — Edge-to-edge unified bottom drawer with smooth slide animation */
     .share-backdrop {
       position: fixed;
       inset: 0;
       z-index: 80;
       background: rgba(8, 10, 14, 0.56);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-      display: none;
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      display: flex;
       align-items: flex-end;
       justify-content: center;
-      padding: 12px;
-    }
-
-    @media (min-width: 640px) {
-      .share-backdrop {
-        align-items: center;
-      }
+      padding: 0;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 280ms linear;
     }
 
     .share-backdrop.visible {
-      display: flex;
-      animation: playerFadeOnly 180ms var(--ease-out);
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
     }
 
     .share-sheet {
       width: 100%;
-      max-width: 440px;
+      max-width: none;
       background: var(--tg-theme-secondary-bg-color);
-      border: 1px solid var(--hairline-strong);
-      border-radius: 24px;
-      padding: 14px 16px calc(16px + var(--safe-bottom));
-      box-shadow: 0 24px 48px rgba(0, 0, 0, 0.35);
-      animation: detailSlideUp 220ms var(--ease-out);
+      border-top: 1px solid var(--hairline-strong);
+      border-left: none;
+      border-right: none;
+      border-bottom: none;
+      border-radius: 26px 26px 0 0;
+      padding: 12px 18px calc(22px + var(--safe-bottom));
+      box-shadow: none;
+      transform: translate3d(0, 100%, 0);
+      transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+
+    .share-backdrop.visible .share-sheet {
+      transform: translate3d(0, 0, 0);
+    }
+
+    .share-sheet-inner {
+      width: 100%;
+      max-width: 560px;
+      margin: 0 auto;
     }
 
     .share-handle {
-      width: 38px;
+      width: 40px;
       height: 4px;
       border-radius: var(--radius-pill);
       background: var(--hairline-strong);
-      margin: 0 auto 12px;
-    }
-
-    @media (min-width: 640px) {
-      .share-handle { display: none; }
-      .share-sheet { padding-bottom: 18px; }
+      margin: 0 auto 14px;
     }
 
     .share-sheet-head {
@@ -2545,19 +2560,147 @@
       color: var(--tg-theme-hint-color);
     }
 
-    /* Auth / Profile Bottom Sheet */
+    /* Full-Screen Auth & Profile Sub-View (zero backdrop / zero modal sheet) */
+    .auth-fullscreen {
+      position: fixed;
+      inset: 0;
+      z-index: 75;
+      background: var(--tg-theme-bg-color);
+      display: none;
+      flex-direction: column;
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: calc(10px + var(--safe-top)) 16px calc(28px + var(--safe-bottom));
+    }
+
+    .auth-fullscreen.visible {
+      display: flex;
+      animation: authScreenIn 240ms var(--ease-out);
+    }
+
+    @keyframes authScreenIn {
+      from {
+        opacity: 0;
+        transform: translateX(18px);
+      }
+      to {
+        opacity: 1;
+        transform: translateX(0);
+      }
+    }
+
+    .auth-fullscreen-inner {
+      width: 100%;
+      max-width: 420px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+    }
+
+    .auth-topbar {
+      display: flex;
+      align-items: center;
+      min-height: 44px;
+      margin-bottom: 18px;
+    }
+
+    .auth-back-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      min-height: 40px;
+      padding: 0 12px 0 6px;
+      margin-left: -6px;
+      border: none;
+      border-radius: 9999px;
+      background: transparent;
+      color: var(--tg-theme-text-color);
+      font-size: 16px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 140ms var(--ease-out), opacity 140ms var(--ease-out);
+    }
+
+    .auth-back-btn:active {
+      background: var(--surface-soft);
+      opacity: 0.78;
+    }
+
+    .auth-screen-title {
+      margin: 0 0 8px;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      line-height: 1.2;
+      color: var(--tg-theme-text-color);
+    }
+
     .auth-sheet-body {
       display: flex;
       flex-direction: column;
-      gap: 12px;
-      padding: 4px 0 6px;
+      gap: 14px;
+      padding: 0;
     }
 
     .auth-sheet-desc {
-      margin: 0;
-      font-size: 14px;
-      line-height: 1.45;
+      margin: 0 0 6px;
+      font-size: 15px;
+      line-height: 1.5;
       color: var(--tg-theme-hint-color);
+    }
+
+    /* Dedicated Full-Screen Welcome / Sign-In Layout (when logged out) */
+    .auth-welcome {
+      min-height: calc(100vh - 180px - var(--safe-top) - var(--safe-bottom));
+      max-width: 390px;
+      margin: 0 auto;
+      padding: 28px 6px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      text-align: center;
+      gap: 14px;
+    }
+
+    .auth-welcome-logo {
+      height: 116px;
+      width: auto;
+      max-width: min(86vw, 310px);
+      object-fit: contain;
+      margin-bottom: -4px;
+    }
+
+    .auth-welcome-title {
+      margin: 0;
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--tg-theme-text-color);
+    }
+
+    .auth-welcome-sub {
+      margin: -6px 0 12px;
+      font-size: 15px;
+      line-height: 1.5;
+      color: var(--tg-theme-hint-color);
+      max-width: 320px;
+    }
+
+    .auth-welcome-actions {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: 6px;
+    }
+
+    .bottom-nav.nav-hidden,
+    .bottom-nav.nav-scroll-hidden {
+      opacity: 0;
+      transform: translate3d(0, 130%, 0);
+      pointer-events: none;
     }
 
     .auth-input {
@@ -2589,18 +2732,18 @@
 
     .auth-primary-btn {
       width: 100%;
-      min-height: 48px;
+      min-height: 52px;
       border: none;
-      border-radius: 15px;
+      border-radius: 999px;
       background: #ee5087;
       color: #ffffff;
-      font-size: 15px;
+      font-size: 15.5px;
       font-weight: 600;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
+      gap: 9px;
       transition: transform 140ms var(--ease-out), opacity 160ms var(--ease-out);
     }
 
@@ -2615,18 +2758,18 @@
 
     .auth-secondary-btn {
       width: 100%;
-      min-height: 46px;
+      min-height: 50px;
       border: 1px solid var(--hairline-strong);
-      border-radius: 15px;
+      border-radius: 999px;
       background: transparent;
       color: var(--tg-theme-text-color);
-      font-size: 14.5px;
+      font-size: 15px;
       font-weight: 500;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
+      gap: 9px;
       text-decoration: none;
       transition: background-color 150ms var(--ease-out), transform 140ms var(--ease-out);
     }
@@ -2636,14 +2779,16 @@
     }
 
     .auth-secondary-btn.tg-btn {
-      border-color: rgba(42, 171, 238, 0.38);
-      background: rgba(42, 171, 238, 0.12);
-      color: #38bdf8;
+      border: none;
+      background: #0088cc;
+      color: #ffffff;
+      font-weight: 600;
     }
 
     :root[data-theme="light"] .auth-secondary-btn.tg-btn {
-      color: #0284c7;
-      background: rgba(2, 132, 199, 0.1);
+      border: none;
+      background: #0088cc;
+      color: #ffffff;
     }
 
     .auth-secondary-btn.danger-btn {
@@ -2660,6 +2805,142 @@
 
     :root[data-theme="light"] .auth-error {
       color: #dc2626;
+    }
+
+    /* Frameless Cloudflare Turnstile verification (no cards, no backdrops) */
+    .verify-clean {
+      min-height: calc(100vh - 120px - var(--safe-top) - var(--safe-bottom));
+      max-width: 390px;
+      margin: 0 auto;
+      padding: 36px 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      gap: 14px;
+      background: transparent;
+    }
+
+    .verify-clean-logo {
+      height: 108px;
+      width: auto;
+      max-width: min(84vw, 290px);
+      object-fit: contain;
+      margin-bottom: -4px;
+    }
+
+    .verify-clean-title {
+      margin: 0;
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--tg-theme-text-color);
+    }
+
+    .verify-clean-sub {
+      margin: -4px 0 8px;
+      font-size: 14.5px;
+      line-height: 1.5;
+      color: var(--tg-theme-hint-color);
+      max-width: 320px;
+    }
+
+    .verify-clean-actions {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 6px;
+    }
+
+    .turnstile-slot {
+      width: 100%;
+      min-height: 66px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      padding: 0;
+      margin: 4px 0;
+    }
+
+    /* Full-screen Support & Video Report controls */
+    .auth-textarea {
+      width: 100%;
+      min-height: 124px;
+      border-radius: 16px;
+      border: 1px solid var(--hairline-strong);
+      background: var(--tg-theme-bg-color);
+      color: var(--tg-theme-text-color);
+      padding: 12px 14px;
+      font-size: 15px;
+      font-family: inherit;
+      line-height: 1.48;
+      resize: vertical;
+      outline: none;
+      transition: border-color 160ms var(--ease-out);
+    }
+
+    .auth-textarea:focus {
+      border-color: #ee5087;
+    }
+
+    .choice-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .choice-pill {
+      border: 1px solid var(--hairline-strong);
+      background: transparent;
+      color: var(--tg-theme-text-color);
+      border-radius: 999px;
+      padding: 9px 14px;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms var(--ease-out);
+    }
+
+    .choice-pill:active {
+      transform: scale(0.96);
+    }
+
+    .choice-pill.active {
+      background: #ee5087;
+      border-color: #ee5087;
+      color: #ffffff;
+      font-weight: 600;
+    }
+
+    .report-detail-row {
+      margin-top: 14px;
+      display: flex;
+      justify-content: center;
+    }
+
+    .report-detail-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      border: none;
+      background: transparent;
+      color: var(--tg-theme-hint-color);
+      font-size: 13.5px;
+      font-weight: 500;
+      padding: 8px 14px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+    }
+
+    .report-detail-btn:active {
+      background: var(--surface-soft);
+      color: var(--tg-theme-text-color);
     }
 
     .auth-link-row {
@@ -2828,10 +3109,6 @@
             x5-video-player-fullscreen="true"
             preload="metadata"
           ></video>
-          <div class="player-top-controls" id="playerTopControls">
-            <button class="player-ctrl-pill" id="playerZoomBtn" type="button" aria-label="Масштаб видео">Масштаб</button>
-            <button class="player-ctrl-pill" id="playerFullscreenBtn" type="button" aria-label="На весь экран">На весь экран</button>
-          </div>
           <button class="skip-intro-btn" id="skipIntroBtn" type="button">Пропустить заставку ›</button>
           <div class="player-overlay" id="playerOverlay"></div>
         </div>
@@ -2840,6 +3117,7 @@
           <div class="player-fallback-btns">
             <button class="mini-pill-btn" id="openWatchBtn" type="button">Открыть в браузере</button>
             <button class="mini-pill-btn" id="openInBotBtn" type="button">Смотреть в чате бота</button>
+            <button class="mini-pill-btn" id="reportVideoBtn" type="button">Пожаловаться</button>
           </div>
         </div>
 
@@ -2894,6 +3172,15 @@
             </section>
           </div>
         </div>
+
+        <div class="report-detail-row">
+          <button class="report-detail-btn" id="reportDetailBtn" type="button">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 22V4a1 1 0 0 1 1-1h11l-1.5 4.5L16 12H5"></path>
+            </svg>
+            <span>Пожаловаться на видео</span>
+          </button>
+        </div>
       </section>
 
       <!-- Profile & Settings View -->
@@ -2902,36 +3189,37 @@
 
     <div class="toast" id="toastEl" role="status" aria-live="polite"></div>
 
-    <!-- Share Bottom Sheet Modal -->
+    <!-- Share Edge-to-Edge Bottom Sheet -->
     <div class="share-backdrop" id="shareBackdrop" role="dialog" aria-modal="true" aria-labelledby="shareSheetTitle">
       <div class="share-sheet" id="shareSheet">
-        <div class="share-handle"></div>
-        <div class="share-sheet-head">
-          <h3 class="share-sheet-title" id="shareSheetTitle">Поделиться фильмом</h3>
-          <button class="share-close-btn" id="closeShareBtn" type="button" aria-label="Закрыть">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-          </button>
+        <div class="share-sheet-inner">
+          <div class="share-handle"></div>
+          <div class="share-sheet-head">
+            <h3 class="share-sheet-title" id="shareSheetTitle">Поделиться фильмом</h3>
+            <button class="share-close-btn" id="closeShareBtn" type="button" aria-label="Закрыть">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+          <div class="share-actions-list" id="shareActionsList"></div>
         </div>
-        <div class="share-actions-list" id="shareActionsList"></div>
       </div>
     </div>
 
-    <!-- Auth / Profile Bottom Sheet Modal -->
-    <div class="share-backdrop" id="authSheetBackdrop" role="dialog" aria-modal="true" aria-labelledby="authSheetTitle">
-      <div class="share-sheet" id="authSheet">
-        <div class="share-handle"></div>
-        <div class="share-sheet-head">
-          <h3 class="share-sheet-title" id="authSheetTitle">Вход</h3>
-          <button class="share-close-btn" id="closeAuthSheetBtn" type="button" aria-label="Закрыть">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
+    <!-- Full-Screen Auth & Profile Sub-View (no backdrop / no sheet card) -->
+    <div class="auth-fullscreen" id="authSheetBackdrop" role="dialog" aria-modal="true" aria-labelledby="authSheetTitle">
+      <div class="auth-fullscreen-inner">
+        <div class="auth-topbar">
+          <button class="auth-back-btn" id="closeAuthSheetBtn" type="button" aria-label="Назад">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6"></polyline>
             </svg>
+            <span>Назад</span>
           </button>
         </div>
+        <h2 class="auth-screen-title" id="authSheetTitle">Вход</h2>
         <div class="auth-sheet-body" id="authSheetBody"></div>
       </div>
     </div>
@@ -3222,6 +3510,9 @@
         authLoaded: false,
         authConfigured: false,
         resendEnabled: false,
+        turnstileEnabled: false,
+        turnstileSiteKey: "",
+        supportUsername: "",
         user: null,
       };
 
@@ -3604,6 +3895,102 @@
         }
       }
 
+      let turnstileScriptPromise = null;
+      let gateTurnstileCtrl = null;
+      let activeAuthTurnstileCtrl = null;
+
+      function ensureTurnstileReady() {
+        if (window.turnstile && typeof window.turnstile.render === "function") {
+          return Promise.resolve(window.turnstile);
+        }
+        if (turnstileScriptPromise) return turnstileScriptPromise;
+        turnstileScriptPromise = new Promise(function (resolve, reject) {
+          let attempts = 0;
+          function poll() {
+            if (window.turnstile && typeof window.turnstile.render === "function") {
+              resolve(window.turnstile);
+              return;
+            }
+            attempts += 1;
+            if (attempts > 80) {
+              turnstileScriptPromise = null;
+              reject(new Error("Turnstile load timeout"));
+              return;
+            }
+            setTimeout(poll, 100);
+          }
+          const existing = document.querySelector('script[src*="challenges.cloudflare.com/turnstile"]');
+          if (!existing) {
+            const s = document.createElement("script");
+            s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+            s.async = true;
+            s.defer = true;
+            document.head.appendChild(s);
+          }
+          poll();
+        });
+        return turnstileScriptPromise;
+      }
+
+      function mountTurnstileWidget(slotEl, opts) {
+        const options = opts || {};
+        let widgetId = null;
+        let currentToken = "";
+        let destroyed = false;
+        const inner = document.createElement("div");
+        slotEl.innerHTML = "";
+        slotEl.appendChild(inner);
+
+        if (state.turnstileEnabled && state.turnstileSiteKey) {
+          ensureTurnstileReady().then(function (ts) {
+            if (destroyed || !inner.isConnected) return;
+            try {
+              widgetId = ts.render(inner, {
+                sitekey: state.turnstileSiteKey,
+                theme: isDarkThemeActive() ? "dark" : "light",
+                language: "ru",
+                appearance: "always",
+                callback: function (tok) {
+                  currentToken = String(tok || "");
+                  if (typeof options.onToken === "function") options.onToken(currentToken);
+                },
+                "expired-callback": function () {
+                  currentToken = "";
+                  if (typeof options.onExpire === "function") options.onExpire();
+                },
+                "error-callback": function () {
+                  currentToken = "";
+                  if (typeof options.onError === "function") options.onError();
+                },
+              });
+            } catch (e) {
+              if (typeof options.onError === "function") options.onError();
+            }
+          }).catch(function () {
+            if (!destroyed && typeof options.onError === "function") options.onError();
+          });
+        }
+
+        return {
+          getToken: function () { return currentToken; },
+          reset: function () {
+            currentToken = "";
+            if (widgetId !== null && window.turnstile && typeof window.turnstile.reset === "function") {
+              try { window.turnstile.reset(widgetId); } catch (e) {}
+            }
+          },
+          destroy: function () {
+            destroyed = true;
+            currentToken = "";
+            if (widgetId !== null && window.turnstile && typeof window.turnstile.remove === "function") {
+              try { window.turnstile.remove(widgetId); } catch (e) {}
+            }
+            widgetId = null;
+            if (slotEl) slotEl.innerHTML = "";
+          },
+        };
+      }
+
       function renderVerificationGate() {
         const verifyGate = document.getElementById("verifyGate");
         const catalogView = document.getElementById("catalogView");
@@ -3612,6 +3999,10 @@
         const topCount = document.getElementById("topCount");
 
         if (!state.requiresVerification) {
+          if (gateTurnstileCtrl) {
+            gateTurnstileCtrl.destroy();
+            gateTurnstileCtrl = null;
+          }
           verifyGate.style.display = "none";
           verifyGate.innerHTML = "";
           bottomNav.style.display = "";
@@ -3635,27 +4026,118 @@
         topCount.textContent = "Проверка";
         verifyGate.style.display = "block";
 
-        const botMention = state.botUsername ? ("@" + state.botUsername) : "бота";
-        verifyGate.innerHTML =
-          '<div class="state-box">' +
-          '  <div class="state-icon">' +
-          '    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">' +
-          '      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>' +
-          '      <path d="m9 12 2 2 4-4"></path>' +
-          '    </svg>' +
-          '  </div>' +
-          '  <h2 class="state-title">Пройдите проверку на бота</h2>' +
-          '  <p class="state-sub">Перед входом в библиотеку откройте ' + escapeHtml(botMention) + ' и нажмите правильную кнопку защиты от ботов. После этого каталог сразу откроется.</p>' +
-          '  <div class="state-actions">' +
-          (state.verifyUrl
-            ? '<button class="primary-btn" id="openVerifyBotBtn" type="button">Пройти проверку в боте</button>'
-            : '') +
-          '    <button class="secondary-btn" id="recheckVerifyBtn" type="button">Я прошёл — открыть каталог</button>' +
-          '  </div>' +
-          '</div>';
+        // Avoid re-rendering and resetting an already-mounted Turnstile challenge
+        if (state.turnstileEnabled && state.turnstileSiteKey && verifyGate.dataset.mode === "turnstile" && gateTurnstileCtrl) {
+          return true;
+        }
 
-        const openBtn = document.getElementById("openVerifyBotBtn");
-        if (openBtn && state.verifyUrl) {
+        if (gateTurnstileCtrl) {
+          gateTurnstileCtrl.destroy();
+          gateTurnstileCtrl = null;
+        }
+        verifyGate.innerHTML = "";
+
+        const wrap = document.createElement("div");
+        wrap.className = "verify-clean";
+
+        const logoImg = document.createElement("img");
+        logoImg.className = "verify-clean-logo";
+        logoImg.src = isDarkThemeActive() ? LOGO_DARK_BG : LOGO_LIGHT_BG;
+        logoImg.alt = "Kino+";
+        logoImg.referrerPolicy = "no-referrer";
+        wrap.appendChild(logoImg);
+
+        const titleEl = document.createElement("h2");
+        titleEl.className = "verify-clean-title";
+        titleEl.textContent = "Проверка на бота";
+        wrap.appendChild(titleEl);
+
+        if (state.turnstileEnabled && state.turnstileSiteKey) {
+          verifyGate.dataset.mode = "turnstile";
+
+          const subEl = document.createElement("p");
+          subEl.className = "verify-clean-sub";
+          subEl.textContent = "Подтвердите, что вы человек, чтобы открыть каталог.";
+          wrap.appendChild(subEl);
+
+          const slotEl = document.createElement("div");
+          slotEl.className = "turnstile-slot";
+          wrap.appendChild(slotEl);
+
+          const errEl = document.createElement("div");
+          errEl.className = "auth-error";
+          wrap.appendChild(errEl);
+
+          verifyGate.appendChild(wrap);
+
+          let submitting = false;
+          gateTurnstileCtrl = mountTurnstileWidget(slotEl, {
+            onToken: async function (tok) {
+              if (!tok || submitting) return;
+              submitting = true;
+              errEl.textContent = "";
+              try {
+                const headers = {
+                  "Content-Type": "application/json",
+                  "X-Requested-With": "KinoPlus",
+                };
+                if (tg && tg.initData) {
+                  headers["X-Telegram-Init-Data"] = tg.initData;
+                }
+                const resp = await fetch("/api/verify/turnstile", {
+                  method: "POST",
+                  credentials: "same-origin",
+                  headers: headers,
+                  body: JSON.stringify({ turnstile_token: tok }),
+                });
+                let data = {};
+                try { data = await resp.json(); } catch (e) {}
+                if (resp.ok && data.verified) {
+                  haptic("medium");
+                  state.requiresVerification = false;
+                  if (gateTurnstileCtrl) {
+                    gateTurnstileCtrl.destroy();
+                    gateTurnstileCtrl = null;
+                  }
+                  verifyGate.dataset.mode = "";
+                  fetchCatalog();
+                } else {
+                  errEl.textContent = (data && data.error) || "Проверка не пройдена. Попробуйте ещё раз.";
+                  if (gateTurnstileCtrl) gateTurnstileCtrl.reset();
+                }
+              } catch (e) {
+                errEl.textContent = "Ошибка сети. Попробуйте ещё раз.";
+                if (gateTurnstileCtrl) gateTurnstileCtrl.reset();
+              } finally {
+                submitting = false;
+              }
+            },
+            onExpire: function () {
+              errEl.textContent = "Срок проверки истёк — подтвердите ещё раз.";
+            },
+            onError: function () {
+              errEl.textContent = "Не удалось загрузить проверку Cloudflare.";
+            },
+          });
+          return true;
+        }
+
+        // Fallback when Turnstile keys aren't set yet: clean frameless Telegram bot check
+        verifyGate.dataset.mode = "bot";
+        const botMention = state.botUsername ? ("@" + state.botUsername) : "бота";
+        const subEl = document.createElement("p");
+        subEl.className = "verify-clean-sub";
+        subEl.textContent = "Перед входом откройте " + botMention + " и пройдите защиту от ботов. После этого каталог сразу откроется.";
+        wrap.appendChild(subEl);
+
+        const actions = document.createElement("div");
+        actions.className = "verify-clean-actions";
+
+        if (state.verifyUrl) {
+          const openBtn = document.createElement("button");
+          openBtn.type = "button";
+          openBtn.className = "auth-secondary-btn tg-btn";
+          openBtn.textContent = "Пройти проверку в боте";
           openBtn.addEventListener("click", function () {
             haptic("medium");
             if (tg && typeof tg.openTelegramLink === "function") {
@@ -3664,14 +4146,21 @@
               window.location.href = state.verifyUrl;
             }
           });
+          actions.appendChild(openBtn);
         }
-        const recheckBtn = document.getElementById("recheckVerifyBtn");
-        if (recheckBtn) {
-          recheckBtn.addEventListener("click", function () {
-            haptic("light");
-            fetchCatalog();
-          });
-        }
+
+        const recheckBtn = document.createElement("button");
+        recheckBtn.type = "button";
+        recheckBtn.className = "auth-secondary-btn";
+        recheckBtn.textContent = "Я прошёл — открыть каталог";
+        recheckBtn.addEventListener("click", function () {
+          haptic("light");
+          fetchCatalog();
+        });
+        actions.appendChild(recheckBtn);
+
+        wrap.appendChild(actions);
+        verifyGate.appendChild(wrap);
         return true;
       }
 
@@ -3759,16 +4248,26 @@
           const heroItem = filtered[0];
           gridItems = filtered.slice(1);
 
-          const fCard = document.createElement("button");
-          fCard.type = "button";
-          fCard.className = "featured-card";
-          if (heroItem.poster) {
-            const bg = document.createElement("div");
-            bg.className = "featured-backdrop";
-            bg.style.backgroundImage = "url('" + heroItem.poster.replace(/'/g, "\\'") + "')";
-            fCard.appendChild(bg);
+          const fCard = document.createElement("div");
+          fCard.className = "featured-hero";
+          fCard.setAttribute("role", "button");
+          fCard.setAttribute("tabindex", "0");
+          fCard.setAttribute("aria-label", heroItem.title || "Рекомендуем");
+
+          const heroMediaUrl = safeAvatarUrl(heroItem.backdrop || heroItem.poster);
+          if (heroMediaUrl) {
+            const heroImg = document.createElement("img");
+            heroImg.className = "featured-hero-img";
+            heroImg.src = heroMediaUrl;
+            heroImg.alt = heroItem.title || "";
+            heroImg.referrerPolicy = "no-referrer";
+            heroImg.decoding = "async";
+            fCard.appendChild(heroImg);
           }
-          fCard.appendChild(createPosterNode(heroItem, "featured-poster-wrap"));
+
+          const scrim = document.createElement("div");
+          scrim.className = "featured-hero-scrim";
+          fCard.appendChild(scrim);
 
           const info = document.createElement("div");
           info.className = "featured-info";
@@ -3776,17 +4275,62 @@
           const heroBestR = itemBestRating(heroItem);
           const kickerText = (heroBestR > 0 ? ("★ " + heroBestR.toFixed(1) + " · ") : "") +
             (epCount > 1 ? ("Новое · " + epCount + " сер.") : "Рекомендуем");
-          info.innerHTML =
-            "<div>" +
-            '<div class="featured-kicker">' + escapeHtml(kickerText) + "</div>" +
-            '<h2 class="featured-title">' + escapeHtml(heroItem.title) + "</h2>" +
-            '<div class="featured-meta">' + escapeHtml(itemMetaLine(heroItem, true)) + "</div>" +
-            (heroItem.description ? '<p class="featured-desc">' + escapeHtml(heroItem.description) + "</p>" : "") +
-            "</div>" +
-            '<span class="featured-cta">Подробнее и смотреть</span>';
+
+          const kickerEl = document.createElement("div");
+          kickerEl.className = "featured-kicker";
+          kickerEl.textContent = kickerText;
+          info.appendChild(kickerEl);
+
+          const titleEl = document.createElement("h2");
+          titleEl.className = "featured-title";
+          titleEl.textContent = heroItem.title || "";
+          info.appendChild(titleEl);
+
+          const metaTxt = itemMetaLine(heroItem, true);
+          if (metaTxt) {
+            const metaEl = document.createElement("div");
+            metaEl.className = "featured-meta";
+            metaEl.textContent = metaTxt;
+            info.appendChild(metaEl);
+          }
+
+          const actions = document.createElement("div");
+          actions.className = "featured-actions";
+
+          const playBtn = document.createElement("button");
+          playBtn.type = "button";
+          playBtn.className = "featured-cta";
+          playBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+          const playSpan = document.createElement("span");
+          playSpan.textContent = "Смотреть";
+          playBtn.appendChild(playSpan);
+          playBtn.addEventListener("click", function (e) {
+            e.stopPropagation();
+            openDetail(heroItem, { autoplay: true });
+          });
+
+          const moreBtn = document.createElement("button");
+          moreBtn.type = "button";
+          moreBtn.className = "featured-cta-ghost";
+          moreBtn.textContent = "Подробнее";
+          moreBtn.addEventListener("click", function (e) {
+            e.stopPropagation();
+            openDetail(heroItem);
+          });
+
+          actions.appendChild(playBtn);
+          actions.appendChild(moreBtn);
+          info.appendChild(actions);
+
           fCard.appendChild(info);
           fCard.addEventListener("click", function () {
             openDetail(heroItem);
+          });
+          fCard.addEventListener("keydown", function (e) {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              openDetail(heroItem);
+            }
           });
           featuredSlot.appendChild(fCard);
 
@@ -3863,23 +4407,7 @@
         return Boolean((stage && stage.classList.contains("pseudo-fullscreen")) || (fsEl && stage && (fsEl === stage || fsEl === document.getElementById("videoPlayer"))));
       }
 
-      function syncPlayerControlButtons() {
-        const stage = document.getElementById("playerStage");
-        const fsBtn = document.getElementById("playerFullscreenBtn");
-        const zoomBtn = document.getElementById("playerZoomBtn");
-        const isFs = isPlayerFullscreenActive();
-        if (fsBtn) {
-          fsBtn.classList.toggle("active", isFs);
-          fsBtn.textContent = isFs ? "Свернуть" : "На весь экран";
-        }
-        if (zoomBtn) {
-          zoomBtn.classList.toggle("active", state.playerZoomed);
-          zoomBtn.textContent = state.playerZoomed ? "Обычный" : "Масштаб";
-        }
-        if (stage) {
-          stage.classList.toggle("video-zoomed", state.playerZoomed);
-        }
-      }
+      function syncPlayerControlButtons() {}
 
       function exitPlayerFullscreen() {
         const stage = document.getElementById("playerStage");
@@ -5102,6 +5630,8 @@
           const data = await resp.json();
           if (data.requires_verification) {
             state.requiresVerification = true;
+            state.turnstileEnabled = Boolean(data.turnstile_enabled);
+            state.turnstileSiteKey = String(data.turnstile_site_key || "");
             state.verifyUrl = data.verify_url || "";
             state.botUsername = data.bot_username || "";
             state.miniappShortName = data.miniapp_short_name || "films";
@@ -5109,6 +5639,12 @@
             return;
           }
           state.requiresVerification = false;
+          if (typeof data.turnstile_enabled === "boolean") {
+            state.turnstileEnabled = data.turnstile_enabled;
+          }
+          if (typeof data.turnstile_site_key === "string") {
+            state.turnstileSiteKey = data.turnstile_site_key;
+          }
           state.botUsername = data.bot_username || "";
           state.miniappShortName = data.miniapp_short_name || "films";
           state.tmdbEnabled = Boolean(data.tmdb_enabled);
@@ -5252,6 +5788,8 @@
         }
         state.tab = nextTab;
         setActiveNavTab(nextTab, true);
+        const navElShow = document.getElementById("bottomNav");
+        if (navElShow) navElShow.classList.remove("nav-scroll-hidden");
 
         if (nextTab === "profile") {
           catalogViewEl.classList.add("hidden");
@@ -5382,6 +5920,15 @@
       if (tg && tg.BackButton) {
         try {
           tg.BackButton.onClick(function () {
+            if (authSheetBackdrop && authSheetBackdrop.classList.contains("visible")) {
+              closeAuthSheet();
+              return;
+            }
+            const shareBd = document.getElementById("shareBackdrop");
+            if (shareBd && shareBd.classList.contains("visible")) {
+              closeShareSheet();
+              return;
+            }
             if (isPlayerFullscreenActive()) {
               exitPlayerFullscreen();
               return;
@@ -5409,30 +5956,6 @@
         detailsToggleBtn.addEventListener("click", function () {
           haptic("light");
           setDetailsExpanded(!state.detailsExpanded);
-        });
-      }
-
-      const playerFsBtn = document.getElementById("playerFullscreenBtn");
-      if (playerFsBtn) {
-        playerFsBtn.addEventListener("click", function (e) {
-          e.stopPropagation();
-          haptic("light");
-          if (isPlayerFullscreenActive()) {
-            exitPlayerFullscreen();
-          } else {
-            enterPlayerFullscreen();
-          }
-        });
-      }
-
-      const playerZoomBtn = document.getElementById("playerZoomBtn");
-      if (playerZoomBtn) {
-        playerZoomBtn.addEventListener("click", function (e) {
-          e.stopPropagation();
-          haptic("light");
-          state.playerZoomed = !state.playerZoomed;
-          syncPlayerControlButtons();
-          showToast(state.playerZoomed ? "Видео растянуто на экран" : "Исходный масштаб");
         });
       }
 
@@ -5532,6 +6055,22 @@
         const target = isTelegramEnv ? urls.siteFilmUrl : urls.watchUrl;
         if (target) openExternalUrl(target);
       });
+
+      const reportVideoBtn = document.getElementById("reportVideoBtn");
+      if (reportVideoBtn) {
+        reportVideoBtn.addEventListener("click", function () {
+          haptic("light");
+          openReportSheet(state.selectedItem);
+        });
+      }
+
+      const reportDetailBtn = document.getElementById("reportDetailBtn");
+      if (reportDetailBtn) {
+        reportDetailBtn.addEventListener("click", function () {
+          haptic("light");
+          openReportSheet(state.selectedItem);
+        });
+      }
 
       document.getElementById("openInBotBtn").addEventListener("click", function () {
         const urls = getCurrentEpisodeUrls();
@@ -5726,6 +6265,9 @@
             "X-Requested-With": "KinoPlus",
           },
         };
+        if (tg && tg.initData) {
+          opts.headers["X-Telegram-Init-Data"] = tg.initData;
+        }
         if (payload !== undefined && opts.method !== "GET") {
           opts.headers["Content-Type"] = "application/json";
           opts.body = JSON.stringify(payload);
@@ -5800,6 +6342,15 @@
           if (res.ok && res.data) {
             state.authConfigured = Boolean(res.data.configured);
             state.resendEnabled = Boolean(res.data.resend_enabled);
+            if (typeof res.data.turnstile_enabled === "boolean") {
+              state.turnstileEnabled = res.data.turnstile_enabled;
+            }
+            if (typeof res.data.turnstile_site_key === "string") {
+              state.turnstileSiteKey = res.data.turnstile_site_key;
+            }
+            if (typeof res.data.support_username === "string") {
+              state.supportUsername = res.data.support_username;
+            }
             if (res.data.bot_username) state.botUsername = res.data.bot_username;
             if (res.data.authenticated && res.data.user) {
               applyServerUser(res.data.user, true);
@@ -5813,12 +6364,26 @@
         if (state.tab === "profile") renderProfileView();
       }
 
+      function destroyActiveAuthTurnstile() {
+        if (activeAuthTurnstileCtrl) {
+          activeAuthTurnstileCtrl.destroy();
+          activeAuthTurnstileCtrl = null;
+        }
+      }
+
       function closeAuthSheet() {
         if (resendTimer) {
           clearInterval(resendTimer);
           resendTimer = null;
         }
+        destroyActiveAuthTurnstile();
         if (authSheetBackdrop) authSheetBackdrop.classList.remove("visible");
+        const navEl = document.getElementById("bottomNav");
+        if (navEl) navEl.classList.remove("nav-hidden");
+        document.body.style.overflow = "";
+        if (tg && tg.BackButton && !state.selectedItem) {
+          try { tg.BackButton.hide(); } catch (e) {}
+        }
       }
 
       function openAuthSheet(titleText) {
@@ -5826,19 +6391,30 @@
           clearInterval(resendTimer);
           resendTimer = null;
         }
+        destroyActiveAuthTurnstile();
         authSheetTitle.textContent = titleText;
         authSheetBody.innerHTML = "";
         authSheetBackdrop.classList.add("visible");
+        authSheetBackdrop.scrollTop = 0;
+        const navEl = document.getElementById("bottomNav");
+        if (navEl) navEl.classList.add("nav-hidden");
+        document.body.style.overflow = "hidden";
+        if (tg && tg.BackButton) {
+          try { tg.BackButton.show(); } catch (e) {}
+        }
       }
 
       if (closeAuthSheetBtn) {
-        closeAuthSheetBtn.addEventListener("click", closeAuthSheet);
-      }
-      if (authSheetBackdrop) {
-        authSheetBackdrop.addEventListener("click", function (e) {
-          if (e.target === authSheetBackdrop) closeAuthSheet();
+        closeAuthSheetBtn.addEventListener("click", function () {
+          haptic("light");
+          closeAuthSheet();
         });
       }
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape" && authSheetBackdrop && authSheetBackdrop.classList.contains("visible")) {
+          closeAuthSheet();
+        }
+      });
 
       function openEmailAuthSheet(mode) {
         const isLink = mode === "link";
@@ -5857,6 +6433,10 @@
         emailInput.autocomplete = "email";
         emailInput.inputMode = "email";
 
+        const tsEnabled = Boolean(state.turnstileEnabled && state.turnstileSiteKey);
+        const tsSlot = document.createElement("div");
+        tsSlot.className = "turnstile-slot";
+
         const errEl = document.createElement("div");
         errEl.className = "auth-error";
 
@@ -5867,12 +6447,21 @@
 
         authSheetBody.appendChild(desc);
         authSheetBody.appendChild(emailInput);
+        if (tsEnabled) authSheetBody.appendChild(tsSlot);
         authSheetBody.appendChild(errEl);
         authSheetBody.appendChild(sendBtn);
+
+        if (tsEnabled) {
+          activeAuthTurnstileCtrl = mountTurnstileWidget(tsSlot, {
+            onToken: function () { errEl.textContent = ""; },
+            onError: function () { errEl.textContent = "Не удалось загрузить проверку Cloudflare."; },
+          });
+        }
 
         let sentEmail = "";
 
         function showOtpStep(emailVal, cooldownSec) {
+          destroyActiveAuthTurnstile();
           sentEmail = emailVal;
           authSheetBody.innerHTML = "";
 
@@ -5925,17 +6514,45 @@
           tickResend();
           resendTimer = setInterval(tickResend, 1000);
 
+          const resendTsSlot = document.createElement("div");
+          resendTsSlot.className = "turnstile-slot";
+          resendTsSlot.style.display = "none";
+
           resendBtn.addEventListener("click", async function () {
-            resendBtn.disabled = true;
             otpErr.textContent = "";
-            const rr = await apiAuthRequest("/api/auth/email/send", { email: sentEmail, mode: mode });
+            let tsToken = "";
+            if (tsEnabled) {
+              if (!activeAuthTurnstileCtrl) {
+                resendTsSlot.style.display = "flex";
+                activeAuthTurnstileCtrl = mountTurnstileWidget(resendTsSlot, {
+                  onToken: function () { otpErr.textContent = ""; },
+                  onError: function () { otpErr.textContent = "Не удалось загрузить проверку Cloudflare."; },
+                });
+                otpErr.textContent = "Пройдите проверку выше и нажмите «Отправить снова».";
+                return;
+              }
+              tsToken = activeAuthTurnstileCtrl.getToken();
+              if (!tsToken) {
+                otpErr.textContent = "Подтвердите, что вы не робот.";
+                return;
+              }
+            }
+            resendBtn.disabled = true;
+            const rr = await apiAuthRequest("/api/auth/email/send", {
+              email: sentEmail,
+              mode: mode,
+              turnstile_token: tsToken,
+            });
             if (rr.ok) {
               remaining = Number((rr.data && rr.data.resend_after) || 45);
               tickResend();
               if (!resendTimer) resendTimer = setInterval(tickResend, 1000);
+              destroyActiveAuthTurnstile();
+              resendTsSlot.style.display = "none";
               showToast("Код отправлен повторно");
             } else {
               otpErr.textContent = (rr.data && rr.data.error) || "Не удалось отправить код";
+              if (activeAuthTurnstileCtrl) activeAuthTurnstileCtrl.reset();
               resendBtn.disabled = false;
             }
           });
@@ -5985,6 +6602,7 @@
           authSheetBody.appendChild(codeInput);
           authSheetBody.appendChild(otpErr);
           authSheetBody.appendChild(verifyBtn);
+          authSheetBody.appendChild(resendTsSlot);
           authSheetBody.appendChild(linkRow);
           setTimeout(function () { try { codeInput.focus(); } catch (e) {} }, 120);
         }
@@ -5995,17 +6613,31 @@
             errEl.textContent = "Введите корректный адрес почты";
             return;
           }
+          let tsToken = "";
+          if (tsEnabled) {
+            tsToken = activeAuthTurnstileCtrl ? activeAuthTurnstileCtrl.getToken() : "";
+            if (!tsToken) {
+              errEl.textContent = "Подтвердите, что вы не робот";
+              return;
+            }
+          }
           sendBtn.disabled = true;
           errEl.textContent = "";
           try {
-            const res = await apiAuthRequest("/api/auth/email/send", { email: emailVal, mode: mode });
+            const res = await apiAuthRequest("/api/auth/email/send", {
+              email: emailVal,
+              mode: mode,
+              turnstile_token: tsToken,
+            });
             if (res.ok) {
               showOtpStep(emailVal, (res.data && res.data.resend_after) || 45);
             } else {
               errEl.textContent = (res.data && res.data.error) || "Не удалось отправить код";
+              if (activeAuthTurnstileCtrl) activeAuthTurnstileCtrl.reset();
             }
           } catch (e) {
             errEl.textContent = "Ошибка соединения с сервером";
+            if (activeAuthTurnstileCtrl) activeAuthTurnstileCtrl.reset();
           } finally {
             sendBtn.disabled = false;
           }
@@ -6054,6 +6686,10 @@
         codeInput.autocomplete = "one-time-code";
         codeInput.maxLength = 6;
 
+        const tsEnabled = Boolean(state.turnstileEnabled && state.turnstileSiteKey);
+        const tsSlot = document.createElement("div");
+        tsSlot.className = "turnstile-slot";
+
         const errEl = document.createElement("div");
         errEl.className = "auth-error";
 
@@ -6069,12 +6705,21 @@
             errEl.textContent = "Введите 6-значный код из бота";
             return;
           }
+          let tsToken = "";
+          if (tsEnabled) {
+            tsToken = activeAuthTurnstileCtrl ? activeAuthTurnstileCtrl.getToken() : "";
+            if (!tsToken) {
+              errEl.textContent = "Подтвердите, что вы не робот";
+              return;
+            }
+          }
           submitBtn.disabled = true;
           errEl.textContent = "";
           try {
             const res = await apiAuthRequest("/api/auth/telegram/verify", {
               code: rawCode,
               mode: mode,
+              turnstile_token: tsToken,
             });
             if (res.ok && res.data && res.data.user) {
               applyServerUser(res.data.user, !isLink);
@@ -6083,9 +6728,11 @@
               showToast(isLink ? "Telegram успешно привязан" : "Вы вошли через Telegram");
             } else {
               errEl.textContent = (res.data && res.data.error) || "Неверный или устаревший код";
+              if (activeAuthTurnstileCtrl) activeAuthTurnstileCtrl.reset();
             }
           } catch (e) {
             errEl.textContent = "Ошибка соединения с сервером";
+            if (activeAuthTurnstileCtrl) activeAuthTurnstileCtrl.reset();
           } finally {
             submitBtn.disabled = false;
           }
@@ -6093,7 +6740,7 @@
 
         codeInput.addEventListener("input", function () {
           codeInput.value = codeInput.value.replace(/\D+/g, "").slice(0, 6);
-          if (codeInput.value.length === 6) {
+          if (codeInput.value.length === 6 && (!tsEnabled || (activeAuthTurnstileCtrl && activeAuthTurnstileCtrl.getToken()))) {
             submitTgCode();
           }
         });
@@ -6102,8 +6749,16 @@
         authSheetBody.appendChild(steps);
         authSheetBody.appendChild(openBotBtn);
         authSheetBody.appendChild(codeInput);
+        if (tsEnabled) authSheetBody.appendChild(tsSlot);
         authSheetBody.appendChild(errEl);
         authSheetBody.appendChild(submitBtn);
+
+        if (tsEnabled) {
+          activeAuthTurnstileCtrl = mountTurnstileWidget(tsSlot, {
+            onToken: function () { errEl.textContent = ""; },
+            onError: function () { errEl.textContent = "Не удалось загрузить проверку Cloudflare."; },
+          });
+        }
 
         if (isTelegramEnv && tg && tg.initData) {
           const oneTapBtn = document.createElement("button");
@@ -6113,12 +6768,21 @@
             ? "Привязать текущий Telegram в 1 клик"
             : "Войти текущим Telegram в 1 клик";
           oneTapBtn.addEventListener("click", async function () {
+            let tsToken = "";
+            if (tsEnabled && !isLink) {
+              tsToken = activeAuthTurnstileCtrl ? activeAuthTurnstileCtrl.getToken() : "";
+              if (!tsToken) {
+                errEl.textContent = "Подтвердите, что вы не робот";
+                return;
+              }
+            }
             oneTapBtn.disabled = true;
             errEl.textContent = "";
             try {
               const res = await apiAuthRequest("/api/auth/telegram/initdata", {
                 init_data: tg.initData,
                 mode: mode,
+                turnstile_token: tsToken,
               });
               if (res.ok && res.data && res.data.user) {
                 applyServerUser(res.data.user, !isLink);
@@ -6127,9 +6791,11 @@
                 showToast(isLink ? "Telegram привязан" : "Вы вошли в Kino+");
               } else {
                 errEl.textContent = (res.data && res.data.error) || "Не удалось войти";
+                if (activeAuthTurnstileCtrl) activeAuthTurnstileCtrl.reset();
               }
             } catch (e) {
               errEl.textContent = "Ошибка соединения";
+              if (activeAuthTurnstileCtrl) activeAuthTurnstileCtrl.reset();
             } finally {
               oneTapBtn.disabled = false;
             }
@@ -6230,6 +6896,236 @@
         authSheetBody.appendChild(unlinkBtn);
       }
 
+      function openSupportSheet() {
+        openAuthSheet("Поддержка");
+
+        const desc = document.createElement("p");
+        desc.className = "auth-sheet-desc";
+        desc.textContent = "Опишите ваш вопрос или проблему — сообщение сразу поступит администратору Kino+.";
+
+        const topics = [
+          { id: "question", label: "Вопрос" },
+          { id: "bug", label: "Ошибка" },
+          { id: "content", label: "Фильм" },
+          { id: "account", label: "Аккаунт" },
+          { id: "other", label: "Другое" },
+        ];
+        let selectedTopic = "question";
+        const pillsWrap = document.createElement("div");
+        pillsWrap.className = "choice-pills";
+        topics.forEach(function (t) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "choice-pill" + (t.id === selectedTopic ? " active" : "");
+          btn.textContent = t.label;
+          btn.addEventListener("click", function () {
+            selectedTopic = t.id;
+            Array.prototype.forEach.call(pillsWrap.children, function (c) { c.classList.remove("active"); });
+            btn.classList.add("active");
+            haptic("light");
+          });
+          pillsWrap.appendChild(btn);
+        });
+
+        const msgInput = document.createElement("textarea");
+        msgInput.className = "auth-textarea";
+        msgInput.maxLength = 1500;
+        msgInput.placeholder = "Напишите, чем мы можем помочь...";
+
+        const contactInput = document.createElement("input");
+        contactInput.type = "text";
+        contactInput.className = "auth-input";
+        contactInput.maxLength = 120;
+        contactInput.placeholder = "Email или @username для ответа (необязательно)";
+        if (state.user) {
+          contactInput.value = state.user.email || (state.user.telegram_username ? "@" + state.user.telegram_username : "");
+        }
+
+        const needTs = Boolean(state.turnstileEnabled && state.turnstileSiteKey && !state.user);
+        const tsSlot = document.createElement("div");
+        tsSlot.className = "turnstile-slot";
+
+        const errEl = document.createElement("div");
+        errEl.className = "auth-error";
+
+        const sendBtn = document.createElement("button");
+        sendBtn.type = "button";
+        sendBtn.className = "auth-primary-btn";
+        sendBtn.textContent = "Отправить обращение";
+
+        sendBtn.addEventListener("click", async function () {
+          const msgVal = msgInput.value.trim();
+          if (msgVal.length < 5) {
+            errEl.textContent = "Опишите вопрос подробнее (минимум 5 символов)";
+            return;
+          }
+          let tsToken = "";
+          if (needTs) {
+            tsToken = activeAuthTurnstileCtrl ? activeAuthTurnstileCtrl.getToken() : "";
+            if (!tsToken) {
+              errEl.textContent = "Подтвердите, что вы не робот";
+              return;
+            }
+          }
+          sendBtn.disabled = true;
+          errEl.textContent = "";
+          try {
+            const res = await apiAuthRequest("/api/support", {
+              topic: selectedTopic,
+              message: msgVal,
+              contact: contactInput.value.trim(),
+              turnstile_token: tsToken,
+            });
+            if (res.ok) {
+              closeAuthSheet();
+              showToast("Обращение отправлено в поддержку");
+            } else {
+              errEl.textContent = (res.data && res.data.error) || "Не удалось отправить обращение";
+              if (activeAuthTurnstileCtrl) activeAuthTurnstileCtrl.reset();
+            }
+          } catch (e) {
+            errEl.textContent = "Ошибка соединения с сервером";
+            if (activeAuthTurnstileCtrl) activeAuthTurnstileCtrl.reset();
+          } finally {
+            sendBtn.disabled = false;
+          }
+        });
+
+        authSheetBody.appendChild(desc);
+        authSheetBody.appendChild(pillsWrap);
+        authSheetBody.appendChild(msgInput);
+        authSheetBody.appendChild(contactInput);
+        if (needTs) authSheetBody.appendChild(tsSlot);
+        authSheetBody.appendChild(errEl);
+        authSheetBody.appendChild(sendBtn);
+
+        if (needTs) {
+          activeAuthTurnstileCtrl = mountTurnstileWidget(tsSlot, {
+            onToken: function () { errEl.textContent = ""; },
+            onError: function () { errEl.textContent = "Не удалось загрузить проверку Cloudflare."; },
+          });
+        }
+
+        if (state.supportUsername) {
+          const tgSupBtn = document.createElement("button");
+          tgSupBtn.type = "button";
+          tgSupBtn.className = "auth-secondary-btn tg-btn";
+          tgSupBtn.textContent = "Написать в Telegram @" + state.supportUsername;
+          tgSupBtn.addEventListener("click", function () {
+            openUrlExternally("https://t.me/" + encodeURIComponent(state.supportUsername));
+          });
+          authSheetBody.appendChild(tgSupBtn);
+        }
+      }
+
+      function openReportSheet(item) {
+        if (!item) return;
+        openAuthSheet("Пожаловаться на видео");
+
+        const desc = document.createElement("p");
+        desc.className = "auth-sheet-desc";
+        let targetText = item.title || "Видео";
+        const isSeries = Array.isArray(item.seasons) && item.seasons.length > 0;
+        if (isSeries) {
+          targetText += " · Сезон " + (Number(state.selectedSeasonIdx || 0) + 1) + ", серия " + (Number(state.selectedEpisodeIdx || 0) + 1);
+        }
+        desc.textContent = targetText;
+
+        const reasons = [
+          { id: "broken", label: "Не работает видео" },
+          { id: "audio_quality", label: "Звук / качество" },
+          { id: "wrong_video", label: "Не тот фильм / серия" },
+          { id: "copyright", label: "Правообладателям" },
+          { id: "other", label: "Другое" },
+        ];
+        let selectedReason = "broken";
+        const pillsWrap = document.createElement("div");
+        pillsWrap.className = "choice-pills";
+        reasons.forEach(function (r) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "choice-pill" + (r.id === selectedReason ? " active" : "");
+          btn.textContent = r.label;
+          btn.addEventListener("click", function () {
+            selectedReason = r.id;
+            Array.prototype.forEach.call(pillsWrap.children, function (c) { c.classList.remove("active"); });
+            btn.classList.add("active");
+            haptic("light");
+          });
+          pillsWrap.appendChild(btn);
+        });
+
+        const commentInput = document.createElement("textarea");
+        commentInput.className = "auth-textarea";
+        commentInput.maxLength = 1000;
+        commentInput.placeholder = "Комментарий (необязательно)";
+
+        const needTs = Boolean(state.turnstileEnabled && state.turnstileSiteKey && !state.user);
+        const tsSlot = document.createElement("div");
+        tsSlot.className = "turnstile-slot";
+
+        const errEl = document.createElement("div");
+        errEl.className = "auth-error";
+
+        const sendBtn = document.createElement("button");
+        sendBtn.type = "button";
+        sendBtn.className = "auth-primary-btn";
+        sendBtn.textContent = "Отправить жалобу";
+
+        sendBtn.addEventListener("click", async function () {
+          let tsToken = "";
+          if (needTs) {
+            tsToken = activeAuthTurnstileCtrl ? activeAuthTurnstileCtrl.getToken() : "";
+            if (!tsToken) {
+              errEl.textContent = "Подтвердите, что вы не робот";
+              return;
+            }
+          }
+          sendBtn.disabled = true;
+          errEl.textContent = "";
+          try {
+            const payload = {
+              bot_id: String(item.bot_id || ""),
+              title: String(item.title || ""),
+              reason: selectedReason,
+              comment: commentInput.value.trim(),
+              turnstile_token: tsToken,
+            };
+            if (isSeries) {
+              payload.season_idx = Number(state.selectedSeasonIdx || 0);
+              payload.episode_idx = Number(state.selectedEpisodeIdx || 0);
+            }
+            const res = await apiAuthRequest("/api/report", payload);
+            if (res.ok) {
+              closeAuthSheet();
+              showToast("Жалоба отправлена — спасибо!");
+            } else {
+              errEl.textContent = (res.data && res.data.error) || "Не удалось отправить жалобу";
+              if (activeAuthTurnstileCtrl) activeAuthTurnstileCtrl.reset();
+            }
+          } catch (e) {
+            errEl.textContent = "Ошибка соединения с сервером";
+            if (activeAuthTurnstileCtrl) activeAuthTurnstileCtrl.reset();
+          } finally {
+            sendBtn.disabled = false;
+          }
+        });
+
+        authSheetBody.appendChild(desc);
+        authSheetBody.appendChild(pillsWrap);
+        authSheetBody.appendChild(commentInput);
+        if (needTs) authSheetBody.appendChild(tsSlot);
+        authSheetBody.appendChild(errEl);
+        authSheetBody.appendChild(sendBtn);
+
+        if (needTs) {
+          activeAuthTurnstileCtrl = mountTurnstileWidget(tsSlot, {
+            onToken: function () { errEl.textContent = ""; },
+            onError: function () { errEl.textContent = "Не удалось загрузить проверку Cloudflare."; },
+          });
+        }
+      }
+
       function renderProfileView() {
         const container = document.getElementById("profileView");
         if (!container) return;
@@ -6240,29 +7136,100 @@
         const histCount = Object.keys(state.progressMap).length;
         const themeLabel = isDarkThemeActive() ? "Тёмная" : "Светлая";
 
+        // When signed out: clean full-screen sign-in / registration screen (no settings cards)
+        if (!user) {
+          const welcome = document.createElement("div");
+          welcome.className = "auth-welcome";
+
+          const logoImg = document.createElement("img");
+          logoImg.className = "auth-welcome-logo";
+          logoImg.src = isDarkThemeActive() ? LOGO_DARK_BG : LOGO_LIGHT_BG;
+          logoImg.alt = "Kino+";
+          logoImg.referrerPolicy = "no-referrer";
+          welcome.appendChild(logoImg);
+
+          const wTitle = document.createElement("h2");
+          wTitle.className = "auth-welcome-title";
+          wTitle.textContent = "Войдите в Kino+";
+          welcome.appendChild(wTitle);
+
+          const wSub = document.createElement("p");
+          wSub.className = "auth-welcome-sub";
+          wSub.textContent = "Сохраняйте избранное и историю просмотров на всех ваших устройствах.";
+          welcome.appendChild(wSub);
+
+          const actions = document.createElement("div");
+          actions.className = "auth-welcome-actions";
+
+          const emailBtn = document.createElement("button");
+          emailBtn.type = "button";
+          emailBtn.className = "auth-primary-btn";
+          emailBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"></rect><polyline points="3.5 6.5 12 13 20.5 6.5"></polyline></svg>';
+          const emailSpan = document.createElement("span");
+          emailSpan.textContent = "Продолжить с Email";
+          emailBtn.appendChild(emailSpan);
+          emailBtn.addEventListener("click", function () {
+            haptic("light");
+            openEmailAuthSheet("login");
+          });
+          actions.appendChild(emailBtn);
+
+          const tgBtn = document.createElement("button");
+          tgBtn.type = "button";
+          tgBtn.className = "auth-secondary-btn tg-btn";
+          tgBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 5L2.5 12.2L9.5 14.8L17.5 8.5L11.8 15.8L16.8 19.5L21 5Z"></path></svg>';
+          const tgSpan = document.createElement("span");
+          tgSpan.textContent = "Войти через Telegram";
+          tgBtn.appendChild(tgSpan);
+          tgBtn.addEventListener("click", function () {
+            haptic("light");
+            openTelegramAuthSheet("login");
+          });
+          actions.appendChild(tgBtn);
+
+          welcome.appendChild(actions);
+
+          const helpLink = document.createElement("button");
+          helpLink.type = "button";
+          helpLink.className = "auth-text-btn";
+          helpLink.style.marginTop = "4px";
+          helpLink.textContent = "Нужна помощь? Поддержка";
+          helpLink.addEventListener("click", function () {
+            haptic("light");
+            openSupportSheet();
+          });
+          welcome.appendChild(helpLink);
+
+          if (state.authLoaded && !state.authConfigured) {
+            const note = document.createElement("div");
+            note.className = "settings-note";
+            note.textContent = "База профилей ещё не подключена: добавьте SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY и RESEND_API_KEY на сервере.";
+            welcome.appendChild(note);
+          }
+
+          container.appendChild(welcome);
+          return;
+        }
+
         // Top Profile Hero (Avatar + Email or @username)
         const hero = document.createElement("div");
         hero.className = "profile-hero";
 
         const avatar = document.createElement("div");
-        avatar.className = "profile-avatar" + (user ? "" : " guest");
-        if (user) {
-          const avUrl = safeAvatarUrl(user.avatar_url);
-          if (avUrl) {
-            const img = document.createElement("img");
-            img.src = avUrl;
-            img.alt = user.display_name || "Аватар";
-            img.referrerPolicy = "no-referrer";
-            img.addEventListener("error", function () {
-              avatar.innerHTML = "";
-              avatar.textContent = getInitials(user.display_name, user.email || user.telegram_username);
-            });
-            avatar.appendChild(img);
-          } else {
+        avatar.className = "profile-avatar";
+        const avUrl = safeAvatarUrl(user.avatar_url);
+        if (avUrl) {
+          const img = document.createElement("img");
+          img.src = avUrl;
+          img.alt = user.display_name || "Аватар";
+          img.referrerPolicy = "no-referrer";
+          img.addEventListener("error", function () {
+            avatar.innerHTML = "";
             avatar.textContent = getInitials(user.display_name, user.email || user.telegram_username);
-          }
+          });
+          avatar.appendChild(img);
         } else {
-          avatar.innerHTML = '<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4"></circle><path d="M4 20c1.8-4 14.2-4 16 0"></path></svg>';
+          avatar.textContent = getInitials(user.display_name, user.email || user.telegram_username);
         }
         hero.appendChild(avatar);
 
@@ -6271,17 +7238,13 @@
         const heroSub = document.createElement("p");
         heroSub.className = "profile-hero-sub";
 
-        if (user) {
-          heroName.textContent = user.display_name || user.email || (user.telegram_username ? "@" + user.telegram_username : "Профиль Kino+");
-          const idParts = [];
-          if (user.email) idParts.push(user.email);
-          if (user.telegram_username) idParts.push("@" + user.telegram_username);
-          else if (user.telegram_id) idParts.push("TG ID " + user.telegram_id);
-          heroSub.textContent = idParts.join(" · ") || "Аккаунт активен";
-        } else {
-          heroName.textContent = "Профиль Kino+";
-          heroSub.textContent = "Войдите, чтобы сохранять историю и избранное на всех устройствах";
-        }
+        heroName.textContent = user.display_name || user.email || (user.telegram_username ? "@" + user.telegram_username : "Профиль Kino+");
+        const idParts = [];
+        if (user.email) idParts.push(user.email);
+        if (user.telegram_username) idParts.push("@" + user.telegram_username);
+        else if (user.telegram_id) idParts.push("TG ID " + user.telegram_id);
+        heroSub.textContent = idParts.join(" · ") || "Аккаунт активен";
+
         hero.appendChild(heroName);
         hero.appendChild(heroSub);
         container.appendChild(hero);
@@ -6298,24 +7261,7 @@
           trash: '<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>',
         };
 
-        if (!user) {
-          container.appendChild(makeSettingsSection("Вход", [
-            makeSettingsRow({
-              iconPaths: ICONS.mail,
-              label: "Войти по Email",
-              value: "Код на почту",
-              accent: true,
-              onClick: function () { openEmailAuthSheet("login"); },
-            }),
-            makeSettingsRow({
-              iconPaths: ICONS.tg,
-              label: "Войти через Telegram",
-              value: "Код из бота",
-              accent: true,
-              onClick: function () { openTelegramAuthSheet("login"); },
-            }),
-          ]));
-        } else {
+        if (true) {
           container.appendChild(makeSettingsSection("Профиль", [
             makeSettingsRow({
               iconPaths: ICONS.user,
@@ -6397,6 +7343,15 @@
         }));
         container.appendChild(makeSettingsSection("Приложение", appRows));
 
+        container.appendChild(makeSettingsSection("Помощь", [
+          makeSettingsRow({
+            iconPaths: '<circle cx="12" cy="12" r="9.5"></circle><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line>',
+            label: "Поддержка",
+            value: state.supportUsername ? "@" + state.supportUsername : "Написать",
+            onClick: openSupportSheet,
+          }),
+        ]));
+
         if (user) {
           container.appendChild(makeSettingsSection("Аккаунт", [
             makeSettingsRow({
@@ -6424,21 +7379,63 @@
         }
       }
 
-      // Automatically re-check verification/session when returning from bot chat
+      // Automatically re-check bot-chat verification when returning from bot chat (skip when Turnstile widget is active)
       document.addEventListener("visibilitychange", function () {
-        if (!document.hidden && state.requiresVerification) {
+        if (!document.hidden && state.requiresVerification && !state.turnstileEnabled) {
           fetchCatalog();
         }
       });
       if (tg) {
         try {
           tg.onEvent("activated", function () {
-            if (state.requiresVerification) {
+            if (state.requiresVerification && !state.turnstileEnabled) {
               fetchCatalog();
             }
           });
         } catch (e) {}
       }
+
+      // Smoothly hide bottom navigation downward on scroll down, reveal on scroll up
+      (function initBottomNavScrollHide() {
+        const navEl = document.getElementById("bottomNav");
+        if (!navEl) return;
+        let lastY = window.scrollY || 0;
+        let ticking = false;
+        let isHidden = false;
+
+        function update() {
+          ticking = false;
+          const curY = Math.max(0, window.scrollY || 0);
+          const delta = curY - lastY;
+          const docH = Math.max(document.documentElement.scrollHeight || 0, document.body.scrollHeight || 0);
+          const nearBottom = (curY + window.innerHeight) >= (docH - 18);
+
+          if (curY <= 36 || nearBottom) {
+            if (isHidden) {
+              navEl.classList.remove("nav-scroll-hidden");
+              isHidden = false;
+            }
+          } else if (delta >= 10 && curY > 72) {
+            if (!isHidden) {
+              navEl.classList.add("nav-scroll-hidden");
+              isHidden = true;
+            }
+          } else if (delta <= -6) {
+            if (isHidden) {
+              navEl.classList.remove("nav-scroll-hidden");
+              isHidden = false;
+            }
+          }
+          lastY = curY;
+        }
+
+        window.addEventListener("scroll", function () {
+          if (!ticking) {
+            ticking = true;
+            window.requestAnimationFrame(update);
+          }
+        }, { passive: true });
+      })();
 
       fetchCatalog();
       fetchAuthMe();
