@@ -92,65 +92,7 @@ PORT = int(os.environ.get("PORT", 8080))
 
 # Mass Inline & Kinopoisk Grabber Configuration
 SOURCE_BOT = os.getenv("SOURCE_BOT", "").strip()
-
-
-def _parse_bot_names(raw: str) -> list[str]:
-    out: list[str] = []
-    for part in re.split(r"[\s,;]+", str(raw or "").strip()):
-        cleaned = part.lstrip("@").strip()
-        if cleaned and cleaned not in out:
-            out.append(cleaned)
-    return out
-
-
-def _load_user_session_slots() -> list[tuple[int, str]]:
-    slots: list[tuple[int, str]] = []
-    seen: set[str] = set()
-
-    def _add(slot_idx: int, val: str) -> None:
-        s = (val or "").strip()
-        if s and s not in seen:
-            seen.add(s)
-            slots.append((slot_idx, s))
-
-    _add(1, os.getenv("USER_SESSION_STRING", ""))
-
-    numbered: list[tuple[int, str]] = []
-    for k, v in os.environ.items():
-        m = re.fullmatch(r"USER_SESSION_STRING_(\d+)", k)
-        if m and v and v.strip():
-            numbered.append((int(m.group(1)), v.strip()))
-    for slot_num, val in sorted(numbered, key=lambda x: x[0]):
-        _add(slot_num, val)
-
-    raw_multi = os.getenv("USER_SESSION_STRINGS", "").strip()
-    if raw_multi:
-        next_slot = (max((n for n, _ in slots), default=0) + 1)
-        for part in re.split(r"[\s,;]+", raw_multi):
-            if part.strip() and part.strip() not in seen:
-                _add(next_slot, part)
-                next_slot += 1
-
-    return slots
-
-
-USER_SESSION_SLOTS = _load_user_session_slots()
-USER_SESSION_STRINGS = [s for _, s in USER_SESSION_SLOTS]
-USER_SESSION_STRING = USER_SESSION_STRINGS[0] if USER_SESSION_STRINGS else ""
-
-_BASE_SOURCE_BOTS = _parse_bot_names(SOURCE_BOT)
-SOURCE_BOTS_PER_ACCOUNT: list[list[str]] = []
-for _pos, (_slot_num, _) in enumerate(USER_SESSION_SLOTS):
-    _slot_raw = os.getenv(f"SOURCE_BOT_{_slot_num}", "").strip()
-    if _slot_num == 1 and not _slot_raw:
-        _slot_bots = list(_BASE_SOURCE_BOTS)
-    elif _slot_raw:
-        _slot_bots = _parse_bot_names(_slot_raw)
-    elif len(USER_SESSION_SLOTS) > 1 and len(_BASE_SOURCE_BOTS) >= len(USER_SESSION_SLOTS):
-        _slot_bots = [_BASE_SOURCE_BOTS[_pos]]
-    else:
-        _slot_bots = list(_BASE_SOURCE_BOTS)
-    SOURCE_BOTS_PER_ACCOUNT.append(_slot_bots)
+USER_SESSION_STRING = os.getenv("USER_SESSION_STRING", "").strip()
 IMGBB_API_KEY = os.getenv("IMGBB_API_KEY", "").strip()
 ADMIN_ID_RAW = os.getenv("ADMIN_ID", "").strip()
 KINOPOISK_API_KEY = os.getenv("KINOPOISK_API_KEY", "").strip()
@@ -260,9 +202,8 @@ if PUBLIC_CHANNEL:
 logger.info(f"  ID_PREFIX: {ID_PREFIX}")
 logger.info(f"  FORUM_ID_PREFIX: {FORUM_ID_PREFIX}")
 logger.info(f"  PORT: {PORT}")
-if SOURCE_BOT or any(SOURCE_BOTS_PER_ACCOUNT):
-    summary_bots = sorted({b for lst in SOURCE_BOTS_PER_ACCOUNT for b in lst} | set(_BASE_SOURCE_BOTS))
-    logger.info(f"  SOURCE_BOT(s): {', '.join('@' + b for b in summary_bots)}")
+if SOURCE_BOT:
+    logger.info(f"  SOURCE_BOT: @{SOURCE_BOT.lstrip('@')}")
 if KINOPOISK_API_KEY:
     logger.info(f"  KINOPOISK_API_KEY: configured (provider={KINOPOISK_API_PROVIDER})")
 if TMDB_API_KEY:
@@ -291,13 +232,11 @@ else:
 logger.info(f"  ADMIN_ID: {ADMIN_ID}")
 
 bot = TelegramClient(session, API_ID, API_HASH)
-user_clients: list[TelegramClient] = [
-    TelegramClient(StringSession(s), API_ID, API_HASH)
-    for s in USER_SESSION_STRINGS
-]
-user_client = user_clients[0] if user_clients else None
-if len(user_clients) > 1:
-    logger.info(f"  USER_SESSIONS loaded: {len(user_clients)} parallel accounts")
+user_client = (
+    TelegramClient(StringSession(USER_SESSION_STRING), API_ID, API_HASH)
+    if USER_SESSION_STRING
+    else None
+)
 
 # ------------------------------------------------------------------------------
 # Utility Helpers
@@ -1104,7 +1043,6 @@ def upsert_catalog_entry(
     imdb_id: str | None = None,
     poster_url: str = "",
     storage: str = "bin",
-    save_now: bool = True,
 ) -> None:
     st = "forum" if (storage == "forum" and FORUM_GROUP) else "bin"
     s_key = make_storage_key(st, msg_id)
@@ -1129,8 +1067,7 @@ def upsert_catalog_entry(
         entry["poster"] = resolved_poster
     entry["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     CATALOG[s_key] = entry
-    if save_now:
-        save_catalog(CATALOG)
+    save_catalog(CATALOG)
 
 kinopoisk_client = KinopoiskClient(KINOPOISK_API_KEY, provider=KINOPOISK_API_PROVIDER)
 tmdb_client = TmdbClient(TMDB_API_KEY)
@@ -1140,9 +1077,7 @@ _tmdb_enrich_task: asyncio.Task | None = None
 grabber = GrabberManager(
     bot=bot,
     user_client=user_client,
-    user_clients=user_clients,
     source_bot=SOURCE_BOT,
-    source_bots_per_account=SOURCE_BOTS_PER_ACCOUNT,
     bin_channel=BIN_CHANNEL,
     public_channel=PUBLIC_CHANNEL,
     brand_footer=BRAND_FOOTER,
@@ -1157,7 +1092,6 @@ grabber = GrabberManager(
     get_file_info_fn=get_file_info,
     human_readable_size_fn=human_readable_size,
     upsert_catalog_fn=upsert_catalog_entry,
-    save_catalog_fn=lambda: save_catalog(CATALOG),
     catalog=CATALOG,
     forum_group=FORUM_GROUP,
     forum_id_prefix=FORUM_ID_PREFIX,
@@ -3825,8 +3759,8 @@ async def handle_start(event):
         "• `/verify_toggle` — включить/выключить обязательную проверку на бота для пользователей\n"
         "• `/verify_test` — протестировать проверку на бота на своём аккаунте\n"
         "• `/verify_reset [user_id | all]` — сбросить прохождение проверки пользователю\n"
-        "• `/grab` + список (названия, `kp2213` или `tt0120338`) — импорт только через Кинопоиск (`kp`) и TMDB/IMDb (`tt`)\n"
-        "• `/grab_top [kp|tmdb|both] [категория] [число]` — массовый импорт из Кинопоиска и/или TMDB (только `kp` и `tt`, напр. `/grab_top 500`, `/grab_top tmdb cartoons 200`, `/grab_top both series 300`)\n"
+        "• `/grab` + список (названия или `kp2213`) — массовый импорт из Кинопоиска с сохранением в `BIN_CHANNEL` / `FORUM_GROUP`\n"
+        "• `/grab_top [категория] [число]` — авто-импорт до 500+ популярных фильмов/сериалов/аниме/мультфильмов (напр. `/grab_top 500`, `/grab_top series 200`)\n"
         "• `/grab_inline` + список — классический импорт только через inline-режим\n"
         "• `/grab_all <запрос>` — импорт до 10 подходящих фильмов по запросу\n"
         "• `/grab_status` — текущий статус массового импорта\n"
@@ -5743,7 +5677,7 @@ async def handle_grab_inline(event):
 
 @bot.on(events.NewMessage(pattern=r"^/grab_top(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_grab_top(event):
-    """Auto-import up to 500+ movies/series/anime/cartoons from Kinopoisk and/or TMDB."""
+    """Auto-import up to 500+ movies/series/anime/cartoons from Kinopoisk API."""
     if not is_owner(event):
         return
 
@@ -5751,23 +5685,19 @@ async def handle_grab_top(event):
     args_str = re.sub(r"^/grab_top(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
     tokens = args_str.split()
 
-    source = "auto"
     preset = "popular"
     limit = 500
     for tok in tokens:
-        low = tok.lower()
-        if low in ("kp", "kinopoisk", "tmdb", "both", "multi", "auto"):
-            source = low
-        elif tok.isdigit():
+        if tok.isdigit():
             val = int(tok)
             if 1900 <= val <= 2035:
                 preset = tok
             else:
                 limit = val
         else:
-            preset = low
+            preset = tok.lower()
 
-    _, response_text = await grabber.start_grab_top(source=source, preset=preset, limit=limit)
+    _, response_text = await grabber.start_grab_top(preset=preset, limit=limit)
     await event.respond(response_text, parse_mode="html")
 
 
@@ -7935,31 +7865,19 @@ async def _bootstrap_telegram_clients() -> None:
 
     asyncio.create_task(_configure_telegram_menu_button())
 
-    if grabber.workers:
-        connected_labels: list[str] = []
-        for worker in grabber.workers:
-            try:
-                await asyncio.wait_for(worker.client.connect(), timeout=20.0)
-                if await asyncio.wait_for(worker.client.is_user_authorized(), timeout=15.0):
-                    u_me = await asyncio.wait_for(worker.client.get_me(), timeout=15.0)
-                    worker.self_id = u_me.id
-                    worker.username = getattr(u_me, "username", None) or ""
-                    grabber.user_self_ids.add(u_me.id)
-                    grabber._attach_worker_handlers(worker)
-                    if grabber.user_self_id is None:
-                        grabber.user_self_id = u_me.id
-                        grabber.user_client = worker.client
-                    connected_labels.append(f"@{worker.username or worker.self_id} -> @{worker.source_bot or '?'}")
-                else:
-                    logger.warning(f"{worker.label} is not authorized; skipping.")
-            except Exception as ue:
-                logger.warning(f"Failed to connect {worker.label}: {ue}")
-        if connected_labels:
-            logger.info(
-                f"User clients connected ({len(connected_labels)}): {', '.join(connected_labels)} (mass grabber ready)"
-            )
-        else:
-            logger.warning("No authorized USER_SESSION_STRING found; /grab commands will be unavailable.")
+    if user_client:
+        try:
+            await asyncio.wait_for(user_client.connect(), timeout=20.0)
+            if await asyncio.wait_for(user_client.is_user_authorized(), timeout=15.0):
+                u_me = await asyncio.wait_for(user_client.get_me(), timeout=15.0)
+                grabber.user_self_id = u_me.id
+                logger.info(
+                    f"User client connected as @{getattr(u_me, 'username', None) or u_me.id} (mass grabber ready)"
+                )
+            else:
+                logger.warning("USER_SESSION_STRING is not authorized; /grab commands will be unavailable.")
+        except Exception as ue:
+            logger.warning(f"Failed to connect USER_SESSION_STRING: {ue}")
 
     # Run full channel sync first (it discovers FORUM_TOPICS in the same pass without scanning twice!)
     _sync_task = asyncio.create_task(sync_catalog_from_channel())
@@ -8018,13 +7936,8 @@ async def main():
             grabber.current_task.cancel()
         await runner.cleanup()
         await auth_manager.close()
-        await kinopoisk_client.close()
-        await tmdb_client.close()
-        if getattr(grabber, "_http_session", None) and not grabber._http_session.closed:
-            await grabber._http_session.close()
-        for uc in user_clients:
-            if uc and uc.is_connected():
-                await uc.disconnect()
+        if user_client and user_client.is_connected():
+            await user_client.disconnect()
         await bot.disconnect()
         logger.info("Service stopped gracefully.")
 

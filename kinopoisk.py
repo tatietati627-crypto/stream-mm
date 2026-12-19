@@ -90,21 +90,9 @@ class KinopoiskClient:
             self.provider if self.provider in ("unofficial", "poiskkino") else None
         )
         self._cache: dict[int, dict[str, Any]] = self._load_cache()
-        self._session: aiohttp.ClientSession | None = None
 
     def is_configured(self) -> bool:
         return bool(self.api_key)
-
-    async def _get_session(self) -> aiohttp.ClientSession:
-        if self._session is None or self._session.closed:
-            connector = aiohttp.TCPConnector(limit=16, ttl_dns_cache=300)
-            self._session = aiohttp.ClientSession(connector=connector)
-        return self._session
-
-    async def close(self) -> None:
-        if self._session is not None and not self._session.closed:
-            await self._session.close()
-            self._session = None
 
     # ------------------------------------------------------------------
     # Local Cache
@@ -131,10 +119,9 @@ class KinopoiskClient:
         except Exception as e:
             logger.warning(f"Failed to save {KP_CACHE_FILE}: {e}")
 
-    def _cache_put(self, item: KinopoiskMedia, *, save_now: bool = True) -> None:
+    def _cache_put(self, item: KinopoiskMedia) -> None:
         self._cache[item.kp_id] = asdict(item)
-        if save_now:
-            self._save_cache()
+        self._save_cache()
 
     def _cache_get(self, kp_id: int) -> KinopoiskMedia | None:
         raw = self._cache.get(kp_id)
@@ -177,18 +164,18 @@ class KinopoiskClient:
             "Accept": "application/json",
         }
         try:
-            session = await self._get_session()
-            async with session.get(
-                url,
-                headers=headers,
-                params=params,
-                timeout=aiohttp.ClientTimeout(total=25),
-            ) as resp:
-                try:
-                    data = await resp.json(content_type=None)
-                except Exception:
-                    data = None
-                return resp.status, data
+            async with aiohttp.ClientSession() as session:
+                async with session.get(
+                    url,
+                    headers=headers,
+                    params=params,
+                    timeout=aiohttp.ClientTimeout(total=25),
+                ) as resp:
+                    try:
+                        data = await resp.json(content_type=None)
+                    except Exception:
+                        data = None
+                    return resp.status, data
         except Exception as e:
             logger.warning(f"Kinopoisk HTTP request error ({url}): {e}")
             return 0, None
@@ -506,7 +493,7 @@ class KinopoiskClient:
                     if films_only and item.category == "Сериал":
                         continue
                     seen_ids.add(item.kp_id)
-                    self._cache_put(item, save_now=False)
+                    self._cache_put(item)
                     collected.append(item)
                     if len(collected) >= limit:
                         break
@@ -563,7 +550,7 @@ class KinopoiskClient:
                     if films_only and item.category == "Сериал":
                         continue
                     seen_ids.add(item.kp_id)
-                    self._cache_put(item, save_now=False)
+                    self._cache_put(item)
                     collected.append(item)
                     if len(collected) >= limit:
                         break
@@ -572,8 +559,6 @@ class KinopoiskClient:
                     break
                 page += 1
 
-        if collected:
-            self._save_cache()
         return collected[:limit]
 
     async def _fetch_collection_poiskkino(
@@ -641,7 +626,7 @@ class KinopoiskClient:
                 if films_only and item.category == "Сериал":
                     continue
                 seen_ids.add(item.kp_id)
-                self._cache_put(item, save_now=False)
+                self._cache_put(item)
                 collected.append(item)
                 if len(collected) >= limit:
                     break
@@ -651,6 +636,4 @@ class KinopoiskClient:
                 break
             page += 1
 
-        if collected:
-            self._save_cache()
         return collected[:limit]

@@ -54,11 +54,6 @@ class TmdbMedia:
     trailer_url: str | None = None
     updated_at: float = 0.0
 
-    def display_title(self) -> str:
-        if self.year and f"({self.year})" not in self.title:
-            return f"{self.title} ({self.year})"
-        return self.title
-
     def to_compact_dict(self, *, max_cast: int = 12) -> dict[str, Any]:
         return {
             "tmdb_id": self.tmdb_id,
@@ -150,22 +145,10 @@ class TmdbClient:
         self._misses: dict[str, float] = {}
         self._inflight: dict[str, asyncio.Future] = {}
         self._dirty = False
-        self._session: aiohttp.ClientSession | None = None
         self._load_cache()
 
     def is_configured(self) -> bool:
         return bool(self.api_key)
-
-    async def _get_session(self) -> aiohttp.ClientSession:
-        if self._session is None or self._session.closed:
-            connector = aiohttp.TCPConnector(limit=24, ttl_dns_cache=300)
-            self._session = aiohttp.ClientSession(connector=connector)
-        return self._session
-
-    async def close(self) -> None:
-        if self._session is not None and not self._session.closed:
-            await self._session.close()
-            self._session = None
 
     # ------------------------------------------------------------------
     # Persistent Local Cache (tmdb_cache.json)
@@ -318,20 +301,20 @@ class TmdbClient:
 
         url = f"{TMDB_API_BASE}{path}"
         try:
-            session = await self._get_session()
-            async with session.get(
-                url,
-                headers=headers,
-                params=query,
-                timeout=aiohttp.ClientTimeout(total=18),
-            ) as resp:
-                try:
-                    data = await resp.json(content_type=None)
-                except Exception:
-                    data = None
-                if resp.status == 401:
-                    logger.warning("TMDB API authentication failed (HTTP 401). Check TMDB_API_KEY.")
-                return resp.status, data if isinstance(data, dict) else None
+            async with aiohttp.ClientSession() as session:
+                async with session.get(
+                    url,
+                    headers=headers,
+                    params=query,
+                    timeout=aiohttp.ClientTimeout(total=18),
+                ) as resp:
+                    try:
+                        data = await resp.json(content_type=None)
+                    except Exception:
+                        data = None
+                    if resp.status == 401:
+                        logger.warning("TMDB API authentication failed (HTTP 401). Check TMDB_API_KEY.")
+                    return resp.status, data if isinstance(data, dict) else None
         except Exception as e:
             logger.debug(f"TMDB HTTP request failed ({path}): {e}")
             return 0, None
@@ -805,143 +788,3 @@ class TmdbClient:
 
         self._store_media(media, aliases, save_now=save_now)
         return media
-
-    # ------------------------------------------------------------------
-    # Bulk Collection Fetching (Non-Kinopoisk /grab_top TMDB Support)
-    # ------------------------------------------------------------------
-    async def fetch_collection(
-        self,
-        preset: str = "popular",
-        limit: int = 500,
-        skip_imdb_ids: set[str] | None = None,
-        skip_tmdb_ids: set[int] | None = None,
-    ) -> list[TmdbMedia]:
-        if not self.is_configured():
-            return []
-
-        preset_low = (preset or "popular").strip().lower()
-        skip_imdb = {x.lower() for x in (skip_imdb_ids or set()) if x}
-        skip_tmdb = set(skip_tmdb_ids or set())
-
-        sources: list[tuple[str, str | None, dict[str, Any]]] = []
-        if preset_low in ("films", "movies", "film"):
-            sources = [
-                ("/movie/popular", "movie", {}),
-                ("/discover/movie", "movie", {"sort_by": "vote_count.desc", "vote_average.gte": 6, "vote_count.gte": 200}),
-            ]
-        elif preset_low in ("top250", "top"):
-            sources = [
-                ("/movie/top_rated", "movie", {}),
-            ]
-        elif preset_low in ("series", "tv"):
-            sources = [
-                ("/tv/popular", "tv", {}),
-                ("/tv/top_rated", "tv", {}),
-            ]
-        elif preset_low in ("cartoons", "cartoon", "mult"):
-            sources = [
-                ("/discover/movie", "movie", {"with_genres": "16", "sort_by": "popularity.desc", "vote_count.gte": 50}),
-                ("/discover/tv", "tv", {"with_genres": "16", "sort_by": "popularity.desc", "vote_count.gte": 30}),
-            ]
-        elif preset_low in ("anime",):
-            sources = [
-                ("/discover/tv", "tv", {"with_genres": "16", "with_original_language": "ja", "sort_by": "popularity.desc", "vote_count.gte": 20}),
-                ("/discover/movie", "movie", {"with_genres": "16", "with_original_language": "ja", "sort_by": "popularity.desc", "vote_count.gte": 20}),
-            ]
-        elif re.fullmatch(r"\d{4}", preset_low):
-            yr = int(preset_low)
-            sources = [
-                ("/discover/movie", "movie", {"primary_release_year": yr, "sort_by": "popularity.desc", "vote_count.gte": 20}),
-                ("/discover/tv", "tv", {"first_air_date_year": yr, "sort_by": "popularity.desc", "vote_count.gte": 15}),
-            ]
-        else:
-            sources = [
-                ("/trending/all/week", None, {}),
-                ("/movie/popular", "movie", {}),
-                ("/tv/popular", "tv", {}),
-            ]
-
-        candidates: list[tuple[str, int]] = []
-        seen_keys: set[tuple[str, int]] = set()
-        # Fetch enough candidates to account for missing tt... IMDb IDs and skip_ids
-        candidate_target = min(limit + max(80, limit // 3), 1200)
-
-        for path, fixed_type, extra_params in sources:
-            if len(candidates) >= candidate_target:
-                break
-            max_pages = min(30, max(5, (candidate_target // 15) + 2))
-            for page in range(1, max_pages + 1):
-                if len(candidates) >= candidate_target:
-                    break
-                params = {
-                    "language": "ru-RU",
-                    "include_adult": "false",
-                    "page": page,
-                    **extra_params,
-                }
-                status, data = await self._request_json(path, params=params)
-                if status != 200 or not data:
-                    break
-                results = data.get("results") or []
-                if not results:
-                    break
-                for raw in results:
-                    if not isinstance(raw, dict):
-                        continue
-                    mtype = fixed_type or raw.get("media_type")
-                    if mtype not in ("movie", "tv"):
-                        continue
-                    tid = raw.get("id")
-                    if not tid:
-                        continue
-                    tid_int = int(tid)
-                    if tid_int in skip_tmdb:
-                        continue
-                    genre_ids = raw.get("genre_ids") or []
-                    # Exclude documentaries (99) unless explicitly requested
-                    if 99 in genre_ids and preset_low not in ("doc", "documentary"):
-                        continue
-                    key = (mtype, tid_int)
-                    if key in seen_keys:
-                        continue
-                    seen_keys.add(key)
-                    candidates.append(key)
-                    if len(candidates) >= candidate_target:
-                        break
-                total_pages = int(data.get("total_pages") or 1)
-                if page >= total_pages:
-                    break
-
-        if not candidates:
-            return []
-
-        sem = asyncio.Semaphore(10)
-
-        async def _fetch_one(mtype: str, tid: int) -> TmdbMedia | None:
-            cached = self.get_by_tmdb_cached(tid, mtype)
-            if cached and cached.imdb_id and cached.title:
-                return cached
-            async with sem:
-                return await self.get_details(mtype, tid, save_now=False)
-
-        detailed = await asyncio.gather(
-            *(_fetch_one(mt, tid) for mt, tid in candidates),
-            return_exceptions=True,
-        )
-
-        collected: list[TmdbMedia] = []
-        for item in detailed:
-            if not isinstance(item, TmdbMedia):
-                continue
-            clean_iid = str(item.imdb_id or "").strip().lower()
-            if not re.fullmatch(r"tt\d+", clean_iid):
-                continue
-            if clean_iid in skip_imdb:
-                continue
-            collected.append(item)
-            if len(collected) >= limit:
-                break
-
-        if self._dirty:
-            self.save_cache()
-        return collected
