@@ -94,36 +94,63 @@ PORT = int(os.environ.get("PORT", 8080))
 SOURCE_BOT = os.getenv("SOURCE_BOT", "").strip()
 
 
-def _load_user_session_strings() -> list[str]:
-    sessions: list[str] = []
+def _parse_bot_names(raw: str) -> list[str]:
+    out: list[str] = []
+    for part in re.split(r"[\s,;]+", str(raw or "").strip()):
+        cleaned = part.lstrip("@").strip()
+        if cleaned and cleaned not in out:
+            out.append(cleaned)
+    return out
+
+
+def _load_user_session_slots() -> list[tuple[int, str]]:
+    slots: list[tuple[int, str]] = []
     seen: set[str] = set()
 
-    def _add(val: str) -> None:
+    def _add(slot_idx: int, val: str) -> None:
         s = (val or "").strip()
         if s and s not in seen:
             seen.add(s)
-            sessions.append(s)
+            slots.append((slot_idx, s))
 
-    _add(os.getenv("USER_SESSION_STRING", ""))
+    _add(1, os.getenv("USER_SESSION_STRING", ""))
 
     numbered: list[tuple[int, str]] = []
     for k, v in os.environ.items():
         m = re.fullmatch(r"USER_SESSION_STRING_(\d+)", k)
         if m and v and v.strip():
             numbered.append((int(m.group(1)), v.strip()))
-    for _, val in sorted(numbered, key=lambda x: x[0]):
-        _add(val)
+    for slot_num, val in sorted(numbered, key=lambda x: x[0]):
+        _add(slot_num, val)
 
     raw_multi = os.getenv("USER_SESSION_STRINGS", "").strip()
     if raw_multi:
+        next_slot = (max((n for n, _ in slots), default=0) + 1)
         for part in re.split(r"[\s,;]+", raw_multi):
-            _add(part)
+            if part.strip() and part.strip() not in seen:
+                _add(next_slot, part)
+                next_slot += 1
 
-    return sessions
+    return slots
 
 
-USER_SESSION_STRINGS = _load_user_session_strings()
+USER_SESSION_SLOTS = _load_user_session_slots()
+USER_SESSION_STRINGS = [s for _, s in USER_SESSION_SLOTS]
 USER_SESSION_STRING = USER_SESSION_STRINGS[0] if USER_SESSION_STRINGS else ""
+
+_BASE_SOURCE_BOTS = _parse_bot_names(SOURCE_BOT)
+SOURCE_BOTS_PER_ACCOUNT: list[list[str]] = []
+for _pos, (_slot_num, _) in enumerate(USER_SESSION_SLOTS):
+    _slot_raw = os.getenv(f"SOURCE_BOT_{_slot_num}", "").strip()
+    if _slot_num == 1 and not _slot_raw:
+        _slot_bots = list(_BASE_SOURCE_BOTS)
+    elif _slot_raw:
+        _slot_bots = _parse_bot_names(_slot_raw)
+    elif len(USER_SESSION_SLOTS) > 1 and len(_BASE_SOURCE_BOTS) >= len(USER_SESSION_SLOTS):
+        _slot_bots = [_BASE_SOURCE_BOTS[_pos]]
+    else:
+        _slot_bots = list(_BASE_SOURCE_BOTS)
+    SOURCE_BOTS_PER_ACCOUNT.append(_slot_bots)
 IMGBB_API_KEY = os.getenv("IMGBB_API_KEY", "").strip()
 ADMIN_ID_RAW = os.getenv("ADMIN_ID", "").strip()
 KINOPOISK_API_KEY = os.getenv("KINOPOISK_API_KEY", "").strip()
@@ -233,8 +260,9 @@ if PUBLIC_CHANNEL:
 logger.info(f"  ID_PREFIX: {ID_PREFIX}")
 logger.info(f"  FORUM_ID_PREFIX: {FORUM_ID_PREFIX}")
 logger.info(f"  PORT: {PORT}")
-if SOURCE_BOT:
-    logger.info(f"  SOURCE_BOT: @{SOURCE_BOT}")
+if SOURCE_BOT or any(SOURCE_BOTS_PER_ACCOUNT):
+    summary_bots = sorted({b for lst in SOURCE_BOTS_PER_ACCOUNT for b in lst} | set(_BASE_SOURCE_BOTS))
+    logger.info(f"  SOURCE_BOT(s): {', '.join('@' + b for b in summary_bots)}")
 if KINOPOISK_API_KEY:
     logger.info(f"  KINOPOISK_API_KEY: configured (provider={KINOPOISK_API_PROVIDER})")
 if TMDB_API_KEY:
@@ -1114,6 +1142,7 @@ grabber = GrabberManager(
     user_client=user_client,
     user_clients=user_clients,
     source_bot=SOURCE_BOT,
+    source_bots_per_account=SOURCE_BOTS_PER_ACCOUNT,
     bin_channel=BIN_CHANNEL,
     public_channel=PUBLIC_CHANNEL,
     brand_footer=BRAND_FOOTER,
@@ -7920,7 +7949,7 @@ async def _bootstrap_telegram_clients() -> None:
                     if grabber.user_self_id is None:
                         grabber.user_self_id = u_me.id
                         grabber.user_client = worker.client
-                    connected_labels.append(f"@{worker.username or worker.self_id}")
+                    connected_labels.append(f"@{worker.username or worker.self_id} -> @{worker.source_bot or '?'}")
                 else:
                     logger.warning(f"{worker.label} is not authorized; skipping.")
             except Exception as ue:

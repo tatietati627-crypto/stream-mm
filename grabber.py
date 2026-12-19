@@ -871,6 +871,11 @@ class AccountWorker:
     captcha_resume_event: asyncio.Event = field(default_factory=asyncio.Event)
     current_item: str = ""
     processed: int = 0
+    source_bots: list[str] = field(default_factory=list)
+
+    @property
+    def source_bot(self) -> str:
+        return self.source_bots[0] if self.source_bots else ""
 
     @property
     def label(self) -> str:
@@ -889,6 +894,7 @@ class GrabberManager:
         user_client: TelegramClient | None = None,
         user_clients: list[TelegramClient] | None = None,
         source_bot: str,
+        source_bots_per_account: list[str | list[str]] | None = None,
         bin_channel: int,
         public_channel: int | None,
         brand_footer: str,
@@ -927,13 +933,37 @@ class GrabberManager:
             for i, c in enumerate(self.user_clients, start=1)
         ]
 
-        parsed_bots: list[str] = []
-        for part in re.split(r"[\s,;]+", str(source_bot or "").strip()):
-            cleaned = part.lstrip("@").strip()
-            if cleaned and cleaned not in parsed_bots:
-                parsed_bots.append(cleaned)
-        self.source_bots: list[str] = parsed_bots
-        self.source_bot = parsed_bots[0] if parsed_bots else ""
+        def _parse_bots(raw_val: Any) -> list[str]:
+            items: list[str] = []
+            seq = raw_val if isinstance(raw_val, (list, tuple)) else re.split(r"[\s,;]+", str(raw_val or "").strip())
+            for part in seq:
+                cleaned = str(part or "").lstrip("@").strip()
+                if cleaned and cleaned not in items:
+                    items.append(cleaned)
+            return items
+
+        parsed_bots = _parse_bots(source_bot)
+        per_acc_raw = list(source_bots_per_account or [])
+        all_bots: list[str] = []
+
+        for idx_w, worker in enumerate(self.workers):
+            if idx_w < len(per_acc_raw) and per_acc_raw[idx_w]:
+                wbots = _parse_bots(per_acc_raw[idx_w])
+            elif len(self.workers) > 1 and len(parsed_bots) >= len(self.workers):
+                wbots = [parsed_bots[idx_w]]
+            else:
+                wbots = list(parsed_bots)
+            worker.source_bots = wbots
+            for b in wbots:
+                if b not in all_bots:
+                    all_bots.append(b)
+
+        for b in parsed_bots:
+            if b not in all_bots:
+                all_bots.append(b)
+
+        self.source_bots: list[str] = all_bots
+        self.source_bot = all_bots[0] if all_bots else ""
         self.bin_channel = bin_channel
         self.public_channel = public_channel
         self.brand_footer = brand_footer.strip()
@@ -1865,10 +1895,16 @@ class GrabberManager:
                 st = html.escape(w.current_item)
             else:
                 st = "ожидание задачи"
-            worker_lines.append(f"• {html.escape(w.label)} (✅ {w.processed}): {st}")
+            bot_tag = f" → @{html.escape(w.source_bot)}" if w.source_bot else ""
+            worker_lines.append(f"• {html.escape(w.label)}{bot_tag} (✅ {w.processed}): {st}")
         workers_block = ("\n\n👥 <b>Потоки аккаунтов:</b>\n" + "\n".join(worker_lines)) if worker_lines else ""
+        paused_bots = ", ".join(
+            f"@{html.escape(w.source_bot or self.source_bot)}"
+            for w in active_workers
+            if w.waiting_for_captcha
+        )
         pause_note = (
-            f"\n\n🛡 <b>ПАУЗА:</b> один из аккаунтов требует пройти проверку у @{html.escape(self.source_bot)}. "
+            f"\n\n🛡 <b>ПАУЗА:</b> требуется пройти проверку у {paused_bots or ('@' + html.escape(self.source_bot))}. "
             f"После прохождения нажмите /resume или дождитесь автопродолжения."
             if self.waiting_for_captcha
             else ""
@@ -2040,7 +2076,7 @@ class GrabberManager:
         source_bot: str | None = None,
     ) -> list[Any]:
         w = worker or self._get_default_worker()
-        bots_to_try = [source_bot] if source_bot else list(self.source_bots)
+        bots_to_try = [source_bot] if source_bot else list(w.source_bots or self.source_bots)
 
         for bot_name in bots_to_try:
             collected: list[Any] = []
@@ -2070,6 +2106,10 @@ class GrabberManager:
                             raise BotCheckRequiredError(text=combined, worker=w)
                 for item in matched:
                     if item not in collected:
+                        try:
+                            setattr(item, "_grabber_source_bot", bot_name)
+                        except Exception:
+                            pass
                         collected.append(item)
                         if len(collected) >= limit:
                             break
@@ -2194,7 +2234,7 @@ class GrabberManager:
         bot_name: str | None = None,
     ) -> tuple[Any, int | None]:
         w = worker or self._get_default_worker()
-        bname = (bot_name or self.source_bot).lstrip("@").strip()
+        bname = (bot_name or w.source_bot or self.source_bot).lstrip("@").strip()
         cached_ent = w.source_entities.get(bname)
         if cached_ent is not None:
             return cached_ent, w.source_peer_ids.get(bname)
@@ -2213,7 +2253,7 @@ class GrabberManager:
         bot_name: str = "",
     ) -> int:
         w = worker or self._get_default_worker()
-        bname = bot_name or self.source_bot
+        bname = bot_name or w.source_bot or self.source_bot
         if bname in w.dm_started:
             return 0
         existing = await self._call_with_flood_wait(
@@ -2386,8 +2426,9 @@ class GrabberManager:
                 f"Бот-источник поддерживает только ID Kinopoisk (kp...) и IMDb/TMDB (tt...), получено: «{source_token}»."
             )
 
+        bots_to_try = list(w.source_bots or self.source_bots)
         last_not_found: SourceNotFoundError | None = None
-        for bot_name in self.source_bots:
+        for bot_name in bots_to_try:
             source_entity, _ = await self._get_source_entity(w, bot_name)
             await self._ensure_dm_started(source_entity, worker=w, bot_name=bot_name)
 
@@ -2456,8 +2497,9 @@ class GrabberManager:
     ) -> tuple[Any, Any]:
         """Click inline result inside SOURCE_BOT DM and return (media_message, chat_peer)."""
         w = worker or self._get_default_worker()
-        source_entity, _ = await self._get_source_entity(w, self.source_bot)
-        before_id = await self._ensure_dm_started(source_entity, worker=w, bot_name=self.source_bot)
+        bname = getattr(inline_res, "_grabber_source_bot", None) or w.source_bot or self.source_bot
+        source_entity, _ = await self._get_source_entity(w, bname)
+        before_id = await self._ensure_dm_started(source_entity, worker=w, bot_name=bname)
         if before_id == 0:
             latest_ev_id = max((m.id for m in w.recent_events if m is not None), default=0)
             if latest_ev_id:
@@ -2502,7 +2544,7 @@ class GrabberManager:
         for candidate in (latest_incoming, sent_msg):
             if candidate is None:
                 continue
-            payload = self._extract_start_payload(candidate)
+            payload = self._extract_start_payload(candidate, bot_name=bname)
             if payload:
                 w.update_event.clear()
                 start_msg = await self._call_with_flood_wait(
@@ -2537,7 +2579,7 @@ class GrabberManager:
             if txt:
                 reply_hint = f" Ответ бота: «{txt[:160]}»"
                 break
-        raise RuntimeError(f"Бот @{self.source_bot} не выдал видеофайл.{reply_hint}")
+        raise RuntimeError(f"Бот @{bname} не выдал видеофайл.{reply_hint}")
 
     async def _click_and_wait_update(
         self,
@@ -2958,7 +3000,7 @@ class GrabberManager:
     ) -> dict[str, Any]:
         w = worker or self._get_default_worker()
         if not _has_video_media(first_msg):
-            raise RuntimeError(f"Бот @{self.source_bot} не выдал видеофайл для «{title}».")
+            raise RuntimeError(f"Бот @{w.source_bot or self.source_bot} не выдал видеофайл для «{title}».")
 
         clean_imdb = parse_imdb_id(imdb_id or "")
         msg = first_msg
@@ -3332,7 +3374,7 @@ class GrabberManager:
                 resolved_imdb = await self._resolve_imdb_for_kp(kp_meta)
             if resolved_imdb:
                 logger.info(
-                    f"kp{kp_meta.kp_id} not found in @{self.source_bot}, trying IMDb ID {resolved_imdb}"
+                    f"kp{kp_meta.kp_id} not found in @{w.source_bot or self.source_bot}, trying IMDb ID {resolved_imdb}"
                 )
                 msg, chat_peer = await self._send_source_id_and_get_media(resolved_imdb, worker=w)
             else:
@@ -3570,7 +3612,7 @@ class GrabberManager:
             msg, chat_peer = await self._send_source_id_and_get_media(iid, worker=w)
         except SourceNotFoundError:
             if kp_id_val:
-                logger.info(f"{iid} not found directly in @{self.source_bot}, trying kp{kp_id_val}")
+                logger.info(f"{iid} not found directly in @{w.source_bot or self.source_bot}, trying kp{kp_id_val}")
                 msg, chat_peer = await self._send_kp_id_and_get_media(kp_id_val, worker=w)
             else:
                 raise
@@ -3680,7 +3722,7 @@ class GrabberManager:
 
         if msg is None:
             raise last_err or SourceNotFoundError(
-                f"У @{self.source_bot} не найдено видео для «{title}» "
+                f"У @{w.source_bot or self.source_bot} не найдено видео для «{title}» "
                 f"({clean_imdb or f'без tt ID, tmdb{tmdb_meta.tmdb_id}'})."
             )
 
@@ -4153,9 +4195,10 @@ class GrabberManager:
         self.stop_event.clear()
         workers = self._ready_workers()
         self.current_task = asyncio.create_task(self._run_grab_all(query_text))
+        bots_label = ", ".join(f"@{html.escape(b)}" for b in self.source_bots)
         return True, (
             f"🚀 Запущен массовый инлайн-импорт (до 10 результатов, акк.: <code>{len(workers)}</code>) по запросу "
-            f"<code>{html.escape(query_text)}</code> из @{html.escape(self.source_bot)}."
+            f"<code>{html.escape(query_text)}</code> из {bots_label}."
         )
 
     async def start_grab_top(
@@ -4228,16 +4271,17 @@ class GrabberManager:
         paused: bool,
         context: str = "",
     ) -> tuple[str, list[list]]:
+        target_bot = (err.worker.source_bot if err.worker else "") or self.source_bot
         acc_note = f" (аккаунт <code>{html.escape(err.worker.label)}</code>)" if err.worker else ""
         lines = [
-            f"🛡 <b>Бот @{html.escape(self.source_bot)} требует пройти проверку на бота{acc_note}!</b>",
+            f"🛡 <b>Бот @{html.escape(target_bot)} требует пройти проверку на бота{acc_note}!</b>",
         ]
         if context:
             lines.append(f"🎬 Запрос: <code>{html.escape(context)}</code>")
         if err.text:
             snippet = html.escape(err.text[:600])
             lines.append("")
-            lines.append(f"💬 <b>Сообщение от @{html.escape(self.source_bot)}:</b>")
+            lines.append(f"💬 <b>Сообщение от @{html.escape(target_bot)}:</b>")
             lines.append(f"<blockquote>{snippet}</blockquote>")
 
         buttons: list[list] = []
@@ -4259,13 +4303,13 @@ class GrabberManager:
             lines.append(
                 f"⏸ <b>Аккаунт поставлен на паузу</b> "
                 f"(добавлено: <code>{self.progress.get('processed', 0)}/{self.progress.get('total', 0)}</code>).{parallel_hint}\n"
-                f"Откройте чат с @{html.escape(self.source_bot)} с нужного аккаунта и пройдите проверку.\n"
+                f"Откройте чат с @{html.escape(target_bot)} с нужного аккаунта и пройдите проверку.\n"
                 f"После прохождения этот аккаунт продолжит работу автоматически, либо нажмите кнопку ниже (/resume)."
             )
             buttons.append([Button.inline("✅ Проверка пройдена — продолжить", b"grab_resume")])
         else:
             lines.append(
-                f"Откройте чат с @{html.escape(self.source_bot)} с клиентского аккаунта и пройдите проверку."
+                f"Откройте чат с @{html.escape(target_bot)} с клиентского аккаунта и пройдите проверку."
             )
 
         return "\n".join(lines), buttons
@@ -4280,11 +4324,12 @@ class GrabberManager:
 
     async def _handle_bot_check_pause(self, err: BotCheckRequiredError, *, context: str = "") -> None:
         w = err.worker or self._get_default_worker()
+        target_bot = w.source_bot or self.source_bot
         w.waiting_for_captcha = True
         w.captcha_resume_event.clear()
         self.captcha_resume_event.clear()
-        prev_current = w.current_title or self.progress.get("current", "")
-        w.current_title = f"⏸ проверка @{self.source_bot}"
+        prev_current = w.current_item or self.progress.get("current", "")
+        w.current_item = f"⏸ проверка @{target_bot}"
 
         alert_text, buttons = self._build_bot_check_alert(err, paused=True, context=context)
         await self._notify_admin(alert_text, parse_mode="html", buttons=buttons or None)
@@ -4314,7 +4359,7 @@ class GrabberManager:
 
                 try:
                     if chat_peer is None:
-                        chat_peer, _ = await self._get_source_entity(w)
+                        chat_peer, _ = await self._get_source_entity(w, target_bot)
                     recent = await w.client.get_messages(chat_peer, limit=4)
                     if recent:
                         newest = recent[0]
@@ -4343,10 +4388,11 @@ class GrabberManager:
         finally:
             w.waiting_for_captcha = False
             w.captcha_resume_event.clear()
-            w.current_title = prev_current
+            w.current_item = prev_current
 
         await self._notify_admin(
-            f"✅ <b>Проверка пройдена ({html.escape(w.label)})!</b> Продолжаю импорт (<code>{html.escape(context or prev_current)}</code>)...",
+            f"✅ <b>Проверка пройдена ({html.escape(w.label)} → @{html.escape(target_bot)})!</b> "
+            f"Продолжаю импорт (<code>{html.escape(context or prev_current)}</code>)...",
             parse_mode="html",
         )
 
@@ -4394,7 +4440,8 @@ class GrabberManager:
         active_workers = workers[: max(1, min(len(workers), len(items)))]
 
         async def _worker_loop(w: AccountWorker) -> None:
-            w.current_title = ""
+            w.current_item = ""
+            w.processed = 0
             try:
                 while not self.stop_event.is_set():
                     if target_limit is not None and self.progress.get("processed", 0) >= target_limit:
@@ -4408,7 +4455,7 @@ class GrabberManager:
                     try:
                         hit_source = await process_item_fn(idx, item, w)
                     finally:
-                        w.current_title = ""
+                        w.current_item = ""
                         queue.task_done()
 
                     if self.stop_event.is_set():
@@ -4420,7 +4467,7 @@ class GrabberManager:
             except GrabCancelled:
                 raise
             finally:
-                w.current_title = ""
+                w.current_item = ""
 
         self._in_flight_keys.clear()
         try:
@@ -4476,7 +4523,7 @@ class GrabberManager:
                     self.progress["skipped"] += 1
                     return False
 
-            w.current_title = query_text
+            w.current_item = query_text
             hit_source = False
             try:
                 if await self.is_in_channel(
@@ -4651,6 +4698,7 @@ class GrabberManager:
                                 _add_batch_record(res.get("record"))
                             else:
                                 self.progress["processed"] += 1
+                                w.processed += 1
                                 _add_batch_record(res["record"])
                         break
                     except GrabCancelled:
@@ -4776,7 +4824,7 @@ class GrabberManager:
                         self.progress["skipped"] += 1
                         return False
 
-                w.current_title = item_title
+                w.current_item = item_title
                 try:
                     if await self.is_in_channel(title=item_title):
                         async with self._state_lock:
@@ -4811,6 +4859,7 @@ class GrabberManager:
                                     _add_batch_record(res.get("record"))
                                 else:
                                     self.progress["processed"] += 1
+                                    w.processed += 1
                                     _add_batch_record(res["record"])
                             break
                         except GrabCancelled:
@@ -5013,7 +5062,7 @@ class GrabberManager:
                         self.progress["skipped"] += 1
                         return False
 
-                w.current_title = cur_label
+                w.current_item = cur_label
                 hit_source = False
                 try:
                     if kind == "kp":
@@ -5055,6 +5104,7 @@ class GrabberManager:
                                     self.progress["skipped"] += 1
                                 else:
                                     self.progress["processed"] += 1
+                                    w.processed += 1
                                     self.progress["index"] = self.progress["processed"]
                                     _add_batch_record(res.get("record"))
                             break
@@ -5066,7 +5116,7 @@ class GrabberManager:
                         except SourceNotFoundError:
                             async with self._state_lock:
                                 self.progress["not_found"] += 1
-                            logger.info(f"/grab_top: {cur_label} not found in @{self.source_bot}")
+                            logger.info(f"/grab_top: {cur_label} not found in @{w.source_bot or self.source_bot}")
                             break
                         except Exception as e:
                             async with self._state_lock:
@@ -5095,12 +5145,13 @@ class GrabberManager:
             await self._run_worker_pool(candidates, _process_top_one, target_limit=limit)
 
             await self._send_batch_bundle(batch_records, label=f"/grab_top {preset}")
+            bots_summary = ", ".join(f"@{html.escape(b)}" for b in self.source_bots)
             await self._notify_admin(
                 f"✅ <b>Массовый импорт /grab_top завершён!</b>\n"
                 f"• Источник: <code>{html.escape(source)}</code> · Подборка: <code>{html.escape(preset)}</code>\n"
                 f"• Добавлено: <code>{self.progress['processed']}</code>\n"
                 f"• Пропущено (дубли): <code>{self.progress['skipped']}</code>\n"
-                f"• Нет у @{html.escape(self.source_bot)}: <code>{self.progress['not_found']}</code>\n"
+                f"• Нет у {bots_summary}: <code>{self.progress['not_found']}</code>\n"
                 f"• Ошибок: <code>{self.progress['failed']}</code>\n"
                 f"• Полный архив всех фильмов: /export",
                 parse_mode="html",
