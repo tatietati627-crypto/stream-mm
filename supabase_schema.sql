@@ -94,3 +94,7 @@ alter table public.user_sessions enable row level security;
 revoke all on table public.users from anon, authenticated;
 revoke all on table public.auth_codes from anon, authenticated;
 revoke all on table public.user_sessions from anon, authenticated;
+
+grant usage on schema public to service_role;
+grant all on table public.users, public.auth_codes, public.user_sessions to service_role;
+

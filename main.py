@@ -54,7 +54,7 @@ from omdb import OmdbClient, parse_imdb_id
 from supabase_auth import SESSION_COOKIE_NAME, SESSION_TTL_DAYS, SupabaseAuthManager
 from tmdb import TmdbClient, parse_tmdb_id
 
-load_dotenv()
+load_dotenv(override=True)
 
 # ------------------------------------------------------------------------------
 # Logging Configuration
@@ -7910,6 +7910,15 @@ async def main():
         f"Stream URL formats: {FQDN}/stream/{{message_id}} | "
         f"{FQDN}/stream/{FORUM_ID_PREFIX}{{message_id}} | {FQDN}/stream/kp{{kp_id}}"
     )
+    if auth_manager.is_configured:
+        key_kind = "jwt" if auth_manager._is_jwt_key() else (
+            "sb_secret" if auth_manager.service_role_key.startswith("sb_secret_") else "other"
+        )
+        ok_sb, sb_msg = await auth_manager.check_connection()
+        if ok_sb:
+            logger.info(f"Supabase Auth connected (key_kind={key_kind})")
+        else:
+            logger.error(f"Supabase Auth check failed (key_kind={key_kind}): {sb_msg}")
 
     bootstrap_task = asyncio.create_task(_bootstrap_telegram_clients())
 

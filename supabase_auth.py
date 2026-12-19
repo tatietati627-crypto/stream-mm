@@ -248,15 +248,51 @@ class SupabaseAuthManager:
         return headers
 
     @staticmethod
-    def _describe_sb_error(status: int, data: Any, fallback: str) -> str:
+    def _safe_error_detail(data: Any) -> str:
+        code = ""
+        msg = ""
+        if isinstance(data, dict):
+            code = str(data.get("code") or "").strip()
+            msg = str(data.get("message") or data.get("error_description") or data.get("error") or "").strip()
+        elif isinstance(data, str):
+            msg = data.strip()
+        msg = re.sub(r"\s+", " ", msg)
+        msg = re.sub(r"sb_(?:secret|publishable)_[A-Za-z0-9_\-]+", "sb_***", msg)
+        msg = re.sub(r"eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+", "eyJ***", msg)
+        if len(msg) > 120:
+            msg = msg[:117] + "..."
+        parts = [p for p in (code, msg) if p]
+        return ": ".join(parts)
+
+    def _describe_sb_error(self, status: int, data: Any, fallback: str) -> str:
         raw = str(data or "").lower()
-        if status in (401, 403) or "invalid api key" in raw or "pgrst301" in raw:
-            return "Ошибка доступа к Supabase: проверьте SUPABASE_URL и SUPABASE_SERVICE_ROLE_KEY"
+        detail = self._safe_error_detail(data)
+        detail_suffix = f" — {detail}" if detail else ""
+        if self.service_role_key.startswith("sb_publishable_"):
+            return "Указан публичный ключ sb_publishable_ вместо секретного SUPABASE_SERVICE_ROLE_KEY"
+        if "42501" in raw or "permission denied" in raw:
+            return f"Нет прав доступа в Postgres (42501{detail_suffix}) — выполните обновлённый supabase_schema.sql"
+        if status == 401 or "invalid api key" in raw or "pgrst301" in raw or "pgrst303" in raw:
+            return f"Supabase отклонил ключ доступа (HTTP {status}{detail_suffix}). Проверьте SUPABASE_URL и SUPABASE_SERVICE_ROLE_KEY (или используйте Legacy service_role ключ eyJ...)"
+        if status == 403:
+            return f"Доступ к Supabase запрещён (HTTP 403{detail_suffix}). Проверьте SUPABASE_URL и SUPABASE_SERVICE_ROLE_KEY"
         if status == 404 or "pgrst205" in raw or "42p01" in raw or "does not exist" in raw or "schema cache" in raw:
             return "Таблицы в Supabase ещё не созданы — выполните supabase_schema.sql в SQL Editor"
         if status in (502, 503, 504):
             return "Не удалось связаться с базой данных Supabase"
         return fallback
+
+    async def check_connection(self) -> tuple[bool, str]:
+        if not self.is_configured:
+            return False, "SUPABASE_URL или SUPABASE_SERVICE_ROLE_KEY не заданы"
+        st, data = await self._sb_request(
+            "GET",
+            "users",
+            params={"select": "id", "limit": "1"},
+        )
+        if st == 200:
+            return True, "ok"
+        return False, self._describe_sb_error(st, data, f"HTTP {st}")
 
     async def _sb_request(
         self,
@@ -511,7 +547,7 @@ class SupabaseAuthManager:
         expires_at = _iso_utc(_utc_now() + timedelta(minutes=EMAIL_CODE_TTL_MIN))
 
         # Invalidate previous unused codes for the same email & purpose
-        await self._sb_request(
+        st_patch, patch_data = await self._sb_request(
             "PATCH",
             "auth_codes",
             params={
@@ -521,6 +557,9 @@ class SupabaseAuthManager:
             },
             json_body={"used_at": _iso_utc(_utc_now())},
         )
+        if st_patch in (401, 403, 404):
+            logger.error(f"Failed invalidating prior email auth_codes ({st_patch}): {patch_data}")
+            return 500, {"error": self._describe_sb_error(st_patch, patch_data, "Не удалось создать код подтверждения")}
 
         st, data = await self._sb_request(
             "POST",
@@ -584,7 +623,10 @@ class SupabaseAuthManager:
                 "limit": "1",
             },
         )
-        if st != 200 or not isinstance(rows, list) or not rows:
+        if st != 200:
+            logger.error(f"Failed querying email auth_code ({st}): {rows}")
+            return 500, {"error": self._describe_sb_error(st, rows, "Не удалось проверить код подтверждения")}, None
+        if not isinstance(rows, list) or not rows:
             return 400, {"error": "Код не найден или истёк. Запросите новый."}, None
 
         row = rows[0]
@@ -685,7 +727,7 @@ class SupabaseAuthManager:
         now_iso = _iso_utc(_utc_now())
 
         # Invalidate previous unused TG codes for this user
-        await self._sb_request(
+        st_patch, patch_data = await self._sb_request(
             "PATCH",
             "auth_codes",
             params={
@@ -695,6 +737,9 @@ class SupabaseAuthManager:
             },
             json_body={"used_at": now_iso},
         )
+        if st_patch in (401, 403, 404):
+            logger.error(f"Failed invalidating prior tg auth_codes ({st_patch}): {patch_data}")
+            return False, self._describe_sb_error(st_patch, patch_data, "Ошибка создания кода. Попробуйте ещё раз.")
 
         # Generate unique 6-digit code (retry on extremely rare hash collision)
         for _ in range(5):
@@ -705,6 +750,9 @@ class SupabaseAuthManager:
                 "auth_codes",
                 params={"code_hash": f"eq.{code_hash}", "used_at": "is.null", "limit": "1"},
             )
+            if st_chk in (401, 403, 404):
+                logger.error(f"Failed checking tg_login code ({st_chk}): {existing}")
+                return False, self._describe_sb_error(st_chk, existing, "Ошибка создания кода. Попробуйте ещё раз.")
             if st_chk == 200 and isinstance(existing, list) and existing:
                 continue
             expires_at = _iso_utc(_utc_now() + timedelta(minutes=TG_CODE_TTL_MIN))
@@ -763,7 +811,10 @@ class SupabaseAuthManager:
                 "limit": "1",
             },
         )
-        if st != 200 or not isinstance(rows, list) or not rows:
+        if st != 200:
+            logger.error(f"Failed querying tg_login code ({st}): {rows}")
+            return 500, {"error": self._describe_sb_error(st, rows, "Не удалось проверить код из бота")}, None
+        if not isinstance(rows, list) or not rows:
             return 400, {"error": "Неверный или устаревший код из бота"}, None
 
         row = rows[0]
