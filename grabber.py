@@ -2380,9 +2380,11 @@ class GrabberManager:
     ) -> tuple[Any, Any]:
         """Send kp{id} or tt{id} directly to SOURCE_BOT DM and return (media_message, chat_peer)."""
         w = worker or self._get_default_worker()
-        token = (source_token or "").strip()
-        if not token:
-            raise SourceNotFoundError("Пустой идентификатор источника.")
+        token = (source_token or "").strip().lower()
+        if not re.fullmatch(r"(?:kp\d+|tt\d+)", token):
+            raise SourceNotFoundError(
+                f"Бот-источник поддерживает только ID Kinopoisk (kp...) и IMDb/TMDB (tt...), получено: «{source_token}»."
+            )
 
         last_not_found: SourceNotFoundError | None = None
         for bot_name in self.source_bots:
@@ -3571,11 +3573,7 @@ class GrabberManager:
                 logger.info(f"{iid} not found directly in @{self.source_bot}, trying kp{kp_id_val}")
                 msg, chat_peer = await self._send_kp_id_and_get_media(kp_id_val, worker=w)
             else:
-                search_title = (kp_meta.title if kp_meta and kp_meta.title else "") or (tmdb_meta.title if tmdb_meta and tmdb_meta.title else "")
-                matched = await self._query_inline_filtered(search_title, limit=1, worker=w) if search_title else []
-                if not matched:
-                    raise
-                msg, chat_peer = await self._send_inline_and_get_media(matched[0], worker=w)
+                raise
 
         poster_url = (
             (kp_meta.poster_url if kp_meta and kp_meta.poster_url else "")
@@ -3680,23 +3678,10 @@ class GrabberManager:
             except Exception as kp_err:
                 logger.debug(f"TMDB->KP enrichment failed for '{title}': {kp_err}")
 
-        inline_used: Any = None
-        if msg is None:
-            inline_queries: list[str] = []
-            if tmdb_meta.title:
-                inline_queries.append(tmdb_meta.title)
-            if tmdb_meta.original_title and tmdb_meta.original_title.lower() != (tmdb_meta.title or "").lower():
-                inline_queries.append(tmdb_meta.original_title)
-            for iq in inline_queries:
-                matched = await self._query_inline_filtered(iq, limit=1, worker=w)
-                if matched:
-                    inline_used = matched[0]
-                    msg, chat_peer = await self._send_inline_and_get_media(inline_used, worker=w)
-                    break
-
         if msg is None:
             raise last_err or SourceNotFoundError(
-                f"Не найдено видео у @{self.source_bot} для «{title}» ({clean_imdb or f'tmdb{tmdb_meta.tmdb_id}'})."
+                f"У @{self.source_bot} не найдено видео для «{title}» "
+                f"({clean_imdb or f'без tt ID, tmdb{tmdb_meta.tmdb_id}'})."
             )
 
         poster_url = (
@@ -3705,7 +3690,7 @@ class GrabberManager:
         )
         poster_bytes = await self._download_url_bytes(poster_url) if poster_url else None
         if not poster_url:
-            thumb_bytes, fallback_url = await self._extract_thumb_bytes(inline_used, sent_msg=msg, worker=w)
+            thumb_bytes, fallback_url = await self._extract_thumb_bytes(None, sent_msg=msg, worker=w)
             poster_bytes = thumb_bytes
             poster_url = await self._upload_to_imgbb(thumb_bytes, fallback_url)
 
@@ -4144,11 +4129,10 @@ class GrabberManager:
         else:
             sources: list[str] = []
             if self.kinopoisk and self.kinopoisk.is_configured():
-                sources.append("Kinopoisk")
+                sources.append("Kinopoisk kp")
             if self.tmdb and self.tmdb.is_configured():
-                sources.append("TMDB")
-            sources.append("inline")
-            mode_name = " + ".join(sources)
+                sources.append("TMDB tt")
+            mode_name = " + ".join(sources) if sources else "kp / tt"
 
         self.current_task = asyncio.create_task(self._run_grab_list(titles, force_inline=force_inline))
         bots_label = ", ".join(f"@{html.escape(b)}" for b in self.source_bots)
@@ -4589,25 +4573,31 @@ class GrabberManager:
                                         worker=w,
                                     )
                                 except SourceNotFoundError:
-                                    logger.info(
-                                        f"kp{kp_meta.kp_id} not found in @{self.source_bot}, falling back to inline_query for '{query_text}'"
-                                    )
-                                    matched = await self._query_inline_filtered(query_text, limit=1, worker=w)
-                                    if not matched:
-                                        raise SourceNotFoundError(
-                                            f"Ни по kp{kp_meta.kp_id}, ни через inline-поиск @{self.source_bot} видео не найдено."
+                                    if tmdb_enabled:
+                                        tmdb_meta = await self.tmdb.resolve_for_item(
+                                            kp_id=kp_meta.kp_id,
+                                            title=kp_meta.title or query_text,
+                                            original_title=kp_meta.original_title,
+                                            year=kp_meta.year,
+                                            media_type=kp_meta.category,
                                         )
-                                    res = await self._process_inline_result(
-                                        query_text,
-                                        matched[0],
-                                        kp_meta=kp_meta,
-                                        notify_duplicate=not quiet_progress,
-                                        send_report=False,
-                                        worker=w,
-                                    )
+                                        if tmdb_meta and parse_imdb_id(tmdb_meta.imdb_id or ""):
+                                            res = await self._process_tmdb_media(
+                                                query_text=query_text,
+                                                tmdb_meta=tmdb_meta,
+                                                notify_duplicate=not quiet_progress,
+                                                send_report=False,
+                                                worker=w,
+                                            )
+                                        else:
+                                            raise SourceNotFoundError(
+                                                f"По kp{kp_meta.kp_id} видео у @{self.source_bot} не найдено (tt ID в TMDB не найден)."
+                                            )
+                                    else:
+                                        raise
                             elif tmdb_enabled:
                                 tmdb_meta = await self.tmdb.resolve_for_item(title=query_text)
-                                if tmdb_meta:
+                                if tmdb_meta and (parse_imdb_id(tmdb_meta.imdb_id or "") or kp_enabled):
                                     res = await self._process_tmdb_media(
                                         query_text=query_text,
                                         tmdb_meta=tmdb_meta,
@@ -4616,30 +4606,16 @@ class GrabberManager:
                                         worker=w,
                                     )
                                 else:
-                                    matched = await self._query_inline_filtered(query_text, limit=1, worker=w)
-                                    if not matched:
-                                        raise SourceNotFoundError(f"Не найден результат для «{query_text}».")
-                                    res = await self._process_inline_result(
-                                        query_text,
-                                        matched[0],
-                                        notify_duplicate=not quiet_progress,
-                                        send_report=False,
-                                        worker=w,
+                                    raise SourceNotFoundError(
+                                        f"Не найден kp или tt ID для «{query_text}»."
                                     )
                             else:
-                                matched = await self._query_inline_filtered(query_text, limit=1, worker=w)
-                                if not matched:
-                                    raise SourceNotFoundError(f"Не найден результат для «{query_text}».")
-                                res = await self._process_inline_result(
-                                    query_text,
-                                    matched[0],
-                                    notify_duplicate=not quiet_progress,
-                                    send_report=False,
-                                    worker=w,
+                                raise SourceNotFoundError(
+                                    f"На Кинопоиске не найден kp ID для «{query_text}»."
                                 )
                         elif tmdb_enabled:
                             tmdb_meta = await self.tmdb.resolve_for_item(title=query_text)
-                            if tmdb_meta:
+                            if tmdb_meta and parse_imdb_id(tmdb_meta.imdb_id or ""):
                                 res = await self._process_tmdb_media(
                                     query_text=query_text,
                                     tmdb_meta=tmdb_meta,
@@ -4648,17 +4624,10 @@ class GrabberManager:
                                     worker=w,
                                 )
                             else:
-                                matched = await self._query_inline_filtered(query_text, limit=1, worker=w)
-                                if not matched:
-                                    raise SourceNotFoundError(f"Не найден результат для «{query_text}».")
-                                res = await self._process_inline_result(
-                                    query_text,
-                                    matched[0],
-                                    notify_duplicate=not quiet_progress,
-                                    send_report=False,
-                                    worker=w,
+                                raise SourceNotFoundError(
+                                    f"Не найден IMDb ID (tt...) в TMDB для «{query_text}»."
                                 )
-                        else:
+                        elif force_inline:
                             matched = await self._query_inline_filtered(query_text, limit=1, worker=w)
                             if not matched:
                                 raise SourceNotFoundError(
@@ -4670,6 +4639,10 @@ class GrabberManager:
                                 notify_duplicate=not quiet_progress,
                                 send_report=False,
                                 worker=w,
+                            )
+                        else:
+                            raise SourceNotFoundError(
+                                f"Для «{query_text}» нужен kp... или tt... ID (или ключ KINOPOISK_API_KEY / TMDB_API_KEY)."
                             )
 
                         async with self._state_lock:

@@ -863,8 +863,8 @@ class TmdbClient:
 
         candidates: list[tuple[str, int]] = []
         seen_keys: set[tuple[str, int]] = set()
-        # Fetch enough candidates to account for missing IMDb/skip_ids
-        candidate_target = min(limit + 80, 1200)
+        # Fetch enough candidates to account for missing tt... IMDb IDs and skip_ids
+        candidate_target = min(limit + max(80, limit // 3), 1200)
 
         for path, fixed_type, extra_params in sources:
             if len(candidates) >= candidate_target:
@@ -933,7 +933,10 @@ class TmdbClient:
         for item in detailed:
             if not isinstance(item, TmdbMedia):
                 continue
-            if item.imdb_id and item.imdb_id.lower() in skip_imdb:
+            clean_iid = str(item.imdb_id or "").strip().lower()
+            if not re.fullmatch(r"tt\d+", clean_iid):
+                continue
+            if clean_iid in skip_imdb:
                 continue
             collected.append(item)
             if len(collected) >= limit:
