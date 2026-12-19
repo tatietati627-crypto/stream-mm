@@ -1935,31 +1935,31 @@
     }
 
     :root {
-      --nav-dock-bg: linear-gradient(180deg, rgba(48, 48, 54, 0.78) 0%, rgba(28, 28, 32, 0.84) 100%);
+      --nav-dock-bg: rgba(44, 44, 48, 0.56);
       --nav-dock-border: rgba(255, 255, 255, 0.14);
-      --nav-dock-shadow: 0 14px 36px rgba(0, 0, 0, 0.50), 0 2px 10px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.11);
-      --nav-pill-bg: linear-gradient(180deg, rgba(116, 114, 126, 0.44) 0%, rgba(84, 82, 94, 0.36) 100%);
-      --nav-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 10px rgba(0, 0, 0, 0.22);
+      --nav-dock-shadow: none;
+      --nav-pill-bg: rgba(255, 255, 255, 0.11);
+      --nav-pill-shadow: none;
       --nav-inactive-color: rgba(247, 247, 250, 0.96);
       --nav-active-color: #ee5087;
     }
 
     :root[data-theme="light"] {
-      --nav-dock-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(238, 240, 246, 0.86) 100%);
+      --nav-dock-bg: rgba(244, 244, 247, 0.62);
       --nav-dock-border: rgba(15, 23, 42, 0.10);
-      --nav-dock-shadow: 0 12px 32px rgba(15, 23, 42, 0.14), 0 2px 8px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.94);
+      --nav-dock-shadow: none;
       --nav-pill-bg: rgba(15, 23, 42, 0.08);
-      --nav-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 1px 4px rgba(15, 23, 42, 0.06);
+      --nav-pill-shadow: none;
       --nav-inactive-color: rgba(20, 22, 28, 0.86);
       --nav-active-color: #d63663;
     }
 
     :root[data-theme="dark"] {
-      --nav-dock-bg: linear-gradient(180deg, rgba(48, 48, 54, 0.78) 0%, rgba(28, 28, 32, 0.84) 100%);
+      --nav-dock-bg: rgba(44, 44, 48, 0.56);
       --nav-dock-border: rgba(255, 255, 255, 0.14);
-      --nav-dock-shadow: 0 14px 36px rgba(0, 0, 0, 0.50), 0 2px 10px rgba(0, 0, 0, 0.30), inset 0 1px 0 rgba(255, 255, 255, 0.11);
-      --nav-pill-bg: linear-gradient(180deg, rgba(116, 114, 126, 0.44) 0%, rgba(84, 82, 94, 0.36) 100%);
-      --nav-pill-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 2px 10px rgba(0, 0, 0, 0.22);
+      --nav-dock-shadow: none;
+      --nav-pill-bg: rgba(255, 255, 255, 0.11);
+      --nav-pill-shadow: none;
       --nav-inactive-color: rgba(247, 247, 250, 0.96);
       --nav-active-color: #ee5087;
     }
@@ -1993,12 +1993,21 @@
       background: var(--nav-dock-bg);
       border: 1px solid var(--nav-dock-border);
       box-shadow: var(--nav-dock-shadow);
-      backdrop-filter: blur(28px) saturate(165%);
-      -webkit-backdrop-filter: blur(28px) saturate(165%);
+      backdrop-filter: blur(36px) saturate(145%);
+      -webkit-backdrop-filter: blur(36px) saturate(145%);
       touch-action: pan-y;
       user-select: none;
       -webkit-user-select: none;
       overflow: hidden;
+    }
+
+    @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+      .bottom-nav-inner {
+        background: rgba(34, 34, 38, 0.92);
+      }
+      :root[data-theme="light"] .bottom-nav-inner {
+        background: rgba(244, 244, 247, 0.94);
+      }
     }
 
     .nav-indicator {
