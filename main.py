@@ -111,7 +111,7 @@ BOT_CAPTCHA_ENABLED = os.getenv("BOT_CAPTCHA_ENABLED", "true").strip().lower() n
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 RESEND_API_KEY = os.getenv("RESEND_API_KEY", "").strip()
-RESEND_FROM = os.getenv("RESEND_FROM", "Kino+ <noreply@ikino.plus>").strip()
+RESEND_FROM = os.getenv("RESEND_FROM", "Kino+ <code@ikino.plus>").strip() or "Kino+ <code@ikino.plus>"
 AUTH_CODE_SECRET = os.getenv("AUTH_CODE_SECRET", "").strip()
 
 auth_manager = SupabaseAuthManager(

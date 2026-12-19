@@ -193,7 +193,7 @@ class SupabaseAuthManager:
         self.supabase_url = str(supabase_url or "").strip().strip('"').strip("'").rstrip("/")
         self.service_role_key = str(service_role_key or "").strip().strip('"').strip("'")
         self.resend_api_key = str(resend_api_key or "").strip().strip('"').strip("'")
-        self.resend_from = str(resend_from or "").strip().strip('"').strip("'") or "Kino+ <onboarding@resend.dev>"
+        self.resend_from = str(resend_from or "").strip().strip('"').strip("'") or "Kino+ <code@ikino.plus>"
         self.site_name = site_name
 
         secret_seed = str(auth_secret or "").strip()
