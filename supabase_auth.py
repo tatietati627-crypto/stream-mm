@@ -229,16 +229,34 @@ class SupabaseAuthManager:
         msg = f"{namespace}:{value}".encode("utf-8")
         return hmac.new(self._hmac_key, msg, hashlib.sha256).hexdigest()
 
+    def _is_jwt_key(self) -> bool:
+        return self.service_role_key.count(".") == 2 and self.service_role_key.startswith("eyJ")
+
     def _sb_headers(self, *, prefer: str | None = None) -> dict[str, str]:
         headers = {
             "apikey": self.service_role_key,
-            "Authorization": f"Bearer {self.service_role_key}",
             "Content-Type": "application/json",
             "Accept": "application/json",
+            "User-Agent": "KinoPlus-Server/1.0",
         }
+        # Legacy JWT service_role keys require Authorization: Bearer;
+        # New Supabase sb_secret_ keys are opaque (non-JWT) and fail 401 if sent as Bearer JWT.
+        if self._is_jwt_key():
+            headers["Authorization"] = f"Bearer {self.service_role_key}"
         if prefer:
             headers["Prefer"] = prefer
         return headers
+
+    @staticmethod
+    def _describe_sb_error(status: int, data: Any, fallback: str) -> str:
+        raw = str(data or "").lower()
+        if status in (401, 403) or "invalid api key" in raw or "pgrst301" in raw:
+            return "Ошибка доступа к Supabase: проверьте SUPABASE_URL и SUPABASE_SERVICE_ROLE_KEY"
+        if status == 404 or "pgrst205" in raw or "42p01" in raw or "does not exist" in raw or "schema cache" in raw:
+            return "Таблицы в Supabase ещё не созданы — выполните supabase_schema.sql в SQL Editor"
+        if status in (502, 503, 504):
+            return "Не удалось связаться с базой данных Supabase"
+        return fallback
 
     async def _sb_request(
         self,
@@ -253,26 +271,32 @@ class SupabaseAuthManager:
             return 503, {"message": "Supabase не настроен"}
         url = f"{self.supabase_url}/rest/v1/{table}"
         session = await self._http()
-        try:
-            async with session.request(
-                method,
-                url,
-                params=params,
-                json=json_body,
-                headers=self._sb_headers(prefer=prefer),
-            ) as resp:
-                text = await resp.text()
-                data: Any = None
-                if text:
-                    try:
-                        import json as _json
-                        data = _json.loads(text)
-                    except Exception:
-                        data = text
-                return resp.status, data
-        except Exception as exc:
-            logger.error(f"Supabase {method} {table} failed: {exc}")
-            return 502, {"message": "Ошибка соединения с базой данных"}
+        for attempt in range(2):
+            try:
+                async with session.request(
+                    method,
+                    url,
+                    params=params,
+                    json=json_body,
+                    headers=self._sb_headers(prefer=prefer),
+                ) as resp:
+                    text = await resp.text()
+                    data: Any = None
+                    if text:
+                        try:
+                            import json as _json
+                            data = _json.loads(text)
+                        except Exception:
+                            data = text
+                    if resp.status == 401 and attempt == 0 and "pgrst303" in str(data or "").lower():
+                        import asyncio as _asyncio
+                        await _asyncio.sleep(0.25)
+                        continue
+                    return resp.status, data
+            except Exception as exc:
+                logger.error(f"Supabase {method} {table} failed: {exc}")
+                return 502, {"message": "Ошибка соединения с базой данных"}
+        return 502, {"message": "Ошибка соединения с базой данных"}
 
     def serialize_user(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
         if not row or not isinstance(row, dict):
@@ -512,7 +536,7 @@ class SupabaseAuthManager:
         )
         if st not in (200, 201, 204):
             logger.error(f"Failed saving email auth_code ({st}): {data}")
-            return 500, {"error": "Не удалось создать код подтверждения"}
+            return 500, {"error": self._describe_sb_error(st, data, "Не удалось создать код подтверждения")}
 
         sent, err = await self._send_resend_email(email, code, purpose)
         if not sent:
@@ -700,7 +724,7 @@ class SupabaseAuthManager:
             if st in (200, 201, 204):
                 return True, code
             logger.error(f"Failed creating tg_login code ({st}): {data}")
-            return False, "Ошибка создания кода. Попробуйте ещё раз."
+            return False, self._describe_sb_error(st, data, "Ошибка создания кода. Попробуйте ещё раз.")
 
         return False, "Не удалось сгенерировать уникальный код. Попробуйте снова."
 
