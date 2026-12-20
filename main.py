@@ -4412,6 +4412,13 @@ async def handle_callbacks(event):
         await _handle_edit_callback(event, data)
         return
 
+    if data.startswith("lbdel:"):
+        if event.sender_id != ADMIN_ID:
+            await event.answer("Доступно только владельцу.", alert=True)
+            return
+        await _handle_lbdel_callback(event, data)
+        return
+
 @bot.on(events.NewMessage(pattern=r"^/start(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_start(event):
     """Welcome handler + anti-bot verification + deep-link video delivery."""
@@ -4475,6 +4482,7 @@ async def handle_start(event):
         "• `/grab_inline` + список — классический импорт только через inline-режим\n"
         "• `/grab_all <запрос>` — импорт до 10 подходящих фильмов по запросу\n"
         "• `/grab_ladybug` — скачать все 7 сезонов «Леди Баг и Супер-Кот» из каналов (даже если уже есть)\n"
+        "• `/del_ladybug` — в один клик удалить все серии или отдельные сезоны «Леди Баг»\n"
         "• `/grab_channels` — загрузить сезоны сериала из списка Telegram-каналов (по одному каналу на сезон)\n"
         "• `/grab_status` — текущий статус массового импорта\n"
         "• `/resume` — продолжить импорт после прохождения проверки на бота\n"
@@ -5477,7 +5485,7 @@ async def _edit_single_storage_entry(
     return True, new_title_val
 
 
-async def _delete_storage_entries(targets: list[tuple[str, int]]) -> tuple[int, int]:
+async def _delete_storage_entries_detailed(targets: list[tuple[str, int]]) -> tuple[int, int, str]:
     by_storage: dict[str, list[int]] = {"bin": [], "forum": []}
     dead_keys: set[str] = set()
     webhook_items: list[tuple[int | None, str, str]] = []
@@ -5490,7 +5498,20 @@ async def _delete_storage_entries(targets: list[tuple[str, int]]) -> tuple[int, 
         kp_val = int(entry["kp_id"]) if (entry.get("kp_id") and str(entry["kp_id"]).isdigit()) else None
         webhook_items.append((kp_val, build_code_id(st, mid), build_stream_token(st, mid)))
 
+    def _affected_count(res: Any, expected: int) -> int:
+        if not res:
+            return 0
+        if not isinstance(res, (list, tuple)):
+            res = [res]
+        pts_sum = 0
+        for r in res:
+            pts = getattr(r, "pts_count", None)
+            if pts is not None:
+                pts_sum += int(pts)
+        return pts_sum if pts_sum > 0 else 0
+
     deleted_tg = 0
+    last_err = ""
     for st, ids in by_storage.items():
         if not ids:
             continue
@@ -5500,18 +5521,51 @@ async def _delete_storage_entries(targets: list[tuple[str, int]]) -> tuple[int, 
         uniq_ids = sorted(set(ids))
         for i in range(0, len(uniq_ids), 100):
             chunk = uniq_ids[i : i + 100]
+            chunk_deleted = 0
+            bot_err = ""
             try:
-                await bot.delete_messages(target_chat, chunk)
-                deleted_tg += len(chunk)
+                res = await bot.delete_messages(target_chat, chunk)
+                pts = _affected_count(res, len(chunk))
+                if pts > 0:
+                    chunk_deleted = min(pts, len(chunk))
+                else:
+                    bot_err = "bot не удалил сообщения (нет прав)"
             except FloodWaitError as fw:
                 await asyncio.sleep(fw.seconds + 1)
                 try:
-                    await bot.delete_messages(target_chat, chunk)
-                    deleted_tg += len(chunk)
+                    res = await bot.delete_messages(target_chat, chunk)
+                    pts = _affected_count(res, len(chunk))
+                    if pts > 0:
+                        chunk_deleted = min(pts, len(chunk))
+                    else:
+                        bot_err = "bot не удалил сообщения (нет прав)"
                 except Exception as e2:
+                    bot_err = str(e2)
                     logger.warning(f"Failed deleting {st} chunk after floodwait: {e2}")
             except Exception as e:
+                bot_err = str(e)
                 logger.warning(f"Failed deleting {st} messages {chunk[:5]}: {e}")
+
+            if chunk_deleted == 0 and user_client is not None:
+                try:
+                    if not user_client.is_connected():
+                        await asyncio.wait_for(user_client.connect(), timeout=15.0)
+                    if await asyncio.wait_for(user_client.is_user_authorized(), timeout=10.0):
+                        u_res = await user_client.delete_messages(target_chat, chunk)
+                        u_pts = _affected_count(u_res, len(chunk))
+                        if u_pts > 0:
+                            chunk_deleted = min(u_pts, len(chunk))
+                        else:
+                            last_err = f"bot: {bot_err} | user: не удалось удалить"
+                    else:
+                        last_err = f"bot: {bot_err} | user_client не авторизован"
+                except Exception as u_err:
+                    logger.warning(f"user_client delete_messages fallback failed for {st}: {u_err}")
+                    last_err = f"bot: {bot_err} | user: {u_err}"
+            elif chunk_deleted == 0 and bot_err:
+                last_err = bot_err
+
+            deleted_tg += chunk_deleted
 
     removed_cat = 0
     disabled_changed = False
@@ -5546,6 +5600,11 @@ async def _delete_storage_entries(targets: list[tuple[str, int]]) -> tuple[int, 
                     }
                 )
             )
+    return deleted_tg, removed_cat, last_err
+
+
+async def _delete_storage_entries(targets: list[tuple[str, int]]) -> tuple[int, int]:
+    deleted_tg, removed_cat, _ = await _delete_storage_entries_detailed(targets)
     return deleted_tg, removed_cat
 
 
@@ -6262,6 +6321,205 @@ async def handle_delete_command(event):
 
     matches = _search_catalog_entries_for_admin(arg)
     await _send_edit_picker(event.chat_id, matches, delete_mode=True)
+
+
+_LADYBUG_MATCH_TOKENS = (
+    "леди баг",
+    "ледибаг",
+    "ladybug",
+    "miraculous",
+    "чудесная божья коровка",
+)
+
+
+def _is_ladybug_text(text: str) -> bool:
+    low = re.sub(r"\s+", " ", (text or "").strip().lower())
+    return any(tok in low for tok in _LADYBUG_MATCH_TOKENS)
+
+
+def _find_ladybug_entries_by_season() -> dict[int, list[tuple[str, int, dict]]]:
+    """Group all Ladybug catalog entries by season number (0 = season not detected)."""
+    by_season: dict[int, list[tuple[str, int, dict]]] = {}
+    for s_key, entry in list(CATALOG.items()):
+        if not isinstance(entry, dict):
+            continue
+        title = str(entry.get("title") or "")
+        if not _is_ladybug_text(title):
+            continue
+        st, mid = parse_storage_key(s_key)
+        s_num, _ = _parse_se_from_text(title, allow_nxnn=True)
+        bucket = int(s_num) if (s_num and int(s_num) > 0) else 0
+        by_season.setdefault(bucket, []).append((st, mid, entry))
+    return by_season
+
+
+def _format_lbdel_ui(prefix: str = "") -> tuple[str, list[list]]:
+    by_season = _find_ladybug_entries_by_season()
+    total = sum(len(v) for v in by_season.values())
+    if total == 0:
+        text = (
+            (prefix + "\n\n" if prefix else "")
+            + "🗑 <b>Удаление «Леди Баг и Супер-Кот»</b>\n\n"
+            + "<i>В каталоге сейчас нет ни одной серии «Леди Баг».</i>"
+        )
+        btns = [
+            [Button.inline("🔄 Просканировать хранилище", b"lbdel:sync")],
+            [Button.inline("✖️ Закрыть", b"lbdel:close")],
+        ]
+        return text, btns
+
+    season_keys = sorted(k for k in by_season.keys() if k > 0)
+    if 0 in by_season:
+        season_keys.append(0)
+
+    lines = []
+    if prefix:
+        lines.append(prefix)
+        lines.append("")
+    lines.append("🗑 <b>Удаление «Леди Баг и Супер-Кот»</b>")
+    lines.append(f"Всего найдено серий: <code>{total}</code>\n")
+    for sk in season_keys:
+        lbl = f"{sk} сезон" if sk > 0 else "Без номера сезона"
+        lines.append(f"• {lbl}: <code>{len(by_season[sk])}</code> сер.")
+    lines.append("\n<i>Нажатие сразу удаляет выбранный сезон или все серии из Telegram, каталога и сайта (без лишних подтверждений).</i>")
+
+    buttons: list[list] = [
+        [Button.inline(f"🗑 Удалить ВСЁ ({total} сер.)", b"lbdel:all")]
+    ]
+    row: list = []
+    for sk in season_keys:
+        cnt = len(by_season[sk])
+        lbl = f"🗑 {sk} сезон ({cnt})" if sk > 0 else f"🗑 Другое ({cnt})"
+        row.append(Button.inline(lbl, f"lbdel:s:{sk}".encode("utf-8")))
+        if len(row) == 2:
+            buttons.append(row)
+            row = []
+    if row:
+        buttons.append(row)
+    buttons.append([Button.inline("✖️ Закрыть", b"lbdel:close")])
+    return "\n".join(lines), buttons
+
+
+async def _handle_lbdel_callback(event, data: str) -> None:
+    if data == "lbdel:close":
+        await event.answer("Закрыто")
+        try:
+            await event.delete()
+        except Exception:
+            await event.edit("Закрыто.", buttons=None)
+        return
+
+    if data == "lbdel:menu":
+        await event.answer()
+        txt, btns = _format_lbdel_ui()
+        await event.respond(txt, parse_mode="html", buttons=btns)
+        return
+
+    if data == "lbdel:sync":
+        await event.answer("Сканирую хранилище...")
+        await event.edit("🔄 <i>Сканирую BIN_CHANNEL и FORUM_GROUP...</i>", parse_mode="html", buttons=None)
+        await sync_catalog_from_channel()
+        txt, btns = _format_lbdel_ui("✅ <b>Сканирование завершено.</b>")
+        await event.edit(txt, parse_mode="html", buttons=btns)
+        return
+
+    by_season = _find_ladybug_entries_by_season()
+    if data == "lbdel:all":
+        all_items = [item for items in by_season.values() for item in items]
+        if not all_items:
+            await event.answer("Уже пусто", alert=False)
+            txt, btns = _format_lbdel_ui("ℹ️ <b>Серий «Леди Баг» уже нет в каталоге.</b>")
+            await event.edit(txt, parse_mode="html", buttons=btns)
+            return
+
+        await event.answer(f"Удаляю {len(all_items)} серий...")
+        await event.edit(
+            f"⏳ <i>Удаляю все серии и сезоны «Леди Баг» ({len(all_items)} шт.)...</i>",
+            parse_mode="html",
+            buttons=None,
+        )
+        g_keys = {_get_group_key_for_entry(e, make_storage_key(st, mid)) for st, mid, e in all_items}
+        targets = [(st, mid) for st, mid, _ in all_items]
+        del_tg, rem_cat, last_err = await _delete_storage_entries_detailed(targets)
+
+        extras_removed = 0
+        for gk in list(TITLE_EXTRAS.keys()):
+            ext = TITLE_EXTRAS.get(gk) or {}
+            if gk in g_keys or _is_ladybug_text(gk) or _is_ladybug_text(str(ext.get("title") or "")):
+                old_ext = TITLE_EXTRAS.pop(gk, None)
+                extras_removed += 1
+                await _delete_title_extra_from_telegram(gk, old_ext)
+        if extras_removed:
+            save_title_extras(TITLE_EXTRAS)
+
+        lines = [
+            "✅ <b>Все серии и сезоны «Леди Баг» удалены!</b>",
+            f"• Из Telegram: <code>{del_tg}</code>",
+            f"• Из каталога: <code>{rem_cat}</code>",
+        ]
+        if extras_removed:
+            lines.append(f"• Записей сотрудничества/обсуждений удалено: <code>{extras_removed}</code>")
+        if last_err:
+            lines.append(f"⚠️ Ошибка удаления части сообщений в Telegram: <code>{html.escape(last_err[:220])}</code>")
+        await event.edit(
+            "\n".join(lines),
+            parse_mode="html",
+            buttons=[[Button.inline("✖️ Закрыть", b"lbdel:close")]],
+        )
+        return
+
+    s_m = re.match(r"^lbdel:s:(\d+)$", data)
+    if s_m:
+        sk = int(s_m.group(1))
+        items = by_season.get(sk) or []
+        lbl = f"{sk} сезон" if sk > 0 else "Без номера сезона"
+        if not items:
+            await event.answer("Этот сезон уже пуст", alert=False)
+            txt, btns = _format_lbdel_ui(f"ℹ️ <b>{lbl}</b> уже удалён.")
+            await event.edit(txt, parse_mode="html", buttons=btns)
+            return
+
+        await event.answer(f"Удаляю {lbl} ({len(items)} сер.)...")
+        await event.edit(
+            f"⏳ <i>Удаляю {lbl} «Леди Баг» ({len(items)} шт.)...</i>",
+            parse_mode="html",
+            buttons=None,
+        )
+        g_keys = {_get_group_key_for_entry(e, make_storage_key(st, mid)) for st, mid, e in items}
+        targets = [(st, mid) for st, mid, _ in items]
+        del_tg, rem_cat, last_err = await _delete_storage_entries_detailed(targets)
+
+        # If no Ladybug episodes remain at all, clean up title extras too.
+        extras_removed = 0
+        if not _find_ladybug_entries_by_season():
+            for gk in list(TITLE_EXTRAS.keys()):
+                ext = TITLE_EXTRAS.get(gk) or {}
+                if gk in g_keys or _is_ladybug_text(gk) or _is_ladybug_text(str(ext.get("title") or "")):
+                    old_ext = TITLE_EXTRAS.pop(gk, None)
+                    extras_removed += 1
+                    await _delete_title_extra_from_telegram(gk, old_ext)
+            if extras_removed:
+                save_title_extras(TITLE_EXTRAS)
+
+        prefix_lines = [
+            f"✅ <b>Удалён {lbl} «Леди Баг»</b> (Telegram: <code>{del_tg}</code>, каталог: <code>{rem_cat}</code>)"
+        ]
+        if extras_removed:
+            prefix_lines.append(f"• Записей сотрудничества/обсуждений очищено: <code>{extras_removed}</code>")
+        if last_err:
+            prefix_lines.append(f"⚠️ Ошибка Telegram: <code>{html.escape(last_err[:200])}</code>")
+        txt, btns = _format_lbdel_ui("\n".join(prefix_lines))
+        await event.edit(txt, parse_mode="html", buttons=btns)
+        return
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:del_ladybug|delete_ladybug|clear_ladybug|del_lb)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_del_ladybug_command(event):
+    """One-click panel to delete individual seasons or all Ladybug episodes from Telegram and catalog."""
+    if not is_owner(event):
+        return
+    txt, btns = _format_lbdel_ui()
+    await event.respond(txt, parse_mode="html", buttons=btns)
 
 
 async def fix_seasons_in_channel(filter_text: str = "") -> dict:
@@ -8020,8 +8278,13 @@ def _format_chgrab_draft_ui(draft: dict[str, Any]) -> tuple[str, list[list[Any]]
             Button.inline("🎞 KP ID", b"chgrab:set:kp"),
             Button.inline("🖼 Постер", b"chgrab:set:poster"),
         ],
-        [Button.inline("✖️ Отмена", b"chgrab:cancel")],
     ]
+    if _is_ladybug_text(title):
+        lb_existing = _find_ladybug_entries_by_season()
+        lb_total = sum(len(v) for v in lb_existing.values())
+        if lb_total > 0:
+            buttons.append([Button.inline(f"🗑 Удалить серии/сезоны Леди Баг ({lb_total})", b"lbdel:menu")])
+    buttons.append([Button.inline("✖️ Отмена", b"chgrab:cancel")])
     return text, buttons
 
 
