@@ -730,6 +730,224 @@ def _resolve_entry_extras(entry: dict[str, Any], s_key: str = "") -> tuple[dict[
     return (ep_collab or title_collab), (ep_disc or title_disc)
 
 
+# ------------------------------------------------------------------------------
+# Persistent Telegram Forum Storage for Title Extras (survives Railway restarts)
+# ------------------------------------------------------------------------------
+_EXTRA_META_MARKER = "EXTRA_META"
+_EXTRA_META_KEY_RE = re.compile(r"🔑\s*Ключ:\s*(\S+)", re.IGNORECASE)
+_EXTRA_META_TITLE_RE = re.compile(r"🎬\s*Название:\s*(.+)", re.IGNORECASE)
+_EXTRA_META_CUSTOM_RE = re.compile(r"📝\s*Своё название:\s*(.+)", re.IGNORECASE)
+
+
+def _title_extra_has_payload(ext: dict[str, Any] | None) -> bool:
+    if not isinstance(ext, dict):
+        return False
+    return bool(
+        str(ext.get("collab_text") or "").strip()
+        or str(ext.get("collab_url") or "").strip()
+        or str(ext.get("discussion_url") or "").strip()
+        or str(ext.get("custom_title") or "").strip()
+    )
+
+
+def _format_title_extra_tg_msg(
+    g_key: str,
+    ext: dict[str, Any],
+    *,
+    display_title: str = "",
+    kp_id: int | None = None,
+    imdb_id: str | None = None,
+) -> str:
+    title_val = (display_title or str(ext.get("title") or "") or str(ext.get("custom_title") or "")).strip()
+    custom_val = str(ext.get("custom_title") or "").strip()
+    kp_val = int(kp_id) if kp_id else (int(ext["kp_id"]) if (ext.get("kp_id") and str(ext["kp_id"]).isdigit()) else None)
+    imdb_val = parse_imdb_id(imdb_id) or parse_imdb_id(ext.get("imdb_id"))
+
+    lines = [
+        f"⚙️ <b>{_EXTRA_META_MARKER}</b>",
+        f"🔑 <b>Ключ:</b> <code>{html.escape(g_key)}</code>",
+    ]
+    if title_val:
+        lines.append(f"🎬 <b>Название:</b> {html.escape(title_val)}")
+    if custom_val:
+        lines.append(f"📝 <b>Своё название:</b> {html.escape(custom_val)}")
+    if kp_val:
+        lines.append(f"🎞 <b>KP:</b> <code>kp{kp_val}</code>")
+    if imdb_val:
+        lines.append(f"🎬 <b>IMDb:</b> <code>{html.escape(imdb_val)}</code>")
+    collab_val = _format_collab_caption_value(str(ext.get("collab_text") or ""), str(ext.get("collab_url") or ""))
+    if collab_val:
+        lines.append(f"🤝 <b>Сотрудничество:</b> {html.escape(collab_val)}")
+    disc_val = _format_discussion_caption_value(str(ext.get("discussion_label") or ""), str(ext.get("discussion_url") or ""))
+    if disc_val:
+        lines.append(f"💬 <b>Обсуждение:</b> {html.escape(disc_val)}")
+    return "\n".join(lines)
+
+
+def _parse_title_extra_tg_msg(raw_text: str) -> tuple[str, dict[str, Any]] | None:
+    txt = (raw_text or "").strip()
+    if not txt or _EXTRA_META_MARKER not in txt:
+        return None
+    km = _EXTRA_META_KEY_RE.search(txt)
+    if not km:
+        return None
+    g_key = km.group(1).strip()
+    if not g_key:
+        return None
+    ext: dict[str, Any] = {}
+    tm = _EXTRA_META_TITLE_RE.search(txt)
+    if tm:
+        ext["title"] = tm.group(1).strip()
+    cm = _EXTRA_META_CUSTOM_RE.search(txt)
+    if cm:
+        ext["custom_title"] = cm.group(1).strip()
+    kp_m = KP_TEXT_RE.search(txt)
+    if kp_m:
+        ext["kp_id"] = int(kp_m.group(1))
+    imdb_m = IMDB_TEXT_RE.search(txt)
+    if imdb_m:
+        imdb_v = parse_imdb_id(imdb_m.group(1))
+        if imdb_v:
+            ext["imdb_id"] = imdb_v
+    col_m = COLLAB_TEXT_RE.search(txt)
+    if col_m:
+        c_text, c_url = _parse_collab_value(col_m.group(1))
+        if c_text:
+            ext["collab_text"] = c_text
+        if c_url:
+            ext["collab_url"] = c_url
+    disc_m = DISCUSSION_TEXT_RE.search(txt)
+    if disc_m:
+        d_label, d_url = _parse_discussion_value(disc_m.group(1))
+        if d_url:
+            ext["discussion_label"] = d_label or "Обсуждение"
+            ext["discussion_url"] = d_url
+    if not _title_extra_has_payload(ext):
+        return None
+    return g_key, ext
+
+
+def _maybe_recover_title_extra_from_msg(storage: str, msg: Any, target_dict: dict[str, dict[str, Any]]) -> bool:
+    raw_txt = (getattr(msg, "raw_text", None) or "").strip()
+    if not raw_txt or _EXTRA_META_MARKER not in raw_txt:
+        return False
+    parsed = _parse_title_extra_tg_msg(raw_txt)
+    if not parsed:
+        return False
+    g_key, ext = parsed
+    msg_dt = getattr(msg, "edit_date", None) or getattr(msg, "date", None)
+    ts = msg_dt.timestamp() if msg_dt is not None else 0.0
+    prev = target_dict.get(g_key)
+    if prev and float(prev.get("_ts") or 0.0) > ts:
+        return True
+    ext["meta_msg_id"] = int(msg.id)
+    ext["meta_storage"] = storage
+    ext["_ts"] = ts
+    target_dict[g_key] = ext
+    return True
+
+
+async def _delete_title_extra_from_telegram(g_key: str, ext: dict[str, Any] | None) -> None:
+    if not isinstance(ext, dict):
+        return
+    m_id = ext.get("meta_msg_id")
+    m_st = str(ext.get("meta_storage") or ("forum" if FORUM_GROUP else "bin"))
+    if not m_id:
+        return
+    target_chat = FORUM_GROUP if (m_st == "forum" and FORUM_GROUP) else BIN_CHANNEL
+    try:
+        await bot.delete_messages(target_chat, [int(m_id)])
+    except Exception as e:
+        logger.warning(f"Could not delete EXTRA_META message {m_st}:{m_id} ({g_key}): {e}")
+
+
+async def _persist_title_extra_to_telegram(
+    g_key: str,
+    *,
+    display_title: str = "",
+    kp_id: int | None = None,
+    imdb_id: str | None = None,
+) -> bool:
+    """Save, edit, or delete a title's collaboration/discussion record inside the dedicated Telegram forum topic."""
+    ext = TITLE_EXTRAS.get(g_key)
+    if not _title_extra_has_payload(ext):
+        if ext:
+            await _delete_title_extra_from_telegram(g_key, ext)
+            TITLE_EXTRAS.pop(g_key, None)
+            save_title_extras(TITLE_EXTRAS)
+        return True
+
+    assert isinstance(ext, dict)
+    if display_title and not ext.get("title"):
+        ext["title"] = display_title.strip()
+    if kp_id:
+        ext["kp_id"] = int(kp_id)
+    clean_imdb = parse_imdb_id(imdb_id)
+    if clean_imdb:
+        ext["imdb_id"] = clean_imdb
+
+    target_storage = "forum" if FORUM_GROUP else "bin"
+    target_chat = FORUM_GROUP if FORUM_GROUP else BIN_CHANNEL
+    text_html = _format_title_extra_tg_msg(
+        g_key,
+        ext,
+        display_title=display_title,
+        kp_id=kp_id,
+        imdb_id=clean_imdb,
+    )
+
+    old_mid = ext.get("meta_msg_id")
+    old_st = str(ext.get("meta_storage") or "")
+    if old_mid and old_st == target_storage:
+        try:
+            await bot.edit_message(target_chat, int(old_mid), text_html, parse_mode="html", link_preview=False)
+            save_title_extras(TITLE_EXTRAS)
+            return True
+        except MessageNotModifiedError:
+            return True
+        except Exception as ed_err:
+            logger.info(f"EXTRA_META edit failed for {target_storage}:{old_mid} ({g_key}); posting fresh: {ed_err}")
+
+    try:
+        if target_storage == "forum":
+            sent = await _send_text_to_forum_topic(text_html, topic_name=EXTRAS_TOPIC_NAME)
+        else:
+            sent = await bot.send_message(target_chat, text_html, parse_mode="html", link_preview=False)
+        if sent is not None:
+            if old_mid and (old_st != target_storage or int(sent.id) != int(old_mid)):
+                await _delete_title_extra_from_telegram(g_key, {"meta_msg_id": old_mid, "meta_storage": old_st})
+            ext["meta_msg_id"] = int(sent.id)
+            ext["meta_storage"] = target_storage
+            TITLE_EXTRAS[g_key] = ext
+            save_title_extras(TITLE_EXTRAS)
+            return True
+    except Exception as send_err:
+        logger.warning(f"Failed to persist EXTRA_META to Telegram ({g_key}): {send_err}")
+    save_title_extras(TITLE_EXTRAS)
+    return False
+
+
+async def _send_text_to_forum_topic(text_html: str, *, topic_name: str):
+    if not FORUM_GROUP:
+        return await bot.send_message(BIN_CHANNEL, text_html, parse_mode="html", link_preview=False)
+    tid = await ensure_forum_topic(topic_name)
+    kwargs: dict[str, Any] = {"parse_mode": "html", "link_preview": False}
+    if tid:
+        kwargs["reply_to"] = tid
+    try:
+        return await bot.send_message(FORUM_GROUP, text_html, **kwargs)
+    except Exception as send_err:
+        if tid and any(tok in str(send_err).upper() for tok in ("TOPIC", "REPLY", "MESSAGE_ID_INVALID")):
+            invalidate_forum_topic(topic_name)
+            new_tid = await ensure_forum_topic(topic_name)
+            if new_tid:
+                kwargs["reply_to"] = new_tid
+            else:
+                kwargs.pop("reply_to", None)
+            return await bot.send_message(FORUM_GROUP, text_html, **kwargs)
+        raise
+
+
 def _invalidate_storage_msg_cache(storage: str, msg_id: int) -> None:
     s_key = make_storage_key(storage, msg_id)
     _STREAM_MSG_CACHE.pop(s_key, None)
@@ -1045,7 +1263,8 @@ def _format_intro_status_html_and_buttons() -> tuple[str, list]:
 # Forum Group Topic Management (Auto-creating & caching category topics)
 # ------------------------------------------------------------------------------
 FORUM_TOPICS_FILE = "forum_topics.json"
-DEFAULT_FORUM_TOPICS = ("Фильмы", "Сериалы", "Мультфильмы", "Аниме", "Постеры")
+EXTRAS_TOPIC_NAME = (os.getenv("EXTRAS_TOPIC_NAME") or "Сотрудничество и обсуждения").strip() or "Сотрудничество и обсуждения"
+DEFAULT_FORUM_TOPICS = ("Фильмы", "Сериалы", "Мультфильмы", "Аниме", "Постеры", EXTRAS_TOPIC_NAME)
 _forum_topic_lock = asyncio.Lock()
 _forum_topics_scanned = False
 
@@ -2207,6 +2426,7 @@ async def _sync_single_storage_full(
     storage: str,
     target_chat: int,
     max_scan_id: int | None = None,
+    out_extras: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[int, dict[str, dict], set[str], int, bool]:
     global _forum_topics_scanned, _catalog_version
     max_known_id = max(
@@ -2270,6 +2490,8 @@ async def _sync_single_storage_full(
                     t_title = (getattr(action, "title", None) or "").strip()
                     if t_title:
                         fresh_topics[t_title] = int(msg.id)
+            if out_extras is not None and _maybe_recover_title_extra_from_msg(storage, msg, out_extras):
+                continue
             if not msg.media:
                 continue
             if getattr(msg, "photo", None) and not getattr(msg, "document", None) and not getattr(msg, "video", None):
@@ -2342,21 +2564,51 @@ async def sync_catalog_from_channel(max_scan_id: int | None = None) -> int:
     total_indexed = 0
     all_completed = True
 
-    bin_count, _, _, _, bin_ok = await _sync_single_storage_full("bin", BIN_CHANNEL, max_scan_id=max_scan_id)
+    recovered_extras: dict[str, dict[str, Any]] = {}
+    bin_count, _, _, _, bin_ok = await _sync_single_storage_full(
+        "bin", BIN_CHANNEL, max_scan_id=max_scan_id, out_extras=recovered_extras
+    )
     total_indexed += bin_count
     all_completed = all_completed and bin_ok
 
     if FORUM_GROUP:
-        forum_count, _, _, _, forum_ok = await _sync_single_storage_full("forum", FORUM_GROUP, max_scan_id=max_scan_id)
+        forum_count, _, _, _, forum_ok = await _sync_single_storage_full(
+            "forum", FORUM_GROUP, max_scan_id=max_scan_id, out_extras=recovered_extras
+        )
         total_indexed += forum_count
         all_completed = all_completed and forum_ok
+
+    # Restore title extras from Telegram forum topic (source of truth across Railway redeploys)
+    extras_changed = False
+    if recovered_extras:
+        for gk, ext_rec in recovered_extras.items():
+            clean_rec = {k: v for k, v in ext_rec.items() if k != "_ts"}
+            if TITLE_EXTRAS.get(gk) != clean_rec:
+                TITLE_EXTRAS[gk] = clean_rec
+                extras_changed = True
+    if max_scan_id is None and all_completed and recovered_extras:
+        # Also remove local entries that were permanently deleted from Telegram (only if they had a meta_msg_id)
+        for gk in list(TITLE_EXTRAS.keys()):
+            loc = TITLE_EXTRAS.get(gk) or {}
+            if loc.get("meta_msg_id") and gk not in recovered_extras:
+                TITLE_EXTRAS.pop(gk, None)
+                extras_changed = True
+    if extras_changed:
+        save_title_extras(TITLE_EXTRAS)
+        logger.info(f"Restored {len(recovered_extras)} title extras (collab/discussion) from Telegram.")
+
+    if FORUM_GROUP:
+        try:
+            await ensure_forum_topic(EXTRAS_TOPIC_NAME)
+        except Exception as top_err:
+            logger.debug(f"Could not ensure extras topic '{EXTRAS_TOPIC_NAME}': {top_err}")
 
     save_catalog(CATALOG)
     save_disabled_ids(DISABLED_IDS)
     if max_scan_id is None and all_completed:
         grabber.prune_against_catalog(CATALOG)
     rebuild_kp_stream_index()
-    logger.info(f"Catalog sync complete: {len(CATALOG)} videos indexed.")
+    logger.info(f"Catalog sync complete: {len(CATALOG)} videos indexed, {len(TITLE_EXTRAS)} title extras loaded.")
     _schedule_tmdb_background_enrich()
     return total_indexed
 
@@ -4107,7 +4359,8 @@ async def handle_start(event):
         "• `/disable 499` (или `g12`, `br499`, ссылка, ответ на сообщение) — отключить ссылку плеера\n"
         "• `/enable 499` (или `g12`) — снова включить ссылку\n"
         "• `/disabled` — список отключённых ссылок\n"
-        "• `/sync` — проиндексировать все видео из `BIN_CHANNEL` и `FORUM_GROUP` для инлайн-поиска\n"
+        "• `/sync` — проиндексировать все видео из `BIN_CHANNEL` и `FORUM_GROUP` (и восстановить сотрудничество/обсуждения)\n"
+        "• `/extras` (или `/extras sync`) — список и синхронизация сотрудничества/ТГК из отдельной ветки форума\n"
         "• `/enrich` (или `/enrich dry`) — автоматически привязать старые видео в канале к Кинопоиску (без смены ссылок)\n"
         "• `/tmdb_enrich` — обновить TMDB ID, IMDb ID, рейтинг IMDb, актёров и метаданные (TMDB + OMDb)\n"
         "• `/omdb_enrich` — догрузить рейтинги IMDb, Rotten Tomatoes, возрастной рейтинг и актёров через OMDb API\n"
@@ -4568,9 +4821,80 @@ async def handle_sync_command(event):
     await status.edit(
         f"✅ <b>Индекс поиска обновлён!</b>\n\n"
         f"🎞 Найдено при сканировании: <code>{count}</code>\n"
-        f"📚 Всего в каталоге: <code>{len(CATALOG)}</code>",
+        f"📚 Всего в каталоге: <code>{len(CATALOG)}</code>\n"
+        f"🤝/💬 Записей сотрудничества/обсуждений: <code>{len(TITLE_EXTRAS)}</code>",
         parse_mode="html"
     )
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:extras|sync_extras|partners)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_extras_command(event):
+    """View or sync persistent collaboration/TGK discussion entries stored in the dedicated Telegram forum topic."""
+    if not is_owner(event):
+        return
+
+    raw_text = (event.raw_text or "").strip()
+    arg = re.sub(r"^/(?:extras|sync_extras|partners)(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip().lower()
+    topic_id = await ensure_forum_topic(EXTRAS_TOPIC_NAME) if FORUM_GROUP else None
+
+    if arg in ("sync", "push", "save", "обновить", "синк"):
+        wait_m = await event.respond(
+            f"🔄 <i>Сохраняю и синхронизирую «{html.escape(EXTRAS_TOPIC_NAME)}»...</i>",
+            parse_mode="html",
+        )
+        pushed = 0
+        for gk, ext in list(TITLE_EXTRAS.items()):
+            if _title_extra_has_payload(ext):
+                ok = await _persist_title_extra_to_telegram(gk)
+                if ok:
+                    pushed += 1
+                await asyncio.sleep(0.15)
+        await sync_catalog_from_channel()
+        await wait_m.edit(
+            f"✅ <b>Синхронизация завершена!</b>\n\n"
+            f"📁 Ветка форума: <b>{html.escape(EXTRAS_TOPIC_NAME)}</b>"
+            + (f" (topic <code>{topic_id}</code>)" if topic_id else "") + "\n"
+            f"⬆️ Сохранено в Telegram: <code>{pushed}</code>\n"
+            f"📚 Всего активных записей: <code>{len(TITLE_EXTRAS)}</code>",
+            parse_mode="html",
+        )
+        return
+
+    where = (
+        f"FORUM_GROUP → <b>{html.escape(EXTRAS_TOPIC_NAME)}</b>" + (f" (topic <code>{topic_id}</code>)" if topic_id else "")
+        if FORUM_GROUP
+        else "BIN_CHANNEL"
+    )
+    if not TITLE_EXTRAS:
+        await event.respond(
+            f"🤝💬 <b>Сотрудничество и обсуждения</b>\n\n"
+            f"📁 Хранилище: {where}\n"
+            f"<i>Пока нет сохранённых записей.</i>\n\n"
+            f"Укажите их через <code>/edit</code> (режим «Весь тайтл») или перед запуском <code>/grab_ladybug</code> — "
+            f"они автоматически сохранятся в эту ветку и не потеряются после обновления приложения.\n"
+            f"Проверить/восстановить из Telegram: <code>/extras sync</code>",
+            parse_mode="html",
+        )
+        return
+
+    lines = [
+        "🤝💬 <b>Сотрудничество и обсуждения</b>\n",
+        f"📁 Хранилище: {where}",
+        f"📚 Записей: <code>{len(TITLE_EXTRAS)}</code>\n",
+    ]
+    for gk, ext in sorted(TITLE_EXTRAS.items()):
+        t_lbl = html.escape(str(ext.get("title") or ext.get("custom_title") or gk))
+        saved_mark = "✅" if ext.get("meta_msg_id") else "⏳"
+        parts_row = [f"{saved_mark} <b>{t_lbl}</b> (<code>{html.escape(gk)}</code>)"]
+        c_val = _format_collab_caption_value(str(ext.get("collab_text") or ""), str(ext.get("collab_url") or ""))
+        if c_val:
+            parts_row.append(f"   🤝 {html.escape(c_val)}")
+        d_val = _format_discussion_caption_value(str(ext.get("discussion_label") or ""), str(ext.get("discussion_url") or ""))
+        if d_val:
+            parts_row.append(f"   💬 {html.escape(d_val)}")
+        lines.append("\n".join(parts_row))
+    lines.append("\n<i>Обновить и дозаписать всё в форум: <code>/extras sync</code></i>")
+    await event.respond("\n".join(lines)[:4000], parse_mode="html", link_preview=False)
 
 
 def _series_base_title(title: str) -> str:
@@ -5295,8 +5619,9 @@ async def _handle_edit_callback(event, data: str) -> None:
             g_key, group_entries = _find_group_entries_for_target(st, mid)
             targets = [(gs, gm) for gs, gm, _ in group_entries]
             if g_key in TITLE_EXTRAS:
-                TITLE_EXTRAS.pop(g_key, None)
+                old_ext = TITLE_EXTRAS.pop(g_key, None)
                 save_title_extras(TITLE_EXTRAS)
+                await _delete_title_extra_from_telegram(g_key, old_ext)
         else:
             targets = [(st, mid)]
         await event.answer("Удаляю...")
@@ -5417,6 +5742,13 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
         if scope == "all":
             TITLE_EXTRAS.setdefault(g_key, {})["custom_title"] = raw_text
             save_title_extras(TITLE_EXTRAS)
+            _ext_e = CATALOG.get(make_storage_key(st, mid)) or {}
+            await _persist_title_extra_to_telegram(
+                g_key,
+                display_title=raw_text,
+                kp_id=_ext_e.get("kp_id"),
+                imdb_id=_ext_e.get("imdb_id"),
+            )
         note = "Название обновлено"
 
     elif field == "poster":
@@ -5505,16 +5837,21 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
 
     elif field == "collab":
         EDIT_PENDING.pop(uid, None)
+        _ext_e = CATALOG.get(make_storage_key(st, mid)) or {}
+        _ext_base = _series_base_title(str(_ext_e.get("title") or ""))
         if is_clear:
             if scope == "all":
                 ext = TITLE_EXTRAS.get(g_key) or {}
                 ext.pop("collab_text", None)
                 ext.pop("collab_url", None)
-                if ext:
+                if _title_extra_has_payload(ext):
                     TITLE_EXTRAS[g_key] = ext
-                else:
-                    TITLE_EXTRAS.pop(g_key, None)
-                save_title_extras(TITLE_EXTRAS)
+                await _persist_title_extra_to_telegram(
+                    g_key,
+                    display_title=_ext_base,
+                    kp_id=_ext_e.get("kp_id"),
+                    imdb_id=_ext_e.get("imdb_id"),
+                )
             for t_st, t_mid in targets:
                 ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_collab=True)
                 if ok:
@@ -5531,7 +5868,12 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
                     ext["collab_url"] = c_url
                 else:
                     ext.pop("collab_url", None)
-                save_title_extras(TITLE_EXTRAS)
+                await _persist_title_extra_to_telegram(
+                    g_key,
+                    display_title=_ext_base,
+                    kp_id=_ext_e.get("kp_id"),
+                    imdb_id=_ext_e.get("imdb_id"),
+                )
             for t_st, t_mid in targets:
                 ok, _ = await _edit_single_storage_entry(t_st, t_mid, collab_text=c_text, collab_url=c_url)
                 if ok:
@@ -5541,17 +5883,22 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
             note = "Сотрудничество обновлено"
 
     elif field == "discussion":
+        _ext_e = CATALOG.get(make_storage_key(st, mid)) or {}
+        _ext_base = _series_base_title(str(_ext_e.get("title") or ""))
         if is_clear:
             EDIT_PENDING.pop(uid, None)
             if scope == "all":
                 ext = TITLE_EXTRAS.get(g_key) or {}
                 ext.pop("discussion_label", None)
                 ext.pop("discussion_url", None)
-                if ext:
+                if _title_extra_has_payload(ext):
                     TITLE_EXTRAS[g_key] = ext
-                else:
-                    TITLE_EXTRAS.pop(g_key, None)
-                save_title_extras(TITLE_EXTRAS)
+                await _persist_title_extra_to_telegram(
+                    g_key,
+                    display_title=_ext_base,
+                    kp_id=_ext_e.get("kp_id"),
+                    imdb_id=_ext_e.get("imdb_id"),
+                )
             for t_st, t_mid in targets:
                 ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_discussion=True)
                 if ok:
@@ -5576,7 +5923,12 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
                 ext = TITLE_EXTRAS.setdefault(g_key, {})
                 ext["discussion_label"] = d_label or "Обсуждение"
                 ext["discussion_url"] = d_url
-                save_title_extras(TITLE_EXTRAS)
+                await _persist_title_extra_to_telegram(
+                    g_key,
+                    display_title=_ext_base,
+                    kp_id=_ext_e.get("kp_id"),
+                    imdb_id=_ext_e.get("imdb_id"),
+                )
             for t_st, t_mid in targets:
                 ok, _ = await _edit_single_storage_entry(
                     t_st, t_mid, discussion_label=d_label or "Обсуждение", discussion_url=d_url
@@ -7625,6 +7977,12 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
                 t_ext["discussion_url"] = disc_url
             TITLE_EXTRAS[g_key] = t_ext
             save_title_extras(TITLE_EXTRAS)
+            await _persist_title_extra_to_telegram(
+                g_key,
+                display_title=base_title,
+                kp_id=kp_id,
+                imdb_id=imdb_id,
+            )
 
         channels: list[tuple[int, str]] = list(cfg.get("channels") or [])
         season_stats: list[str] = []
