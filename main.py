@@ -8210,9 +8210,12 @@ async def handle_media(event):
     if not message:
         return
 
+    # Link previews (MessageMediaWebPage) are attached to plain text URLs and are NOT uploadable files
+    has_real_media = bool(message.media) and type(message.media).__name__ != "MessageMediaWebPage"
+
     # Gate private DM interactions behind anti-bot check if unverified
     if event.is_private and not _is_user_verified(event.sender_id):
-        pending_q = (message.raw_text or "").strip() if not message.media else ""
+        pending_q = (message.raw_text or "").strip() if not has_real_media else ""
         await _send_captcha_challenge(event.chat_id, event.sender_id, pending_text=pending_q)
         return
 
@@ -8245,7 +8248,7 @@ async def handle_media(event):
             return
 
     # 2. Direct DM text lookup (kp2213, tt0120338 or movie title search) for any user
-    if event.is_private and not message.media:
+    if event.is_private and not has_real_media:
         query_text = (message.raw_text or "").strip()
         if not query_text:
             return
@@ -8282,7 +8285,7 @@ async def handle_media(event):
         if await _handle_edit_pending_input(event, EDIT_PENDING[int(event.sender_id)]):
             return
 
-    if not message.media:
+    if not has_real_media or not _has_video_media(message):
         await event.respond("⚠️ Пожалуйста, отправьте видео или видеофайл.")
         return
 
