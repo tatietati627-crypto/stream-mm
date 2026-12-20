@@ -11869,6 +11869,28 @@ async def handle_tg_avatar(request):
     return web.Response(status=404)
 
 
+_qr_frame_cache: Optional[bytes] = None
+_QR_FRAME_FALLBACK_URL = "https://i.postimg.cc/c1Kt0xNQ/1CE9BD54-407A-4342-BBA3-57F6BCFDE3F2.png"
+
+
+async def handle_qr_frame_asset(request):
+    global _qr_frame_cache
+    if _qr_frame_cache is None:
+        asset_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "public", "assets", "qr_frame.png")
+        try:
+            with open(asset_path, "rb") as f:
+                _qr_frame_cache = f.read()
+        except Exception:
+            _qr_frame_cache = b""
+    if _qr_frame_cache:
+        return web.Response(
+            body=_qr_frame_cache,
+            content_type="image/png",
+            headers={"Cache-Control": "public, max-age=86400"},
+        )
+    raise web.HTTPFound(_QR_FRAME_FALLBACK_URL)
+
+
 def create_app():
     """Create aiohttp application with routes."""
     app = web.Application(middlewares=[_http_error_safety_middleware])
@@ -11878,6 +11900,7 @@ def create_app():
     app.router.add_get("/miniapp", handle_miniapp)
     app.router.add_get("/film/{id}", handle_miniapp)
     app.router.add_get("/watch/{message_id}", handle_watch)
+    app.router.add_get("/assets/qr_frame.png", handle_qr_frame_asset)
     app.router.add_get("/api/catalog", handle_api_catalog)
     app.router.add_get("/api/title/{id}", handle_api_title)
     app.router.add_get("/api/miniapp/catalog", handle_miniapp_catalog)

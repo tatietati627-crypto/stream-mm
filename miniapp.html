@@ -4004,38 +4004,66 @@
       color: var(--tg-theme-text-color);
     }
 
-    /* QR Code Login UI */
+    /* QR Code Login UI (frameless, custom cinema frame) */
     .qr-card {
       display: flex;
       flex-direction: column;
       align-items: center;
       text-align: center;
-      gap: 14px;
-      padding: 18px 16px;
-      border-radius: 22px;
-      background: var(--tg-theme-secondary-bg-color);
-      border: 1px solid var(--hairline);
+      gap: 12px;
+      padding: 4px 0;
+      border-radius: 0;
+      background: transparent;
+      border: none;
       animation: cardReveal 360ms var(--ease-silk) both;
     }
 
     .qr-svg-frame {
-      width: min(232px, 68vw);
-      height: min(232px, 68vw);
-      padding: 14px;
-      border-radius: 22px;
-      background: #ffffff;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+      position: relative;
+      width: min(304px, 80vw);
+      aspect-ratio: 1264 / 1244;
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
+      border: none;
+      box-shadow: none;
+      display: block;
       transition: opacity 280ms var(--ease-silk), transform 320ms var(--ease-spring);
     }
 
-    .qr-svg-frame svg {
+    .qr-svg-slot {
+      position: absolute;
+      left: 19.3%;
+      top: 21%;
+      width: 62%;
+      height: 63%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: transparent;
+      color: #ffffff;
+    }
+
+    :root[data-theme="light"] .qr-svg-slot {
+      color: #111827;
+    }
+
+    .qr-svg-slot svg {
       width: 100%;
       height: 100%;
       display: block;
       shape-rendering: crispEdges;
+    }
+
+    .qr-custom-frame-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      pointer-events: none;
+      user-select: none;
+      z-index: 2;
     }
 
     .qr-svg-frame.is-expired {
@@ -4048,17 +4076,21 @@
       align-items: center;
       justify-content: center;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 10px;
+      font-size: 13px;
+      color: var(--tg-theme-hint-color);
+      font-variant-numeric: tabular-nums;
     }
 
     .qr-status-pill {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 5px 11px;
-      border-radius: 999px;
-      background: var(--surface-soft);
-      font-size: 12.5px;
+      gap: 7px;
+      padding: 0;
+      border-radius: 0;
+      background: transparent;
+      border: none;
+      font-size: 13.5px;
       font-weight: 600;
       color: var(--tg-theme-text-color);
       font-variant-numeric: tabular-nums;
@@ -9140,7 +9172,7 @@
       function generateQrSvg(text) {
         const mat = encodeQrMatrix(text);
         const n = mat.length;
-        const quiet = 2;
+        const quiet = 1;
         const total = n + quiet * 2;
         let paths = "";
         for (let r = 0; r < n; r++) {
@@ -9151,8 +9183,7 @@
           }
         }
         return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + total + " " + total + '" width="220" height="220" shape-rendering="geometricPrecision" role="img" aria-label="QR код входа">' +
-          '<rect width="' + total + '" height="' + total + '" fill="#ffffff" rx="2"/>' +
-          '<g fill="#0b0c10">' + paths + "</g></svg>";
+          '<g fill="currentColor">' + paths + "</g></svg>";
       }
 
       // ------------------------------------------------------------------
@@ -9177,7 +9208,27 @@
 
         const svgFrame = document.createElement("div");
         svgFrame.className = "qr-svg-frame";
-        svgFrame.innerHTML = '<div style="width:220px;height:220px;display:grid;place-items:center;color:#555;font-size:13px;font-weight:600;">Генерация QR...</div>';
+
+        const svgSlot = document.createElement("div");
+        svgSlot.className = "qr-svg-slot";
+        svgSlot.innerHTML = '<div style="width:100%;height:100%;display:grid;place-items:center;color:var(--tg-theme-hint-color);font-size:13px;font-weight:600;">Генерация QR...</div>';
+
+        const frameImg = document.createElement("img");
+        frameImg.className = "qr-custom-frame-img";
+        frameImg.alt = "";
+        frameImg.draggable = false;
+        frameImg.src = "/assets/qr_frame.png";
+        frameImg.onerror = function () {
+          if (!frameImg.dataset.fallback) {
+            frameImg.dataset.fallback = "1";
+            frameImg.src = "https://i.postimg.cc/c1Kt0xNQ/1CE9BD54-407A-4342-BBA3-57F6BCFDE3F2.png";
+          } else {
+            frameImg.style.display = "none";
+          }
+        };
+
+        svgFrame.appendChild(svgSlot);
+        svgFrame.appendChild(frameImg);
 
         const statusPill = document.createElement("div");
         statusPill.className = "qr-status-pill";
@@ -9232,7 +9283,7 @@
             ? ("https://t.me/" + encodeURIComponent(botName) + "?start=qr_" + encodeURIComponent(qrToken))
             : (window.location.origin + "/?qr=" + encodeURIComponent(qrToken));
 
-          svgFrame.innerHTML = generateQrSvg(qrTargetUrl);
+          svgSlot.innerHTML = generateQrSvg(qrTargetUrl);
 
           const browserAltLink = window.location.origin + "/?qr=" + encodeURIComponent(qrToken);
           const altHint = document.createElement("button");
@@ -9250,6 +9301,7 @@
             if (leftSec <= 0) {
               timerEl.textContent = "00:00";
               stopQrTimers();
+              svgFrame.classList.add("is-expired");
               statusPill.innerHTML = "<span>Срок QR-кода истёк</span>";
               refreshBtn.className = "auth-primary-btn";
             } else {
@@ -9279,10 +9331,12 @@
                 showToast("Вход по QR-коду выполнен");
               } else if (st === "denied") {
                 stopQrTimers();
+                svgFrame.classList.add("is-expired");
                 statusPill.innerHTML = "<span>Вход отклонён с телефона</span>";
                 refreshBtn.className = "auth-primary-btn";
               } else if (st === "expired" || st === "consumed") {
                 stopQrTimers();
+                svgFrame.classList.add("is-expired");
                 statusPill.innerHTML = "<span>QR-код устарел</span>";
                 refreshBtn.className = "auth-primary-btn";
               }
