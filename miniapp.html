@@ -855,6 +855,38 @@
       pointer-events: none;
     }
 
+    .poster-extras-tag {
+      position: absolute;
+      left: 6px;
+      bottom: 8px;
+      z-index: 2;
+      max-width: calc(100% - 12px);
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(12, 14, 18, 0.84);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f4f4f5;
+      font-size: 9.5px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      line-height: 1.3;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      pointer-events: none;
+    }
+
+    .featured-extras-line {
+      margin-top: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.88);
+      line-height: 1.35;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.65);
+    }
+
     .poster-fallback {
       position: absolute;
       inset: 0;
@@ -1652,7 +1684,7 @@
       padding: 10px 15px;
       border-radius: 18px;
       background: var(--tg-theme-secondary-bg-color);
-      border: 1px solid var(--hairline);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       color: var(--tg-theme-text-color);
       font-size: 13.5px;
       font-weight: 600;
@@ -1661,6 +1693,42 @@
       cursor: pointer;
       min-width: 0;
       transition: transform 140ms var(--ease-out), border-color 160ms var(--ease-out);
+    }
+
+    .extra-link-card.is-tg {
+      border-color: rgba(56, 189, 248, 0.35);
+    }
+
+    .extra-link-card.is-collab {
+      border-color: rgba(251, 191, 36, 0.32);
+    }
+
+    .extra-link-card.is-tg .extra-link-label {
+      color: #38bdf8;
+    }
+
+    .extra-link-card.is-collab .extra-link-label {
+      color: #fbbf24;
+    }
+
+    html[data-theme="light"] .extra-link-card {
+      border-color: var(--hairline);
+    }
+
+    html[data-theme="light"] .extra-link-card.is-tg {
+      border-color: rgba(2, 132, 199, 0.35);
+    }
+
+    html[data-theme="light"] .extra-link-card.is-tg .extra-link-label {
+      color: #0284c7;
+    }
+
+    html[data-theme="light"] .extra-link-card.is-collab {
+      border-color: rgba(180, 83, 9, 0.32);
+    }
+
+    html[data-theme="light"] .extra-link-card.is-collab .extra-link-label {
+      color: #b45309;
     }
 
     button.extra-link-card:active,
@@ -1894,7 +1962,23 @@
       font-variant-numeric: tabular-nums;
       cursor: pointer;
       white-space: nowrap;
+      position: relative;
       transition: transform 120ms var(--ease-out), background-color 160ms var(--ease-out);
+    }
+
+    .ep-btn.has-extra::after {
+      content: "";
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      width: 5px;
+      height: 5px;
+      border-radius: 50%;
+      background: #38bdf8;
+    }
+
+    .ep-btn.active.has-extra::after {
+      background: currentColor;
     }
 
     .ep-btn:active {
@@ -3231,13 +3315,13 @@
         <!-- Primary 3-Button Row: Rating · KP ID · Our ID -->
         <div class="primary-facts-row" id="primaryFactsRow"></div>
 
+        <div class="extra-links-bar" id="extraLinksBar" style="display:none;margin-bottom:12px;"></div>
+
         <div class="detail-layout">
           <div class="detail-desc-card">
             <div class="detail-genres-line" id="detailGenresLine" style="display:none;"></div>
             <p class="detail-desc" id="detailDesc"></p>
           </div>
-
-          <div class="extra-links-bar" id="extraLinksBar" style="display:none;"></div>
 
           <!-- Full-Width Seasons & Episodes Strip -->
           <div class="episodes-panel" id="episodesPanel" style="display:none;">
@@ -3561,7 +3645,7 @@
 
       const LS_PROGRESS = "miniapp_playback_progress_v1";
       const LS_FAVS = "miniapp_favorites_v1";
-      const LS_CATALOG = "miniapp_catalog_cache_v3";
+      const LS_CATALOG = "miniapp_catalog_cache_v4";
       const PAGE_SIZE = 30;
       const BASE_CATEGORIES = [
         { key: "all", label: "Все" },
@@ -3895,6 +3979,33 @@
         return fb;
       }
 
+      function getItemExtraFlags(item) {
+        let hasCollab = Boolean(item && item.collab && item.collab.text);
+        let hasDisc = Boolean(item && item.discussion && item.discussion.url);
+        let firstCollab = hasCollab ? item.collab : null;
+        let firstDisc = hasDisc ? item.discussion : null;
+        if (item && Array.isArray(item.seasons)) {
+          for (let i = 0; i < item.seasons.length; i++) {
+            const eps = item.seasons[i] && item.seasons[i].episodes;
+            if (!Array.isArray(eps)) continue;
+            for (let j = 0; j < eps.length; j++) {
+              const ep = eps[j];
+              if (!hasCollab && ep && ep.collab && ep.collab.text) {
+                hasCollab = true;
+                firstCollab = ep.collab;
+              }
+              if (!hasDisc && ep && ep.discussion && ep.discussion.url) {
+                hasDisc = true;
+                firstDisc = ep.discussion;
+              }
+              if (hasCollab && hasDisc) break;
+            }
+            if (hasCollab && hasDisc) break;
+          }
+        }
+        return { hasCollab: hasCollab, hasDisc: hasDisc, collab: firstCollab, discussion: firstDisc };
+      }
+
       function appendPosterOverlays(container, item, hideCornerRating) {
         const bestR = itemBestRating(item);
         if (!hideCornerRating && bestR > 0) {
@@ -3902,6 +4013,21 @@
           ratingBadge.className = "poster-rating";
           ratingBadge.textContent = "★ " + bestR.toFixed(1);
           container.appendChild(ratingBadge);
+        }
+        if (!hideCornerRating) {
+          const ex = getItemExtraFlags(item);
+          if (ex.hasCollab || ex.hasDisc) {
+            const tag = document.createElement("span");
+            tag.className = "poster-extras-tag";
+            if (ex.hasCollab && ex.hasDisc) {
+              tag.textContent = "Партнёр · ТГК";
+            } else if (ex.hasDisc) {
+              tag.textContent = "Обсуждение в ТГК";
+            } else {
+              tag.textContent = "Сотрудничество";
+            }
+            container.appendChild(tag);
+          }
         }
         const prog = state.progressMap[item.bot_id];
         if (!prog || !prog.duration || prog.duration < 10) return;
@@ -4401,6 +4527,20 @@
             metaEl.className = "featured-meta";
             metaEl.textContent = metaTxt;
             info.appendChild(metaEl);
+          }
+          const heroEx = getItemExtraFlags(heroItem);
+          if (heroEx.hasCollab || heroEx.hasDisc) {
+            const exParts = [];
+            if (heroEx.hasCollab && heroEx.collab && heroEx.collab.text) {
+              exParts.push("Сотрудничество: " + heroEx.collab.text);
+            }
+            if (heroEx.hasDisc && heroEx.discussion) {
+              exParts.push("ТГК: " + (heroEx.discussion.label || "Обсуждение"));
+            }
+            const exEl = document.createElement("div");
+            exEl.className = "featured-extras-line";
+            exEl.textContent = exParts.join(" · ");
+            info.appendChild(exEl);
           }
 
           const actions = document.createElement("div");
@@ -5168,7 +5308,8 @@
               prog &&
               (prog.seasonIdx > state.selectedSeasonIdx ||
                 (prog.seasonIdx === state.selectedSeasonIdx && prog.episodeIdx > idx));
-            btn.className = "ep-btn" + (isActive ? " active" : "") + (isWatched ? " watched" : "");
+            const epHasExtra = Boolean((epObj.collab && epObj.collab.text) || (epObj.discussion && epObj.discussion.url));
+            btn.className = "ep-btn" + (isActive ? " active" : "") + (isWatched ? " watched" : "") + (epHasExtra ? " has-extra" : "");
             btn.textContent = String(epObj.number || idx + 1) + " сер.";
             btn.addEventListener("click", function () {
               haptic("light");
@@ -5200,12 +5341,20 @@
               return "";
             }
           };
+          const openSmartUrl = function (url) {
+            if (!url) return;
+            if (/^https?:\/\/(?:t\.me|telegram\.me)\//i.test(url)) {
+              openTelegramUrl(url);
+            } else {
+              openExternalUrl(url);
+            }
+          };
 
           if (activeCollab && activeCollab.text) {
             const cUrl = safeUrl(activeCollab.url);
             const el = document.createElement(cUrl ? "button" : "div");
             if (cUrl) el.type = "button";
-            el.className = "extra-link-card";
+            el.className = "extra-link-card is-collab";
             const copy = document.createElement("div");
             copy.className = "extra-link-copy";
             const lbl = document.createElement("span");
@@ -5225,7 +5374,7 @@
               el.appendChild(arr);
               el.addEventListener("click", function () {
                 haptic("light");
-                openExternalUrl(cUrl);
+                openSmartUrl(cUrl);
               });
             }
             extraLinksBar.appendChild(el);
@@ -5236,12 +5385,12 @@
             if (dUrl) {
               const el = document.createElement("button");
               el.type = "button";
-              el.className = "extra-link-card";
+              el.className = "extra-link-card is-tg";
               const copy = document.createElement("div");
               copy.className = "extra-link-copy";
               const lbl = document.createElement("span");
               lbl.className = "extra-link-label";
-              lbl.textContent = "Telegram";
+              lbl.textContent = "Обсуждение в ТГК";
               const txt = document.createElement("span");
               txt.className = "extra-link-text";
               txt.textContent = String(activeDisc.label || "Обсуждение");
@@ -5255,7 +5404,7 @@
               el.appendChild(arr);
               el.addEventListener("click", function () {
                 haptic("light");
-                openExternalUrl(dUrl);
+                openSmartUrl(dUrl);
               });
               extraLinksBar.appendChild(el);
             }
@@ -5847,6 +5996,12 @@
           saveJson(LS_CATALOG, freshItems);
           if (!state.selectedItem) {
             renderCatalog();
+          } else {
+            const updatedSel = freshItems.find(function (it) { return it && it.bot_id === state.selectedItem.bot_id; });
+            if (updatedSel) {
+              state.selectedItem = updatedSel;
+              renderDetail(false);
+            }
           }
           handleDeepLinkIfNeeded();
         } catch (err) {

@@ -698,9 +698,31 @@ def _build_discussion_obj(label: str = "", url: str = "") -> dict[str, str] | No
     return {"label": (label or "").strip() or "Обсуждение", "url": u}
 
 
-def _resolve_entry_extras(entry: dict[str, Any], s_key: str = "") -> tuple[dict[str, str] | None, dict[str, str] | None]:
+def _lookup_title_extras_for_entry(entry: dict[str, Any], s_key: str = "", clean_title: str = "") -> dict[str, Any]:
     g_key = _get_group_key_for_entry(entry, s_key)
-    t_ext = TITLE_EXTRAS.get(g_key) or {}
+    ext = TITLE_EXTRAS.get(g_key)
+    if ext:
+        return ext
+    # Fallback by normalized base title in case KP/IMDb ID was attached after saving TITLE_EXTRAS
+    candidates: list[str] = []
+    if clean_title:
+        candidates.append(clean_title)
+    raw_base = _series_base_title(str(entry.get("title") or ""))
+    if raw_base:
+        q_clean, _ = _prepare_enrich_query(raw_base)
+        candidates.append(q_clean or raw_base)
+        candidates.append(raw_base)
+    for cand in candidates:
+        nk = _normalize_key(cand)
+        if nk:
+            hit = TITLE_EXTRAS.get(f"title:{nk}")
+            if hit:
+                return hit
+    return {}
+
+
+def _resolve_entry_extras(entry: dict[str, Any], s_key: str = "") -> tuple[dict[str, str] | None, dict[str, str] | None]:
+    t_ext = _lookup_title_extras_for_entry(entry, s_key)
     ep_collab = _build_collab_obj(str(entry.get("collab_text") or ""), str(entry.get("collab_url") or ""))
     title_collab = _build_collab_obj(str(t_ext.get("collab_text") or ""), str(t_ext.get("collab_url") or ""))
     ep_disc = _build_discussion_obj(str(entry.get("discussion_label") or ""), str(entry.get("discussion_url") or ""))
@@ -1522,12 +1544,15 @@ def _build_site_catalog_items(
             (kp_meta.year if kp_meta and kp_meta.year else None)
             or exp_year
         )
-        t_ext_key = (
-            f"kp:{kp_val}"
-            if kp_val is not None
-            else (f"imdb:{entry_imdb}" if entry_imdb is not None else _get_group_key_for_entry(entries[0][3], make_storage_key(entries[0][0], entries[0][1])))
+        t_ext = _lookup_title_extras_for_entry(
+            entries[0][3],
+            make_storage_key(entries[0][0], entries[0][1]),
+            clean_title=fallback_raw_title,
         )
-        t_ext = TITLE_EXTRAS.get(t_ext_key) or {}
+        if not t_ext and kp_val is not None:
+            t_ext = TITLE_EXTRAS.get(f"kp:{kp_val}") or {}
+        if not t_ext and entry_imdb is not None:
+            t_ext = TITLE_EXTRAS.get(f"imdb:{entry_imdb}") or {}
         if not custom_title_val and t_ext.get("custom_title"):
             custom_title_val = str(t_ext["custom_title"]).strip()
         source_title = (
@@ -1538,10 +1563,18 @@ def _build_site_catalog_items(
             or bot_id
         )
         clean_title, year_val = _split_title_year_for_site(source_title, known_year=known_year)
+        if not t_ext:
+            t_ext = _lookup_title_extras_for_entry(
+                entries[0][3],
+                make_storage_key(entries[0][0], entries[0][1]),
+                clean_title=clean_title,
+            )
         orig_title = (kp_meta.original_title.strip() if kp_meta and kp_meta.original_title else "") or None
 
         seasons_map: dict[int, dict[int, dict[str, Any]]] = {}
         has_explicit_se = False
+        first_ep_collab: dict[str, str] | None = None
+        first_ep_disc: dict[str, str] | None = None
         for st, mid, stream_tok, e in entries:
             e_title = str(e.get("title") or "")
             s_val, e_val = _parse_se_from_text(e_title, allow_nxnn=True)
@@ -1557,6 +1590,10 @@ def _build_site_catalog_items(
                     ep_num += 1
             ep_collab = _build_collab_obj(str(e.get("collab_text") or ""), str(e.get("collab_url") or ""))
             ep_disc = _build_discussion_obj(str(e.get("discussion_label") or ""), str(e.get("discussion_url") or ""))
+            if ep_collab and first_ep_collab is None:
+                first_ep_collab = ep_collab
+            if ep_disc and first_ep_disc is None:
+                first_ep_disc = ep_disc
             bucket[ep_num] = {
                 "number": int(ep_num),
                 "stream_id": stream_tok,
@@ -1669,8 +1706,14 @@ def _build_site_catalog_items(
         runtime_val = tmdb_fields.get("runtime") or omdb_fields.get("runtime")
         countries_val = tmdb_fields.get("countries") or omdb_fields.get("countries") or []
 
-        title_collab = _build_collab_obj(str(t_ext.get("collab_text") or ""), str(t_ext.get("collab_url") or ""))
-        title_disc = _build_discussion_obj(str(t_ext.get("discussion_label") or ""), str(t_ext.get("discussion_url") or ""))
+        title_collab = (
+            _build_collab_obj(str(t_ext.get("collab_text") or ""), str(t_ext.get("collab_url") or ""))
+            or first_ep_collab
+        )
+        title_disc = (
+            _build_discussion_obj(str(t_ext.get("discussion_label") or ""), str(t_ext.get("discussion_url") or ""))
+            or first_ep_disc
+        )
         items.append(
             {
                 "bot_id": bot_id,
@@ -9374,7 +9417,7 @@ async def handle_miniapp_catalog(request):
         intro_payload.get("msg_id") if intro_payload else 0,
         bool(intro_payload),
     )
-    cache_key = ("v8", _catalog_version, _title_extras_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME, intro_sig, TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "")
+    cache_key = ("v9", _catalog_version, _title_extras_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME, intro_sig, TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "")
     if not search_q and not type_filter:
         if _MINIAPP_CATALOG_CACHE["key"] != cache_key or not _MINIAPP_CATALOG_CACHE["raw"]:
             all_items = _build_site_catalog_items(include_unbound=True)
