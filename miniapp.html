@@ -156,18 +156,44 @@
       overflow-x: clip;
     }
 
-    /* Fixed Top App Bar (always follows user, compact height, prominent logo) */
+    /* Fixed Top App Bar (transparent at top, smoothly appears on scroll) */
     .top-bar {
       position: fixed;
       top: 0;
       left: 0;
       right: 0;
       z-index: 45;
+      background: transparent;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      border-bottom: 1px solid transparent;
+      padding: calc(4px + var(--safe-top)) 16px 4px;
+      transition: background-color 260ms var(--ease-out), border-color 260ms var(--ease-out), backdrop-filter 260ms var(--ease-out), -webkit-backdrop-filter 260ms var(--ease-out);
+    }
+
+    .top-bar.is-scrolled {
       background: var(--tg-theme-header-bg-color);
       backdrop-filter: blur(24px) saturate(135%);
       -webkit-backdrop-filter: blur(24px) saturate(135%);
-      border-bottom: 1px solid var(--hairline);
-      padding: calc(4px + var(--safe-top)) 16px 4px;
+      border-bottom-color: var(--hairline);
+    }
+
+    .app-shell.has-hero-top .top-bar:not(.is-scrolled) .top-count {
+      color: rgba(255, 255, 255, 0.88);
+      text-shadow: 0 1px 8px rgba(0, 0, 0, 0.55);
+    }
+
+    .app-shell.has-hero-top .top-bar:not(.is-scrolled) .brand-fallback {
+      color: #ffffff;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.55);
+    }
+
+    .app-shell.has-hero-top .top-bar:not(.is-scrolled) .theme-toggle-btn {
+      background: rgba(18, 20, 26, 0.42);
+      border-color: rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
     }
 
     .top-bar-inner {
@@ -408,6 +434,12 @@
       animation: cardReveal 320ms var(--ease-out) both;
     }
 
+    .app-shell.has-hero-top .featured-hero {
+      margin-top: calc(-14px - 53px - var(--safe-top));
+      padding-top: calc(53px + var(--safe-top) + 32px);
+      height: clamp(410px, 60vh, 520px);
+    }
+
     .featured-hero-img {
       position: absolute;
       inset: 0;
@@ -428,9 +460,10 @@
       inset: 0;
       background: linear-gradient(
         180deg,
-        rgba(0, 0, 0, 0.22) 0%,
-        rgba(0, 0, 0, 0.06) 30%,
-        rgba(0, 0, 0, 0.62) 64%,
+        rgba(0, 0, 0, 0.48) 0%,
+        rgba(0, 0, 0, 0.14) 22%,
+        rgba(0, 0, 0, 0.08) 38%,
+        rgba(0, 0, 0, 0.62) 66%,
         rgba(0, 0, 0, 0.9) 86%,
         #000000 100%
       );
@@ -440,8 +473,9 @@
     :root[data-theme="light"] .featured-hero-scrim {
       background: linear-gradient(
         180deg,
-        rgba(0, 0, 0, 0.14) 0%,
-        rgba(0, 0, 0, 0.06) 32%,
+        rgba(0, 0, 0, 0.42) 0%,
+        rgba(0, 0, 0, 0.12) 22%,
+        rgba(0, 0, 0, 0.08) 38%,
         rgba(0, 0, 0, 0.64) 68%,
         rgba(0, 0, 0, 0.9) 100%
       );
@@ -557,6 +591,11 @@
         height: clamp(400px, 56vh, 540px);
         margin-bottom: 22px;
         padding: 48px 0 36px;
+      }
+      .app-shell.has-hero-top .featured-hero {
+        margin-top: calc(-14px - 57px - var(--safe-top));
+        padding-top: calc(57px + var(--safe-top) + 38px);
+        height: clamp(450px, 60vh, 590px);
       }
       .featured-hero-scrim {
         background: linear-gradient(
@@ -861,12 +900,12 @@
       bottom: 8px;
       z-index: 2;
       max-width: calc(100% - 12px);
-      padding: 2px 7px;
-      border-radius: 6px;
-      background: rgba(12, 14, 18, 0.84);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.16);
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(12, 14, 18, 0.8);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      border: none;
       color: #f4f4f5;
       font-size: 9.5px;
       font-weight: 700;
@@ -1670,7 +1709,7 @@
     .extra-links-bar {
       display: flex;
       flex-wrap: wrap;
-      gap: 8px;
+      gap: 10px;
       animation: cardReveal 360ms var(--ease-out) 80ms both;
     }
 
@@ -1679,12 +1718,13 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      min-height: 46px;
-      padding: 10px 15px;
-      border-radius: 18px;
+      gap: 12px;
+      min-height: 50px;
+      padding: 11px 20px;
+      border-radius: 999px;
       background: var(--tg-theme-secondary-bg-color);
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      border: none;
+      box-shadow: none;
       color: var(--tg-theme-text-color);
       font-size: 13.5px;
       font-weight: 600;
@@ -1692,15 +1732,15 @@
       text-decoration: none;
       cursor: pointer;
       min-width: 0;
-      transition: transform 140ms var(--ease-out), border-color 160ms var(--ease-out);
+      transition: transform 140ms var(--ease-out), background-color 160ms var(--ease-out);
     }
 
     .extra-link-card.is-tg {
-      border-color: rgba(56, 189, 248, 0.35);
+      background: rgba(56, 189, 248, 0.13);
     }
 
     .extra-link-card.is-collab {
-      border-color: rgba(251, 191, 36, 0.32);
+      background: rgba(251, 191, 36, 0.13);
     }
 
     .extra-link-card.is-tg .extra-link-label {
@@ -1712,11 +1752,13 @@
     }
 
     html[data-theme="light"] .extra-link-card {
-      border-color: var(--hairline);
+      border: none;
+      background: rgba(15, 23, 42, 0.055);
     }
 
     html[data-theme="light"] .extra-link-card.is-tg {
-      border-color: rgba(2, 132, 199, 0.35);
+      border: none;
+      background: rgba(2, 132, 199, 0.11);
     }
 
     html[data-theme="light"] .extra-link-card.is-tg .extra-link-label {
@@ -1724,7 +1766,8 @@
     }
 
     html[data-theme="light"] .extra-link-card.is-collab {
-      border-color: rgba(180, 83, 9, 0.32);
+      border: none;
+      background: rgba(180, 83, 9, 0.1);
     }
 
     html[data-theme="light"] .extra-link-card.is-collab .extra-link-label {
@@ -1733,7 +1776,7 @@
 
     button.extra-link-card:active,
     a.extra-link-card:active {
-      transform: scale(0.98);
+      transform: scale(0.97);
     }
 
     div.extra-link-card {
@@ -1766,7 +1809,8 @@
 
     .extra-link-arrow {
       color: var(--tg-theme-link-color);
-      font-size: 14px;
+      font-size: 16px;
+      opacity: 0.7;
       flex-shrink: 0;
     }
 
@@ -7741,35 +7785,58 @@
         } catch (e) {}
       }
 
-      // Smoothly hide bottom navigation downward on scroll down, reveal on scroll up
-      (function initBottomNavScrollHide() {
+      // Smoothly transition top bar from transparent to frosted glass on scroll,
+      // and hide bottom navigation downward on scroll down, reveal on scroll up
+      (function initScrollChrome() {
+        const shellEl = document.querySelector(".app-shell");
+        const topBarEl = document.querySelector(".top-bar");
+        const catalogViewEl = document.getElementById("catalogView");
+        const featuredSlotEl = document.getElementById("featuredSlot");
         const navEl = document.getElementById("bottomNav");
-        if (!navEl) return;
         let lastY = window.scrollY || 0;
         let ticking = false;
         let isHidden = false;
 
+        function syncHeroTop() {
+          if (!shellEl) return;
+          const hasHero = Boolean(
+            catalogViewEl &&
+            !catalogViewEl.classList.contains("hidden") &&
+            featuredSlotEl &&
+            featuredSlotEl.children.length > 0
+          );
+          shellEl.classList.toggle("has-hero-top", hasHero);
+        }
+
         function update() {
           ticking = false;
           const curY = Math.max(0, window.scrollY || 0);
-          const delta = curY - lastY;
-          const docH = Math.max(document.documentElement.scrollHeight || 0, document.body.scrollHeight || 0);
-          const nearBottom = (curY + window.innerHeight) >= (docH - 18);
+          syncHeroTop();
 
-          if (curY <= 36 || nearBottom) {
-            if (isHidden) {
-              navEl.classList.remove("nav-scroll-hidden");
-              isHidden = false;
-            }
-          } else if (delta >= 10 && curY > 72) {
-            if (!isHidden) {
-              navEl.classList.add("nav-scroll-hidden");
-              isHidden = true;
-            }
-          } else if (delta <= -6) {
-            if (isHidden) {
-              navEl.classList.remove("nav-scroll-hidden");
-              isHidden = false;
+          if (topBarEl) {
+            topBarEl.classList.toggle("is-scrolled", curY > 18);
+          }
+
+          if (navEl) {
+            const delta = curY - lastY;
+            const docH = Math.max(document.documentElement.scrollHeight || 0, document.body.scrollHeight || 0);
+            const nearBottom = (curY + window.innerHeight) >= (docH - 18);
+
+            if (curY <= 36 || nearBottom) {
+              if (isHidden) {
+                navEl.classList.remove("nav-scroll-hidden");
+                isHidden = false;
+              }
+            } else if (delta >= 10 && curY > 72) {
+              if (!isHidden) {
+                navEl.classList.add("nav-scroll-hidden");
+                isHidden = true;
+              }
+            } else if (delta <= -6) {
+              if (isHidden) {
+                navEl.classList.remove("nav-scroll-hidden");
+                isHidden = false;
+              }
             }
           }
           lastY = curY;
@@ -7781,6 +7848,19 @@
             window.requestAnimationFrame(update);
           }
         }, { passive: true });
+
+        if (typeof MutationObserver !== "undefined") {
+          const obs = new MutationObserver(function () {
+            syncHeroTop();
+            if (topBarEl) {
+              topBarEl.classList.toggle("is-scrolled", (window.scrollY || 0) > 18);
+            }
+          });
+          if (featuredSlotEl) obs.observe(featuredSlotEl, { childList: true });
+          if (catalogViewEl) obs.observe(catalogViewEl, { attributes: true, attributeFilter: ["class"] });
+        }
+
+        update();
       })();
 
       fetchCatalog();
