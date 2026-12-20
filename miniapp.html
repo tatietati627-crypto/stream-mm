@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>Kino+</title>
   <meta name="theme-color" content="#000000" id="themeColorMeta" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&display=swap" rel="stylesheet" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
   <style>
@@ -151,6 +154,183 @@
     @keyframes pulseFade {
       0%, 100% { opacity: 0.42; }
       50% { opacity: 0.88; }
+    }
+
+    /* Animated Hand-Drawn Kino+ Splash Screen */
+    @keyframes kinoStrokeDraw {
+      to { stroke-dashoffset: 0; }
+    }
+
+    @keyframes kinoPlusPop {
+      0% { transform: scale(1); filter: drop-shadow(0 0 0 rgba(238, 80, 135, 0)); }
+      45% { transform: scale(1.13); filter: drop-shadow(0 0 22px rgba(255, 255, 255, 0.72)) drop-shadow(0 0 36px rgba(238, 80, 135, 0.55)); }
+      100% { transform: scale(1); filter: drop-shadow(0 0 12px rgba(255, 255, 255, 0.16)); }
+    }
+
+    @keyframes kinoGlowRise {
+      0% { opacity: 0; transform: scale(0.84); }
+      65% { opacity: 0.75; transform: scale(1.02); }
+      100% { opacity: 0.9; transform: scale(1); }
+    }
+
+    @keyframes kinoStageSettle {
+      from { opacity: 0.35; transform: scale(0.95); }
+      to { opacity: 1; transform: scale(1); }
+    }
+
+    @keyframes kinoSubSweep {
+      0% { transform: translate3d(-100%, 0, 0); }
+      100% { transform: translate3d(0, 0, 0); }
+    }
+
+    @keyframes kinoSubTrace {
+      0% { stroke-dashoffset: 320; opacity: 0.25; }
+      20% { opacity: 1; }
+      100% { stroke-dashoffset: 0; opacity: 0.95; }
+    }
+
+    @keyframes kinoSubFillIn {
+      0% { opacity: 0; transform: translate3d(0, 4px, 0); }
+      100% { opacity: 1; transform: translate3d(0, 0, 0); }
+    }
+
+    .kino-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      background: #000000;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      padding: 24px;
+      opacity: 1;
+      transform: scale(1);
+      transition: opacity 460ms cubic-bezier(0.16, 1, 0.3, 1), transform 460ms cubic-bezier(0.16, 1, 0.3, 1);
+      will-change: opacity, transform;
+    }
+
+    .kino-splash.is-leaving {
+      opacity: 0;
+      transform: scale(1.04);
+      pointer-events: none;
+    }
+
+    .kino-splash-stage {
+      position: relative;
+      width: min(320px, 68vw);
+      aspect-ratio: 730 / 308;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      animation: kinoStageSettle 1900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    .kino-splash-glow {
+      position: absolute;
+      inset: -28% -14%;
+      border-radius: 50%;
+      background: radial-gradient(circle at 72% 52%, rgba(238, 80, 135, 0.22) 0%, rgba(255, 255, 255, 0.08) 38%, rgba(0, 0, 0, 0) 72%);
+      filter: blur(24px);
+      pointer-events: none;
+      animation: kinoGlowRise 2000ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    }
+
+    .kino-splash-svg {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      height: 100%;
+      display: block;
+      overflow: visible;
+    }
+
+    .kino-stroke {
+      stroke-dasharray: 102;
+      stroke-dashoffset: 102;
+      animation-name: kinoStrokeDraw;
+      animation-fill-mode: forwards;
+      animation-timing-function: cubic-bezier(0.32, 0.04, 0.22, 1);
+    }
+
+    .kino-stroke-k1 { animation-delay: 0.08s; animation-duration: 0.28s; }
+    .kino-stroke-k2 { animation-delay: 0.26s; animation-duration: 0.44s; }
+    .kino-stroke-istem { animation-delay: 0.56s; animation-duration: 0.20s; }
+    .kino-stroke-idot { animation-delay: 0.70s; animation-duration: 0.36s; }
+    .kino-stroke-n { animation-delay: 0.94s; animation-duration: 0.38s; }
+    .kino-stroke-o { animation-delay: 1.22s; animation-duration: 0.42s; }
+    .kino-stroke-p1 { animation-delay: 1.54s; animation-duration: 0.20s; }
+    .kino-stroke-p2 { animation-delay: 1.66s; animation-duration: 0.20s; }
+
+    .kino-plus-pop {
+      transform-origin: 660px 165px;
+      animation: kinoPlusPop 440ms cubic-bezier(0.22, 1.28, 0.36, 1) 1.82s both;
+    }
+
+    .kino-splash-sub {
+      position: relative;
+      width: min(296px, 74vw);
+      aspect-ratio: 540 / 64;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .kino-sub-svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      overflow: visible;
+    }
+
+    .kino-sub-text-base {
+      font-family: "Caveat", "Segoe Script", "Bradley Hand", "Apple Chancery", cursive;
+      font-size: 40px;
+      font-weight: 700;
+      letter-spacing: 0.025em;
+      text-anchor: middle;
+      dominant-baseline: central;
+    }
+
+    .kino-sub-wipe {
+      transform: translate3d(-100%, 0, 0);
+      animation: kinoSubSweep 760ms cubic-bezier(0.28, 0.06, 0.2, 1) 1.66s forwards;
+    }
+
+    .kino-sub-outline {
+      fill: none;
+      stroke: rgba(255, 255, 255, 0.94);
+      stroke-width: 1.25;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-dasharray: 320;
+      stroke-dashoffset: 320;
+      animation: kinoSubTrace 780ms cubic-bezier(0.28, 0.06, 0.2, 1) 1.66s both;
+    }
+
+    .kino-sub-fill {
+      fill: rgba(255, 255, 255, 0.94);
+      filter: drop-shadow(0 0 10px rgba(255, 255, 255, 0.14));
+      animation: kinoSubFillIn 420ms cubic-bezier(0.16, 1, 0.3, 1) 2.02s both;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .kino-stroke {
+        animation: none !important;
+        stroke-dashoffset: 0 !important;
+      }
+      .kino-plus-pop,
+      .kino-splash-stage,
+      .kino-splash-glow,
+      .kino-sub-wipe,
+      .kino-sub-outline,
+      .kino-sub-fill {
+        animation: none !important;
+        transform: none !important;
+        stroke-dashoffset: 0 !important;
+        opacity: 1 !important;
+      }
     }
 
     .anim-reveal {
@@ -714,12 +894,12 @@
     .shelf-scroller {
       display: flex;
       align-items: flex-start;
-      gap: 10px;
+      gap: 12px;
       overflow-x: auto;
       scroll-snap-type: x proximity;
       scrollbar-width: none;
       -webkit-overflow-scrolling: touch;
-      padding: 2px 2px 6px;
+      padding: 2px 2px 8px;
       margin: 0 -2px;
     }
 
@@ -728,8 +908,8 @@
     }
 
     .shelf-card {
-      flex: 0 0 110px;
-      width: 110px;
+      flex: 0 0 112px;
+      width: 112px;
       scroll-snap-align: start;
       display: block;
       appearance: none;
@@ -746,20 +926,29 @@
 
     @media (min-width: 600px) {
       .shelf-card {
-        flex: 0 0 130px;
-        width: 130px;
+        flex: 0 0 132px;
+        width: 132px;
       }
     }
 
     @media (min-width: 960px) {
       .shelf-card {
-        flex: 0 0 144px;
-        width: 144px;
+        flex: 0 0 148px;
+        width: 148px;
       }
     }
 
     .shelf-card:active {
       transform: scale(0.95);
+    }
+
+    @media (hover: hover) {
+      .shelf-card:hover .poster-img.loaded {
+        transform: scale(1.035);
+      }
+      .shelf-card:hover {
+        transform: translate3d(0, -2px, 0);
+      }
     }
 
     /* Section Header & Sort Control for Library Grid */
@@ -816,42 +1005,42 @@
     .catalog-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
+      gap: 12px;
       align-items: start;
     }
 
     @media (min-width: 350px) {
       .catalog-grid {
         grid-template-columns: repeat(3, minmax(0, 1fr));
-        gap: 10px;
+        gap: 12px;
       }
     }
 
     @media (min-width: 580px) {
       .catalog-grid {
         grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 12px;
+        gap: 14px;
       }
     }
 
     @media (min-width: 820px) {
       .catalog-grid {
         grid-template-columns: repeat(5, minmax(0, 1fr));
-        gap: 13px;
+        gap: 15px;
       }
     }
 
     @media (min-width: 1040px) {
       .catalog-grid {
         grid-template-columns: repeat(6, minmax(0, 1fr));
-        gap: 14px;
+        gap: 16px;
       }
     }
 
     @media (min-width: 1180px) {
       .catalog-grid {
         grid-template-columns: repeat(7, minmax(0, 1fr));
-        gap: 14px;
+        gap: 16px;
       }
     }
 
@@ -867,19 +1056,19 @@
       text-align: left;
       cursor: pointer;
       min-width: 0;
-      transition: transform 280ms var(--ease-spring);
+      transition: transform 260ms var(--ease-spring);
     }
 
     .movie-card:active {
-      transform: scale(0.94);
+      transform: scale(0.95);
     }
 
     @media (hover: hover) {
       .movie-card:hover .poster-img.loaded {
-        transform: scale(1.045);
+        transform: scale(1.035);
       }
       .movie-card:hover {
-        transform: translate3d(0, -3px, 0);
+        transform: translate3d(0, -2px, 0);
       }
     }
 
@@ -892,9 +1081,14 @@
       border-radius: var(--radius-poster);
       overflow: hidden;
       background: var(--tg-theme-secondary-bg-color);
-      border: 1px solid var(--hairline);
-      margin-bottom: 7px;
-      transition: border-color 260ms var(--ease-silk), box-shadow 300ms var(--ease-silk);
+      border: none;
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+      margin-bottom: 8px;
+      transition: box-shadow 280ms var(--ease-silk);
+    }
+
+    :root[data-theme="light"] .poster-box {
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08), inset 0 0 0 1px rgba(15, 23, 42, 0.06);
     }
 
     .poster-img {
@@ -909,7 +1103,7 @@
       object-position: center;
       display: block;
       opacity: 0;
-      transform: scale(1.03);
+      transform: scale(1.02);
       transition: opacity 420ms var(--ease-silk), transform 520ms var(--ease-silk);
       will-change: transform, opacity;
     }
@@ -917,47 +1111,6 @@
     .poster-img.loaded {
       opacity: 1;
       transform: scale(1);
-    }
-
-    .poster-rating {
-      position: absolute;
-      top: 6px;
-      left: 6px;
-      z-index: 2;
-      padding: 2px 6px;
-      border-radius: var(--radius-pill);
-      background: rgba(12, 14, 18, 0.78);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      color: #fbbf24;
-      font-size: 10.5px;
-      font-weight: 700;
-      font-variant-numeric: tabular-nums;
-      line-height: 1.25;
-      pointer-events: none;
-    }
-
-    .poster-extras-tag {
-      position: absolute;
-      left: 6px;
-      bottom: 8px;
-      z-index: 2;
-      max-width: calc(100% - 12px);
-      padding: 3px 9px;
-      border-radius: 999px;
-      background: rgba(12, 14, 18, 0.8);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      border: none;
-      color: #f4f4f5;
-      font-size: 9.5px;
-      font-weight: 700;
-      letter-spacing: 0.02em;
-      line-height: 1.3;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      pointer-events: none;
     }
 
     .featured-extras-line {
@@ -985,15 +1138,15 @@
 
     .poster-fallback-type {
       font-size: 11px;
-      font-weight: 700;
+      font-weight: 600;
       color: var(--tg-theme-hint-color);
       margin-bottom: 4px;
     }
 
     .poster-fallback-title {
       font-size: 13px;
-      font-weight: 700;
-      line-height: 1.25;
+      font-weight: 600;
+      line-height: 1.28;
       display: -webkit-box;
       -webkit-line-clamp: 3;
       -webkit-box-orient: vertical;
@@ -1005,7 +1158,7 @@
       left: 0;
       right: 0;
       bottom: 0;
-      height: 4px;
+      height: 3px;
       background: rgba(0, 0, 0, 0.45);
     }
 
@@ -1016,11 +1169,11 @@
 
     .card-title {
       font-size: 13px;
-      font-weight: 700;
-      line-height: 1.28;
-      min-height: 2.56em;
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: -0.01em;
       color: var(--tg-theme-text-color);
-      margin: 0 0 2px;
+      margin: 0 0 3px;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
@@ -1035,11 +1188,22 @@
 
     .card-meta {
       font-size: 11.5px;
+      line-height: 1.3;
       color: var(--tg-theme-hint-color);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
       font-variant-numeric: tabular-nums;
+    }
+
+    .card-meta-rating {
+      color: #f59e0b;
+      font-weight: 600;
+    }
+
+    :root[data-theme="dark"] .card-meta-rating,
+    :root:not([data-theme="light"]) .card-meta-rating {
+      color: #fbbf24;
     }
 
     /* Detail & Apple TV Full-Bleed Hero View */
@@ -2447,7 +2611,7 @@
       font-weight: 700;
       opacity: 0;
       pointer-events: none;
-      z-index: 60;
+      z-index: 120;
       transition: opacity 280ms var(--ease-silk), transform 340ms var(--ease-spring);
       white-space: nowrap;
     }
@@ -4297,9 +4461,499 @@
       border-color: var(--tg-theme-text-color);
       box-shadow: 0 0 0 2px var(--tg-theme-bg-color) inset;
     }
+
+    /* Post-Splash Netflix-Style Profile Selection Gate */
+    .profile-gate {
+      position: fixed;
+      inset: 0;
+      z-index: 65;
+      background: #000000;
+      color: #ffffff;
+      display: none;
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      overflow-y: auto;
+      overflow-x: hidden;
+      -webkit-overflow-scrolling: touch;
+      padding: 0;
+      opacity: 1;
+      transform: scale(1);
+      transition: opacity 380ms var(--ease-silk), transform 380ms var(--ease-silk);
+    }
+
+    .profile-gate.visible {
+      display: flex;
+      animation: viewFadeSlide 420ms var(--ease-silk) both;
+    }
+
+    .profile-gate.is-leaving {
+      opacity: 0;
+      transform: scale(1.03);
+      pointer-events: none;
+    }
+
+    .profile-gate-hero {
+      position: relative;
+      width: 100%;
+      flex: 0 0 auto;
+      min-height: clamp(220px, 43dvh, 420px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      padding: calc(28px + var(--safe-top)) 20px 58px;
+      background: #070709;
+    }
+
+    .profile-gate-bg {
+      position: absolute;
+      inset: 0;
+      z-index: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .profile-gate-bg-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      opacity: 0.94;
+      filter: saturate(1.06) brightness(0.90);
+      transform: scale(1.01);
+    }
+
+    .profile-gate-scrim {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(ellipse 68% 58% at 50% 48%, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.14) 58%, rgba(0, 0, 0, 0.48) 100%),
+        linear-gradient(180deg, rgba(0, 0, 0, 0.40) 0%, rgba(0, 0, 0, 0.10) 42%, rgba(0, 0, 0, 0.56) 100%);
+    }
+
+    .profile-gate-logo-wrap {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    .profile-gate-logo-svg {
+      width: clamp(190px, 48vw, 310px);
+      height: auto;
+      display: block;
+      filter:
+        drop-shadow(0 6px 28px rgba(0, 0, 0, 0.78))
+        drop-shadow(0 2px 10px rgba(0, 0, 0, 0.65));
+    }
+
+    .netflix-arch-divider {
+      position: relative;
+      z-index: 3;
+      width: 100%;
+      height: 126px;
+      margin-top: -54px;
+      margin-bottom: -76px;
+      flex: 0 0 auto;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .netflix-arch-svg {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      display: block;
+      overflow: visible;
+    }
+
+    .profile-gate-lower {
+      position: relative;
+      z-index: 4;
+      width: 100%;
+      flex: 1 0 auto;
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0) 0px, #000000 76px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding: 18px 20px calc(28px + var(--safe-bottom));
+    }
+
+    .profile-gate-inner {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      max-width: 660px;
+      margin: auto 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 20px;
+    }
+
+    .profile-gate-heading {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .profile-gate-title {
+      margin: 0;
+      font-size: clamp(22px, 4.6vw, 32px);
+      font-weight: 500;
+      letter-spacing: -0.015em;
+      line-height: 1.18;
+      color: #ffffff;
+    }
+
+    .profile-gate-sub {
+      margin: 0;
+      max-width: 360px;
+      font-size: 13.5px;
+      line-height: 1.45;
+      color: rgba(255, 255, 255, 0.68);
+    }
+
+    .netflix-profiles-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-start;
+      justify-content: center;
+      gap: clamp(14px, 3.2vw, 24px);
+      width: 100%;
+    }
+
+    .netflix-profile-tile {
+      width: clamp(78px, 21vw, 108px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+      background: transparent;
+      border: none;
+      padding: 0;
+      margin: 0;
+      cursor: pointer;
+      color: #ffffff;
+      text-align: center;
+      transition: transform 220ms var(--ease-spring);
+    }
+
+    .netflix-profile-tile:active {
+      transform: scale(0.95);
+    }
+
+    .netflix-avatar-box {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 1 / 1;
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: clamp(26px, 6.5vw, 36px);
+      font-weight: 700;
+      color: #ffffff;
+      letter-spacing: -0.02em;
+      background: linear-gradient(145deg, #ee5087 0%, #9b224f 100%);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.62);
+      transition: transform 220ms var(--ease-spring), box-shadow 200ms var(--ease-silk);
+    }
+
+    .netflix-profile-tile:focus-visible {
+      outline: none;
+    }
+
+    .netflix-profile-tile:focus-visible .netflix-avatar-box,
+    .netflix-profile-tile:hover .netflix-avatar-box {
+      transform: scale(1.04);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.72), 0 0 0 2.5px #ffffff;
+    }
+
+    .netflix-profile-tile:hover .netflix-profile-name,
+    .netflix-profile-tile:focus-visible .netflix-profile-name {
+      color: #ffffff;
+    }
+
+    .netflix-avatar-box img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .netflix-avatar-box.is-guest {
+      background: #1f242d;
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.62), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+    }
+
+    .netflix-avatar-box.is-login {
+      background: linear-gradient(145deg, #1b2a4a 0%, #0f172a 100%);
+      box-shadow: 0 10px 24px rgba(0, 0, 0, 0.62), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+    }
+
+    .netflix-avatar-box.is-add {
+      background: #141414;
+      box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.22);
+      color: rgba(255, 255, 255, 0.72);
+    }
+
+    .netflix-avatar-lock {
+      position: absolute;
+      right: 6px;
+      bottom: 6px;
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #ffffff;
+      z-index: 2;
+    }
+
+    .netflix-profile-label {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 2px;
+      width: 100%;
+    }
+
+    .netflix-profile-name {
+      font-size: 13px;
+      font-weight: 500;
+      line-height: 1.25;
+      color: rgba(255, 255, 255, 0.72);
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      transition: color 200ms var(--ease-silk);
+    }
+
+    .netflix-profile-sub {
+      font-size: 11px;
+      font-weight: 400;
+      color: rgba(255, 255, 255, 0.42);
+    }
+
+    .netflix-gate-actions {
+      width: 100%;
+      max-width: 310px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 9px;
+      margin-top: 2px;
+    }
+
+    .netflix-gate-btn {
+      width: 100%;
+      min-height: 44px;
+      padding: 0 18px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.06);
+      color: rgba(255, 255, 255, 0.90);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: background-color 200ms var(--ease-silk), border-color 200ms var(--ease-silk), transform 200ms var(--ease-spring);
+    }
+
+    .netflix-gate-btn:hover {
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.30);
+    }
+
+    .netflix-gate-btn:active {
+      transform: scale(0.97);
+    }
+
+    .netflix-gate-btn.primary {
+      border: none;
+      background: #e50914;
+      color: #ffffff;
+    }
+
+    .netflix-gate-btn.primary:hover {
+      background: #f40612;
+    }
+
+    .netflix-gate-btn.tg {
+      border: none;
+      background: #0088cc;
+      color: #ffffff;
+    }
+
+    .netflix-gate-btn.subtle {
+      width: auto;
+      min-height: 36px;
+      padding: 0 18px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: transparent;
+      color: rgba(255, 255, 255, 0.68);
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .netflix-gate-btn.subtle:hover {
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.48);
+      background: rgba(255, 255, 255, 0.05);
+    }
+
+    .netflix-gate-tip {
+      margin: 2px 0 0;
+      font-size: 11.5px;
+      line-height: 1.4;
+      color: rgba(255, 255, 255, 0.45);
+    }
+
+    @media (max-height: 700px) {
+      .profile-gate-hero {
+        min-height: clamp(185px, 38dvh, 270px);
+        padding: calc(18px + var(--safe-top)) 16px 46px;
+      }
+      .profile-gate-logo-svg {
+        width: clamp(160px, 42vw, 230px);
+      }
+      .profile-gate-inner {
+        gap: 16px;
+      }
+    }
   </style>
 </head>
 <body>
+  <div id="kinoSplash" class="kino-splash" aria-hidden="true">
+    <div class="kino-splash-stage">
+      <div class="kino-splash-glow"></div>
+      <svg class="kino-splash-svg" viewBox="0 0 730 308" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Kino+">
+        <defs>
+          <mask id="kinoMaskK" maskUnits="userSpaceOnUse">
+            <rect x="0" y="0" width="730" height="308" fill="#000"/>
+            <path class="kino-stroke kino-stroke-k1" pathLength="100" d="M34,0 L34,306" stroke="#fff" stroke-width="72" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+            <path class="kino-stroke kino-stroke-k2" pathLength="100" d="M178,16 Q205,28 185,80 Q152,126 38,148 Q6,154 42,168 Q122,174 164,224 L208,306" stroke="#fff" stroke-width="72" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          </mask>
+          <mask id="kinoMaskIStem" maskUnits="userSpaceOnUse">
+            <rect x="0" y="0" width="730" height="308" fill="#000"/>
+            <path class="kino-stroke kino-stroke-istem" pathLength="100" d="M260,148 L260,294" stroke="#fff" stroke-width="56" stroke-linecap="round" fill="none"/>
+          </mask>
+          <mask id="kinoMaskIDot" maskUnits="userSpaceOnUse">
+            <rect x="0" y="0" width="730" height="308" fill="#000"/>
+            <path class="kino-stroke kino-stroke-idot" pathLength="100" d="M240,128 C222,92 238,52 290,38 C340,48 332,90 275,118 C235,102 252,65 295,58" stroke="#fff" stroke-width="60" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          </mask>
+          <mask id="kinoMaskN" maskUnits="userSpaceOnUse">
+            <rect x="0" y="0" width="730" height="308" fill="#000"/>
+            <path class="kino-stroke kino-stroke-n" pathLength="100" d="M316,290 L326,172 Q352,208 388,272 Q408,232 405,132" stroke="#fff" stroke-width="64" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          </mask>
+          <mask id="kinoMaskO" maskUnits="userSpaceOnUse">
+            <rect x="0" y="0" width="730" height="308" fill="#000"/>
+            <path class="kino-stroke kino-stroke-o" pathLength="100" d="M465,296 C442,248 450,185 495,158 C550,162 572,208 548,258 C496,284 462,246 485,185 C502,168 524,170 532,172" stroke="#fff" stroke-width="64" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+          </mask>
+          <mask id="kinoMaskPlus" maskUnits="userSpaceOnUse">
+            <rect x="0" y="0" width="730" height="308" fill="#000"/>
+            <path class="kino-stroke kino-stroke-p1" pathLength="100" d="M592,164 L728,158" stroke="#fff" stroke-width="56" stroke-linecap="round" fill="none"/>
+            <path class="kino-stroke kino-stroke-p2" pathLength="100" d="M662,96 L653,234" stroke="#fff" stroke-width="56" stroke-linecap="round" fill="none"/>
+          </mask>
+        </defs>
+        <path d="M184.9,2.0C188.2,1.8 190.7,1.9 194.0,2.7C196.9,3.5 197.5,4.0 200.0,5.8C202.5,7.6 203.5,8.2 205.4,11.0C207.5,13.9 208.1,15.2 209.3,19.0C210.6,23.0 210.8,24.4 211.1,29.0C211.3,33.8 211.3,35.7 210.4,41.0C209.2,48.9 208.6,54.5 205.2,65.0C201.9,75.6 200.5,78.7 195.2,89.0C189.9,99.3 187.9,102.5 181.1,112.0C174.3,121.5 172.5,123.6 164.4,132.0C155.4,141.2 140.4,154.0 140.4,154.0C140.4,154.0 152.7,165.7 159.3,173.0C164.7,178.9 165.7,180.4 170.3,187.0C175.3,194.3 177.4,197.2 182.2,206.0C187.1,214.8 188.6,218.0 192.4,227.0C196.0,235.8 196.7,237.8 199.1,247.0C201.8,256.9 202.9,261.9 204.3,272.0C205.6,281.4 205.6,286.6 205.4,293.0C205.3,296.7 204.6,298.6 203.4,301.0C202.5,302.9 201.6,303.3 200.0,304.1C198.4,304.9 197.5,304.7 196.0,304.7C194.6,304.8 194.2,304.9 193.0,304.2C191.4,303.4 189.8,303.2 188.9,301.0C185.5,292.2 183.4,279.2 177.3,264.0C171.3,249.1 169.7,245.7 161.3,232.0C152.5,217.7 146.3,210.2 137.3,199.0C130.4,190.4 126.4,186.7 120.6,181.0C116.6,177.0 116.6,172.5 111.0,172.9C102.7,173.7 95.7,180.9 83.0,184.2C70.3,187.5 53.2,188.0 53.2,188.0C53.2,188.0 55.5,265.0 55.1,289.0C55.0,293.0 53.8,294.3 51.3,297.0C48.9,299.7 47.7,300.4 44.0,301.4C39.7,302.5 36.6,302.3 32.0,302.1C27.9,301.8 25.7,301.4 23.0,300.1C20.9,299.0 20.6,297.8 19.7,296.0C18.8,294.4 19.0,293.8 18.9,292.0C18.2,284.3 16.9,275.0 16.8,261.0C16.5,235.9 19.1,197.6 17.5,178.0C17.2,173.5 12.3,174.6 9.5,172.0C7.0,169.6 6.2,169.2 4.8,166.0C3.1,162.0 2.2,158.4 1.8,154.0C1.4,150.4 2.0,149.3 2.8,146.0C3.6,142.7 3.7,141.8 5.6,139.0C8.7,134.2 16.3,132.5 17.1,124.0C19.5,95.6 15.8,36.0 16.9,10.0C17.0,7.0 19.1,6.5 22.0,5.6C26.0,4.4 30.4,4.2 35.0,4.5C38.7,4.8 40.2,5.4 42.9,7.0C45.5,8.6 46.9,9.0 47.3,12.0C48.9,22.6 49.4,35.6 50.3,55.0C51.4,77.4 52.0,114.0 52.0,114.0C52.0,114.0 59.8,114.4 66.0,115.7C72.8,117.2 75.5,117.8 83.0,120.6C90.9,123.5 95.2,125.5 102.0,128.9C107.6,131.7 114.0,136.1 114.0,136.1C114.0,136.1 121.2,130.9 126.5,126.0C133.6,119.4 138.4,114.8 146.2,106.0C153.9,97.4 155.6,95.4 162.2,86.0C168.8,76.5 171.0,73.3 176.5,63.0C182.0,52.7 184.4,46.5 187.1,39.0C188.7,34.7 188.8,32.3 189.1,29.0C189.2,26.7 189.0,25.8 188.4,24.0C187.7,22.3 187.4,21.6 186.0,20.6C184.6,19.7 183.7,19.0 182.0,19.8C179.6,20.8 177.2,24.1 175.0,25.5C173.8,26.3 173.3,26.6 172.0,26.1C170.6,25.5 169.5,24.8 168.7,23.0C168.0,21.2 168.2,20.2 168.6,18.0C169.1,15.6 169.4,14.5 170.7,12.0C172.2,9.5 173.2,8.4 175.0,6.6C176.6,5.0 177.0,4.7 179.0,3.7C181.2,2.7 182.2,2.2 184.9,2.0Z M52.0,135.8L53.0,165.2C53.0,165.2 62.6,165.6 70.0,163.4C78.2,160.9 90.3,154.0 90.3,154.0C90.3,154.0 77.4,144.6 69.0,140.6C61.8,137.2 52.0,135.8 52.0,135.8Z" fill="#ffffff" fill-rule="evenodd" mask="url(#kinoMaskK)"/>
+        <path d="M253.6,151.0C255.4,150.7 257.2,150.3 260.0,150.8C263.0,151.3 264.6,151.7 267.0,153.5C269.4,155.3 269.8,156.3 271.1,159.0C272.3,161.7 272.4,162.8 272.5,166.0C273.6,192.4 276.1,252.2 276.2,279.0C276.2,283.1 275.5,285.0 273.0,287.6C270.5,290.2 268.8,290.2 265.0,290.8C261.0,291.3 258.5,291.0 255.0,290.1C252.0,289.4 251.0,289.0 248.9,287.0C246.9,285.0 246.6,283.9 245.7,281.0C244.6,276.8 243.9,273.9 243.6,268.0C243.1,258.1 242.9,250.4 243.5,236.0C244.2,219.1 245.1,208.6 246.7,191.0C248.2,175.2 249.7,164.6 250.8,156.0C251.0,154.1 251.3,153.1 251.9,152.0C252.3,151.2 252.7,151.1 253.6,151.0Z" fill="#ffffff" fill-rule="evenodd" mask="url(#kinoMaskIStem)"/>
+        <path d="M281.4,27.0C287.8,25.8 289.7,25.8 296.0,26.1C302.3,26.5 305.0,27.0 310.0,28.6C314.2,29.8 315.6,30.4 318.7,33.0C321.8,35.6 320.9,38.5 324.0,40.4C327.1,42.3 329.5,40.6 333.0,41.8C336.4,42.9 337.3,43.7 340.0,45.7C342.7,47.7 343.4,48.3 345.2,51.0C347.0,53.7 347.8,54.6 348.4,58.0C349.1,62.0 349.0,64.6 348.4,69.0C347.7,73.2 347.4,74.2 345.4,78.0C342.7,83.1 340.2,86.9 336.2,92.0C332.7,96.5 331.7,97.2 327.5,101.0C323.0,105.0 321.4,106.3 316.0,110.0C310.2,114.0 307.2,115.9 301.0,119.0C295.4,121.9 293.9,122.6 288.0,124.4C282.1,126.1 279.5,126.5 274.0,127.2C269.1,127.7 267.9,127.7 263.0,127.2C256.8,126.6 251.5,122.8 246.0,124.3C240.5,125.8 241.1,131.9 238.0,134.1C235.8,135.6 234.3,135.0 232.0,134.1C229.7,133.2 229.2,132.2 227.6,130.0C226.0,127.8 225.5,126.6 224.7,124.0C223.9,121.4 223.7,120.6 223.8,118.0C224.0,115.4 226.1,114.6 225.2,112.0C224.1,108.5 220.8,106.2 218.7,102.0C216.7,98.2 216.2,97.2 215.6,93.0C215.0,88.4 215.0,85.6 215.7,81.0C216.3,76.8 216.6,75.8 218.7,72.0C221.5,66.7 223.4,63.1 228.7,57.0C234.0,50.8 235.9,49.0 243.0,43.8C250.3,38.4 253.6,36.3 262.0,32.6C270.3,29.0 273.9,28.4 281.4,27.0Z M263.0,54.9C259.0,56.4 255.7,57.5 251.0,60.8C246.3,64.2 244.8,66.0 241.6,70.0C238.7,73.6 237.8,74.8 236.6,79.0C235.5,83.2 236.3,89.0 236.3,89.0L269.7,55.0C269.7,55.0 269.5,54.1 269.0,54.1C267.5,54.1 265.6,54.0 263.0,54.9Z M316.0,57.0C310.9,57.4 307.9,58.1 302.0,60.8C295.4,63.9 292.6,65.5 286.0,70.9C278.9,76.7 275.8,79.9 269.7,87.0C264.0,93.7 258.6,103.0 258.6,103.0C258.6,103.0 266.0,104.4 272.0,104.0C278.7,103.7 282.2,103.1 289.0,101.4C295.5,99.8 297.1,99.2 303.0,96.4C308.9,93.5 310.9,92.6 316.0,88.4C321.1,84.1 323.5,81.9 326.3,77.0C328.8,72.6 328.3,69.3 328.7,66.0C329.0,64.2 328.9,63.6 328.1,62.0C327.2,60.4 326.9,59.4 325.0,58.6C322.3,57.5 320.1,56.5 316.0,57.0Z" fill="#ffffff" fill-rule="evenodd" mask="url(#kinoMaskIDot)"/>
+        <path d="M380.5,130.0C382.6,129.3 385.2,128.9 388.0,130.8C392.4,133.6 395.7,136.7 400.3,143.0C405.7,150.3 408.0,154.5 412.4,164.0C416.8,173.5 417.7,177.0 420.4,186.0C422.8,194.4 423.3,196.3 424.3,205.0C425.5,214.2 425.7,218.8 425.5,228.0C425.3,236.6 424.8,239.7 423.4,247.0C422.1,253.5 421.6,255.3 419.2,261.0C416.7,266.7 415.9,268.6 412.3,273.0C408.8,277.3 407.0,278.8 403.0,281.1C399.4,283.1 398.1,283.5 394.0,283.1C389.8,282.7 387.7,282.3 384.0,279.2C378.9,275.0 375.5,271.8 370.7,264.0C361.8,249.2 350.5,224.8 343.3,212.0C341.5,208.8 338.0,205.9 338.0,205.9C338.0,205.9 335.9,209.1 335.7,212.0C334.6,223.9 334.4,245.0 333.2,260.0C332.5,269.1 331.6,274.3 330.3,280.0C329.7,282.9 329.0,283.9 327.6,286.0C326.3,287.8 325.9,288.4 324.0,289.3C322.1,290.3 321.2,290.5 319.0,290.4C316.8,290.4 316.0,290.5 314.0,289.3C311.7,287.8 310.4,286.9 308.6,284.0C306.6,280.6 305.8,278.7 304.8,274.0C303.6,268.3 303.3,265.2 303.1,258.0C302.8,250.5 302.9,248.1 303.8,240.0C304.8,230.1 305.3,225.0 307.7,213.0C310.1,200.7 311.8,193.7 314.7,184.0C316.8,177.0 317.9,174.1 320.8,169.0C323.3,164.7 325.5,162.7 328.0,160.7C329.4,159.5 330.2,159.7 332.0,159.7C333.8,159.7 334.4,159.6 336.0,160.6C338.3,162.0 340.2,162.9 342.4,166.0C353.7,182.6 376.5,219.2 387.7,236.0C389.7,239.1 391.4,240.7 393.0,242.2C393.7,242.8 394.3,242.9 395.0,242.7C395.7,242.4 396.1,241.9 396.2,241.0C396.5,236.7 396.7,231.1 396.3,223.0C395.9,214.9 396.1,212.4 394.2,204.0C390.3,186.4 382.1,158.4 378.6,143.0C377.7,139.0 377.9,136.9 378.3,134.0C378.6,132.0 378.5,130.6 380.5,130.0Z" fill="#ffffff" fill-rule="evenodd" mask="url(#kinoMaskN)"/>
+        <path d="M507.8,145.0C515.0,143.9 516.9,143.9 524.0,144.7C531.1,145.5 535.2,146.9 540.0,148.6C543.0,149.6 544.0,150.5 546.0,152.3C547.8,154.0 548.6,155.4 549.0,157.0C549.4,158.3 549.0,158.9 548.0,159.8C546.7,160.9 543.2,162.0 543.2,162.0C543.2,162.0 554.9,163.5 561.0,165.9C566.2,168.0 567.8,169.7 571.2,173.0C574.2,176.0 574.6,177.1 576.4,181.0C578.4,185.4 579.2,187.5 580.3,193.0C581.4,198.5 581.6,200.1 581.4,206.0C581.2,212.2 580.8,214.8 579.2,221.0C577.7,227.1 576.9,228.5 574.3,234.0C571.7,239.5 571.0,240.9 567.4,246.0C563.8,251.1 562.6,252.5 558.0,257.1C553.1,262.0 551.2,263.9 545.0,268.3C538.8,272.7 537.0,273.7 530.0,277.1C522.7,280.7 520.4,281.9 512.0,284.4C503.6,286.8 499.3,287.4 492.0,288.3C486.2,289.0 484.0,285.9 479.0,288.5C474.0,291.1 472.3,297.2 469.4,300.0C468.3,301.2 466.0,301.4 466.0,301.4C466.0,301.4 460.4,294.8 457.8,289.0C455.2,283.2 456.8,281.0 454.3,275.0C451.7,268.4 448.7,265.6 445.7,259.0C443.0,252.9 442.2,251.5 440.8,245.0C439.1,237.1 437.9,232.5 437.9,223.0C437.8,213.5 439.2,209.0 440.7,202.0C441.8,196.9 442.5,195.8 444.7,191.0C446.9,186.2 447.4,184.5 450.8,180.0C455.3,174.0 459.7,169.1 465.0,163.9C469.0,160.1 470.4,159.5 475.0,156.6C479.6,153.6 480.7,152.6 486.0,150.7C493.2,148.2 499.5,146.3 507.8,145.0Z M518.0,165.8C513.9,166.7 510.1,167.4 504.0,169.8C497.8,172.2 495.0,173.7 490.0,176.9C485.7,179.6 484.9,180.5 481.3,184.0C477.7,187.5 476.6,188.5 473.7,193.0C470.3,198.3 468.2,202.3 465.8,208.0C463.8,212.7 463.4,213.9 462.7,219.0C462.0,224.5 462.2,228.3 462.5,233.0C462.7,236.4 463.4,238.7 464.0,240.5C464.2,241.0 465.1,241.0 465.1,241.0C465.1,241.0 472.8,220.7 478.6,209.0C483.7,199.0 485.5,196.0 491.8,188.0C497.7,180.4 500.2,177.6 507.0,172.8C513.3,168.4 522.7,166.0 522.7,166.0C522.7,166.0 520.1,165.4 518.0,165.8Z M537.0,187.8C531.9,188.6 530.0,190.2 526.0,192.6C522.3,194.9 521.7,195.8 518.8,199.0C515.6,202.4 514.3,203.6 511.6,208.0C507.4,214.8 504.4,219.8 499.7,230.0C494.9,240.4 490.0,255.2 490.0,255.2C490.0,255.2 497.8,255.6 504.0,254.2C510.8,252.7 514.2,251.5 521.0,248.2C527.7,245.0 529.3,244.1 535.0,239.4C541.2,234.3 544.5,231.2 549.2,225.0C553.4,219.4 554.3,216.9 556.1,211.0C557.8,205.4 557.5,202.0 557.2,198.0C557.0,195.5 556.3,194.9 554.6,193.0C552.8,191.0 552.0,189.8 549.0,188.9C545.1,187.8 542.1,187.0 537.0,187.8Z" fill="#ffffff" fill-rule="evenodd" mask="url(#kinoMaskO)"/>
+        <g class="kino-plus-pop">
+          <path d="M656.3,99.0C660.0,98.9 663.6,98.7 668.0,99.8C672.1,100.8 676.3,104.0 676.3,104.0C676.3,104.0 673.8,112.1 673.4,119.0C672.9,129.0 674.0,149.5 674.0,149.5C674.0,149.5 707.7,144.6 718.0,143.6C719.5,143.5 719.9,144.2 721.0,145.3C722.2,146.5 722.8,147.1 723.5,149.0C724.7,152.2 725.9,155.6 726.4,160.0C726.9,164.0 726.8,166.2 726.0,169.0C725.5,171.1 725.1,172.3 723.0,172.7C711.8,174.5 675.0,177.2 675.0,177.2C675.0,177.2 679.6,213.5 679.6,225.0C679.6,227.9 677.6,228.2 675.0,229.4C671.8,230.9 668.3,231.5 665.0,231.9C662.8,232.2 662.1,232.0 660.0,231.3C657.6,230.5 656.3,230.3 654.0,228.2C651.5,225.9 650.0,224.8 648.6,221.0C647.0,216.8 647.0,214.5 646.8,209.0C646.4,199.7 647.0,178.6 647.0,178.6C647.0,178.6 633.8,178.4 625.0,177.2C616.8,176.1 612.9,175.5 607.0,173.3C602.5,171.7 600.7,170.9 598.0,167.6C595.3,164.2 594.7,162.3 594.6,158.0C594.5,153.7 595.4,151.4 597.5,148.0C599.5,144.7 600.2,142.3 604.0,142.5C610.3,142.8 616.5,147.5 626.0,149.3C635.3,151.1 647.0,150.7 647.0,150.7C647.0,150.7 647.7,115.1 648.6,104.0C648.7,102.0 649.3,101.4 651.0,100.3C652.7,99.2 653.8,99.1 656.3,99.0Z" fill="#ffffff" fill-rule="evenodd" mask="url(#kinoMaskPlus)"/>
+        </g>
+      </svg>
+    </div>
+    <div class="kino-splash-sub">
+      <svg class="kino-sub-svg" viewBox="0 0 540 64" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Britney Spears Studio">
+        <defs>
+          <linearGradient id="britneyWipeGrad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#fff"/>
+            <stop offset="88%" stop-color="#fff"/>
+            <stop offset="100%" stop-color="#000"/>
+          </linearGradient>
+          <mask id="britneyWriteMask" maskUnits="userSpaceOnUse">
+            <rect x="0" y="0" width="540" height="64" fill="#000"/>
+            <rect class="kino-sub-wipe" x="0" y="0" width="580" height="64" fill="url(#britneyWipeGrad)"/>
+          </mask>
+        </defs>
+        <text class="kino-sub-text-base kino-sub-outline" x="270" y="34">Britney Spears Studio</text>
+        <text class="kino-sub-text-base kino-sub-fill" x="270" y="34" mask="url(#britneyWriteMask)">Britney Spears Studio</text>
+      </svg>
+    </div>
+  </div>
+  <div id="profileGate" class="profile-gate" role="dialog" aria-modal="true" aria-label="Выбор профиля">
+    <div class="profile-gate-hero">
+      <div class="profile-gate-bg" aria-hidden="true">
+        <img
+          class="profile-gate-bg-img"
+          src="/assets/poster_wall.jpg"
+          alt=""
+          onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='/assets/aistudio/43a5297d2c69d445c364c8bff4c4c891ae08e8c58378486c22bed45da2d5694b_e6c87499.jpeg';}else{this.style.display='none';}"
+        />
+        <div class="profile-gate-scrim"></div>
+      </div>
+      <div class="profile-gate-logo-wrap" aria-hidden="true">
+        <svg class="profile-gate-logo-svg" viewBox="0 0 730 308" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Kino+">
+          <path d="M184.9,2.0C188.2,1.8 190.7,1.9 194.0,2.7C196.9,3.5 197.5,4.0 200.0,5.8C202.5,7.6 203.5,8.2 205.4,11.0C207.5,13.9 208.1,15.2 209.3,19.0C210.6,23.0 210.8,24.4 211.1,29.0C211.3,33.8 211.3,35.7 210.4,41.0C209.2,48.9 208.6,54.5 205.2,65.0C201.9,75.6 200.5,78.7 195.2,89.0C189.9,99.3 187.9,102.5 181.1,112.0C174.3,121.5 172.5,123.6 164.4,132.0C155.4,141.2 140.4,154.0 140.4,154.0C140.4,154.0 152.7,165.7 159.3,173.0C164.7,178.9 165.7,180.4 170.3,187.0C175.3,194.3 177.4,197.2 182.2,206.0C187.1,214.8 188.6,218.0 192.4,227.0C196.0,235.8 196.7,237.8 199.1,247.0C201.8,256.9 202.9,261.9 204.3,272.0C205.6,281.4 205.6,286.6 205.4,293.0C205.3,296.7 204.6,298.6 203.4,301.0C202.5,302.9 201.6,303.3 200.0,304.1C198.4,304.9 197.5,304.7 196.0,304.7C194.6,304.8 194.2,304.9 193.0,304.2C191.4,303.4 189.8,303.2 188.9,301.0C185.5,292.2 183.4,279.2 177.3,264.0C171.3,249.1 169.7,245.7 161.3,232.0C152.5,217.7 146.3,210.2 137.3,199.0C130.4,190.4 126.4,186.7 120.6,181.0C116.6,177.0 116.6,172.5 111.0,172.9C102.7,173.7 95.7,180.9 83.0,184.2C70.3,187.5 53.2,188.0 53.2,188.0C53.2,188.0 55.5,265.0 55.1,289.0C55.0,293.0 53.8,294.3 51.3,297.0C48.9,299.7 47.7,300.4 44.0,301.4C39.7,302.5 36.6,302.3 32.0,302.1C27.9,301.8 25.7,301.4 23.0,300.1C20.9,299.0 20.6,297.8 19.7,296.0C18.8,294.4 19.0,293.8 18.9,292.0C18.2,284.3 16.9,275.0 16.8,261.0C16.5,235.9 19.1,197.6 17.5,178.0C17.2,173.5 12.3,174.6 9.5,172.0C7.0,169.6 6.2,169.2 4.8,166.0C3.1,162.0 2.2,158.4 1.8,154.0C1.4,150.4 2.0,149.3 2.8,146.0C3.6,142.7 3.7,141.8 5.6,139.0C8.7,134.2 16.3,132.5 17.1,124.0C19.5,95.6 15.8,36.0 16.9,10.0C17.0,7.0 19.1,6.5 22.0,5.6C26.0,4.4 30.4,4.2 35.0,4.5C38.7,4.8 40.2,5.4 42.9,7.0C45.5,8.6 46.9,9.0 47.3,12.0C48.9,22.6 49.4,35.6 50.3,55.0C51.4,77.4 52.0,114.0 52.0,114.0C52.0,114.0 59.8,114.4 66.0,115.7C72.8,117.2 75.5,117.8 83.0,120.6C90.9,123.5 95.2,125.5 102.0,128.9C107.6,131.7 114.0,136.1 114.0,136.1C114.0,136.1 121.2,130.9 126.5,126.0C133.6,119.4 138.4,114.8 146.2,106.0C153.9,97.4 155.6,95.4 162.2,86.0C168.8,76.5 171.0,73.3 176.5,63.0C182.0,52.7 184.4,46.5 187.1,39.0C188.7,34.7 188.8,32.3 189.1,29.0C189.2,26.7 189.0,25.8 188.4,24.0C187.7,22.3 187.4,21.6 186.0,20.6C184.6,19.7 183.7,19.0 182.0,19.8C179.6,20.8 177.2,24.1 175.0,25.5C173.8,26.3 173.3,26.6 172.0,26.1C170.6,25.5 169.5,24.8 168.7,23.0C168.0,21.2 168.2,20.2 168.6,18.0C169.1,15.6 169.4,14.5 170.7,12.0C172.2,9.5 173.2,8.4 175.0,6.6C176.6,5.0 177.0,4.7 179.0,3.7C181.2,2.7 182.2,2.2 184.9,2.0Z M52.0,135.8L53.0,165.2C53.0,165.2 62.6,165.6 70.0,163.4C78.2,160.9 90.3,154.0 90.3,154.0C90.3,154.0 77.4,144.6 69.0,140.6C61.8,137.2 52.0,135.8 52.0,135.8Z" fill="#ffffff" fill-rule="evenodd"/>
+          <path d="M253.6,151.0C255.4,150.7 257.2,150.3 260.0,150.8C263.0,151.3 264.6,151.7 267.0,153.5C269.4,155.3 269.8,156.3 271.1,159.0C272.3,161.7 272.4,162.8 272.5,166.0C273.6,192.4 276.1,252.2 276.2,279.0C276.2,283.1 275.5,285.0 273.0,287.6C270.5,290.2 268.8,290.2 265.0,290.8C261.0,291.3 258.5,291.0 255.0,290.1C252.0,289.4 251.0,289.0 248.9,287.0C246.9,285.0 246.6,283.9 245.7,281.0C244.6,276.8 243.9,273.9 243.6,268.0C243.1,258.1 242.9,250.4 243.5,236.0C244.2,219.1 245.1,208.6 246.7,191.0C248.2,175.2 249.7,164.6 250.8,156.0C251.0,154.1 251.3,153.1 251.9,152.0C252.3,151.2 252.7,151.1 253.6,151.0Z" fill="#ffffff" fill-rule="evenodd"/>
+          <path d="M281.4,27.0C287.8,25.8 289.7,25.8 296.0,26.1C302.3,26.5 305.0,27.0 310.0,28.6C314.2,29.8 315.6,30.4 318.7,33.0C321.8,35.6 320.9,38.5 324.0,40.4C327.1,42.3 329.5,40.6 333.0,41.8C336.4,42.9 337.3,43.7 340.0,45.7C342.7,47.7 343.4,48.3 345.2,51.0C347.0,53.7 347.8,54.6 348.4,58.0C349.1,62.0 349.0,64.6 348.4,69.0C347.7,73.2 347.4,74.2 345.4,78.0C342.7,83.1 340.2,86.9 336.2,92.0C332.7,96.5 331.7,97.2 327.5,101.0C323.0,105.0 321.4,106.3 316.0,110.0C310.2,114.0 307.2,115.9 301.0,119.0C295.4,121.9 293.9,122.6 288.0,124.4C282.1,126.1 279.5,126.5 274.0,127.2C269.1,127.7 267.9,127.7 263.0,127.2C256.8,126.6 251.5,122.8 246.0,124.3C240.5,125.8 241.1,131.9 238.0,134.1C235.8,135.6 234.3,135.0 232.0,134.1C229.7,133.2 229.2,132.2 227.6,130.0C226.0,127.8 225.5,126.6 224.7,124.0C223.9,121.4 223.7,120.6 223.8,118.0C224.0,115.4 226.1,114.6 225.2,112.0C224.1,108.5 220.8,106.2 218.7,102.0C216.7,98.2 216.2,97.2 215.6,93.0C215.0,88.4 215.0,85.6 215.7,81.0C216.3,76.8 216.6,75.8 218.7,72.0C221.5,66.7 223.4,63.1 228.7,57.0C234.0,50.8 235.9,49.0 243.0,43.8C250.3,38.4 253.6,36.3 262.0,32.6C270.3,29.0 273.9,28.4 281.4,27.0Z M263.0,54.9C259.0,56.4 255.7,57.5 251.0,60.8C246.3,64.2 244.8,66.0 241.6,70.0C238.7,73.6 237.8,74.8 236.6,79.0C235.5,83.2 236.3,89.0 236.3,89.0L269.7,55.0C269.7,55.0 269.5,54.1 269.0,54.1C267.5,54.1 265.6,54.0 263.0,54.9Z M316.0,57.0C310.9,57.4 307.9,58.1 302.0,60.8C295.4,63.9 292.6,65.5 286.0,70.9C278.9,76.7 275.8,79.9 269.7,87.0C264.0,93.7 258.6,103.0 258.6,103.0C258.6,103.0 266.0,104.4 272.0,104.0C278.7,103.7 282.2,103.1 289.0,101.4C295.5,99.8 297.1,99.2 303.0,96.4C308.9,93.5 310.9,92.6 316.0,88.4C321.1,84.1 323.5,81.9 326.3,77.0C328.8,72.6 328.3,69.3 328.7,66.0C329.0,64.2 328.9,63.6 328.1,62.0C327.2,60.4 326.9,59.4 325.0,58.6C322.3,57.5 320.1,56.5 316.0,57.0Z" fill="#ffffff" fill-rule="evenodd"/>
+          <path d="M380.5,130.0C382.6,129.3 385.2,128.9 388.0,130.8C392.4,133.6 395.7,136.7 400.3,143.0C405.7,150.3 408.0,154.5 412.4,164.0C416.8,173.5 417.7,177.0 420.4,186.0C422.8,194.4 423.3,196.3 424.3,205.0C425.5,214.2 425.7,218.8 425.5,228.0C425.3,236.6 424.8,239.7 423.4,247.0C422.1,253.5 421.6,255.3 419.2,261.0C416.7,266.7 415.9,268.6 412.3,273.0C408.8,277.3 407.0,278.8 403.0,281.1C399.4,283.1 398.1,283.5 394.0,283.1C389.8,282.7 387.7,282.3 384.0,279.2C378.9,275.0 375.5,271.8 370.7,264.0C361.8,249.2 350.5,224.8 343.3,212.0C341.5,208.8 338.0,205.9 338.0,205.9C338.0,205.9 335.9,209.1 335.7,212.0C334.6,223.9 334.4,245.0 333.2,260.0C332.5,269.1 331.6,274.3 330.3,280.0C329.7,282.9 329.0,283.9 327.6,286.0C326.3,287.8 325.9,288.4 324.0,289.3C322.1,290.3 321.2,290.5 319.0,290.4C316.8,290.4 316.0,290.5 314.0,289.3C311.7,287.8 310.4,286.9 308.6,284.0C306.6,280.6 305.8,278.7 304.8,274.0C303.6,268.3 303.3,265.2 303.1,258.0C302.8,250.5 302.9,248.1 303.8,240.0C304.8,230.1 305.3,225.0 307.7,213.0C310.1,200.7 311.8,193.7 314.7,184.0C316.8,177.0 317.9,174.1 320.8,169.0C323.3,164.7 325.5,162.7 328.0,160.7C329.4,159.5 330.2,159.7 332.0,159.7C333.8,159.7 334.4,159.6 336.0,160.6C338.3,162.0 340.2,162.9 342.4,166.0C353.7,182.6 376.5,219.2 387.7,236.0C389.7,239.1 391.4,240.7 393.0,242.2C393.7,242.8 394.3,242.9 395.0,242.7C395.7,242.4 396.1,241.9 396.2,241.0C396.5,236.7 396.7,231.1 396.3,223.0C395.9,214.9 396.1,212.4 394.2,204.0C390.3,186.4 382.1,158.4 378.6,143.0C377.7,139.0 377.9,136.9 378.3,134.0C378.6,132.0 378.5,130.6 380.5,130.0Z" fill="#ffffff" fill-rule="evenodd"/>
+          <path d="M507.8,145.0C515.0,143.9 516.9,143.9 524.0,144.7C531.1,145.5 535.2,146.9 540.0,148.6C543.0,149.6 544.0,150.5 546.0,152.3C547.8,154.0 548.6,155.4 549.0,157.0C549.4,158.3 549.0,158.9 548.0,159.8C546.7,160.9 543.2,162.0 543.2,162.0C543.2,162.0 554.9,163.5 561.0,165.9C566.2,168.0 567.8,169.7 571.2,173.0C574.2,176.0 574.6,177.1 576.4,181.0C578.4,185.4 579.2,187.5 580.3,193.0C581.4,198.5 581.6,200.1 581.4,206.0C581.2,212.2 580.8,214.8 579.2,221.0C577.7,227.1 576.9,228.5 574.3,234.0C571.7,239.5 571.0,240.9 567.4,246.0C563.8,251.1 562.6,252.5 558.0,257.1C553.1,262.0 551.2,263.9 545.0,268.3C538.8,272.7 537.0,273.7 530.0,277.1C522.7,280.7 520.4,281.9 512.0,284.4C503.6,286.8 499.3,287.4 492.0,288.3C486.2,289.0 484.0,285.9 479.0,288.5C474.0,291.1 472.3,297.2 469.4,300.0C468.3,301.2 466.0,301.4 466.0,301.4C466.0,301.4 460.4,294.8 457.8,289.0C455.2,283.2 456.8,281.0 454.3,275.0C451.7,268.4 448.7,265.6 445.7,259.0C443.0,252.9 442.2,251.5 440.8,245.0C439.1,237.1 437.9,232.5 437.9,223.0C437.8,213.5 439.2,209.0 440.7,202.0C441.8,196.9 442.5,195.8 444.7,191.0C446.9,186.2 447.4,184.5 450.8,180.0C455.3,174.0 459.7,169.1 465.0,163.9C469.0,160.1 470.4,159.5 475.0,156.6C479.6,153.6 480.7,152.6 486.0,150.7C493.2,148.2 499.5,146.3 507.8,145.0Z M518.0,165.8C513.9,166.7 510.1,167.4 504.0,169.8C497.8,172.2 495.0,173.7 490.0,176.9C485.7,179.6 484.9,180.5 481.3,184.0C477.7,187.5 476.6,188.5 473.7,193.0C470.3,198.3 468.2,202.3 465.8,208.0C463.8,212.7 463.4,213.9 462.7,219.0C462.0,224.5 462.2,228.3 462.5,233.0C462.7,236.4 463.4,238.7 464.0,240.5C464.2,241.0 465.1,241.0 465.1,241.0C465.1,241.0 472.8,220.7 478.6,209.0C483.7,199.0 485.5,196.0 491.8,188.0C497.7,180.4 500.2,177.6 507.0,172.8C513.3,168.4 522.7,166.0 522.7,166.0C522.7,166.0 520.1,165.4 518.0,165.8Z M537.0,187.8C531.9,188.6 530.0,190.2 526.0,192.6C522.3,194.9 521.7,195.8 518.8,199.0C515.6,202.4 514.3,203.6 511.6,208.0C507.4,214.8 504.4,219.8 499.7,230.0C494.9,240.4 490.0,255.2 490.0,255.2C490.0,255.2 497.8,255.6 504.0,254.2C510.8,252.7 514.2,251.5 521.0,248.2C527.7,245.0 529.3,244.1 535.0,239.4C541.2,234.3 544.5,231.2 549.2,225.0C553.4,219.4 554.3,216.9 556.1,211.0C557.8,205.4 557.5,202.0 557.2,198.0C557.0,195.5 556.3,194.9 554.6,193.0C552.8,191.0 552.0,189.8 549.0,188.9C545.1,187.8 542.1,187.0 537.0,187.8Z" fill="#ffffff" fill-rule="evenodd"/>
+          <path d="M656.3,99.0C660.0,98.9 663.6,98.7 668.0,99.8C672.1,100.8 676.3,104.0 676.3,104.0C676.3,104.0 673.8,112.1 673.4,119.0C672.9,129.0 674.0,149.5 674.0,149.5C674.0,149.5 707.7,144.6 718.0,143.6C719.5,143.5 719.9,144.2 721.0,145.3C722.2,146.5 722.8,147.1 723.5,149.0C724.7,152.2 725.9,155.6 726.4,160.0C726.9,164.0 726.8,166.2 726.0,169.0C725.5,171.1 725.1,172.3 723.0,172.7C711.8,174.5 675.0,177.2 675.0,177.2C675.0,177.2 679.6,213.5 679.6,225.0C679.6,227.9 677.6,228.2 675.0,229.4C671.8,230.9 668.3,231.5 665.0,231.9C662.8,232.2 662.1,232.0 660.0,231.3C657.6,230.5 656.3,230.3 654.0,228.2C651.5,225.9 650.0,224.8 648.6,221.0C647.0,216.8 647.0,214.5 646.8,209.0C646.4,199.7 647.0,178.6 647.0,178.6C647.0,178.6 633.8,178.4 625.0,177.2C616.8,176.1 612.9,175.5 607.0,173.3C602.5,171.7 600.7,170.9 598.0,167.6C595.3,164.2 594.7,162.3 594.6,158.0C594.5,153.7 595.4,151.4 597.5,148.0C599.5,144.7 600.2,142.3 604.0,142.5C610.3,142.8 616.5,147.5 626.0,149.3C635.3,151.1 647.0,150.7 647.0,150.7C647.0,150.7 647.7,115.1 648.6,104.0C648.7,102.0 649.3,101.4 651.0,100.3C652.7,99.2 653.8,99.1 656.3,99.0Z" fill="#ffffff" fill-rule="evenodd"/>
+        </svg>
+      </div>
+    </div>
+    <div class="netflix-arch-divider" aria-hidden="true">
+      <svg class="netflix-arch-svg" viewBox="0 0 1440 132" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="netflixArcStroke" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#4c0519" stop-opacity="0.12"/>
+            <stop offset="15%" stop-color="#e11d48" stop-opacity="0.92"/>
+            <stop offset="50%" stop-color="#fb3765" stop-opacity="1"/>
+            <stop offset="85%" stop-color="#e11d48" stop-opacity="0.92"/>
+            <stop offset="100%" stop-color="#4c0519" stop-opacity="0.12"/>
+          </linearGradient>
+          <radialGradient id="netflixArcBlueGlow" cx="50%" cy="18%" r="54%" fx="50%" fy="18%">
+            <stop offset="0%" stop-color="#1e40af" stop-opacity="0.46"/>
+            <stop offset="46%" stop-color="#0f172a" stop-opacity="0.28"/>
+            <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+          </radialGradient>
+        </defs>
+        <path d="M0 54 Q720 4 1440 54 L1440 132 L0 132 Z" fill="#000000"/>
+        <path d="M0 54 Q720 4 1440 54 L1440 132 L0 132 Z" fill="url(#netflixArcBlueGlow)"/>
+        <path d="M0 54 Q720 4 1440 54" fill="none" stroke="url(#netflixArcStroke)" stroke-width="5"/>
+      </svg>
+    </div>
+    <div class="profile-gate-lower">
+      <div class="profile-gate-inner" id="profileGateInner"></div>
+    </div>
+  </div>
   <div class="app-shell">
     <header class="top-bar">
       <div class="top-bar-inner">
@@ -4861,6 +5515,7 @@
         supportUsername: "",
         user: null,
         pendingQrToken: "",
+        profileGateDismissed: false,
       };
 
       function getAllChildProfiles() {
@@ -5326,29 +5981,7 @@
         return { hasCollab: hasCollab, hasDisc: hasDisc, collab: firstCollab, discussion: firstDisc };
       }
 
-      function appendPosterOverlays(container, item, hideCornerRating) {
-        const bestR = itemBestRating(item);
-        if (!hideCornerRating && bestR > 0) {
-          const ratingBadge = document.createElement("span");
-          ratingBadge.className = "poster-rating";
-          ratingBadge.textContent = "★ " + bestR.toFixed(1);
-          container.appendChild(ratingBadge);
-        }
-        if (!hideCornerRating) {
-          const ex = getItemExtraFlags(item);
-          if (ex.hasCollab || ex.hasDisc) {
-            const tag = document.createElement("span");
-            tag.className = "poster-extras-tag";
-            if (ex.hasCollab && ex.hasDisc) {
-              tag.textContent = "Партнёр · ТГК";
-            } else if (ex.hasDisc) {
-              tag.textContent = "Обсуждение в ТГК";
-            } else {
-              tag.textContent = "Сотрудничество";
-            }
-            container.appendChild(tag);
-          }
-        }
+      function appendPosterOverlays(container, item) {
         const prog = state.progressMap[item.bot_id];
         if (!prog || !prog.duration || prog.duration < 10) return;
         const pct = Math.max(4, Math.min(100, Math.round((prog.currentTime / prog.duration) * 100)));
@@ -5359,6 +5992,30 @@
         fill.style.width = pct + "%";
         track.appendChild(fill);
         container.appendChild(track);
+      }
+
+      function renderCardMeta(metaEl, item) {
+        const bestR = itemBestRating(item);
+        const parts = [];
+        if (item.year) parts.push(String(item.year));
+        const seasonsCount = Array.isArray(item.seasons) ? item.seasons.length : 0;
+        if (seasonsCount > 1) {
+          parts.push(seasonsCount + " сез.");
+        } else if (item.type) {
+          parts.push(String(item.type));
+        }
+
+        if (bestR > 0) {
+          const rSpan = document.createElement("span");
+          rSpan.className = "card-meta-rating";
+          rSpan.textContent = "★ " + bestR.toFixed(1);
+          metaEl.appendChild(rSpan);
+          if (parts.length) {
+            metaEl.appendChild(document.createTextNode(" · " + parts.join(" · ")));
+          }
+        } else {
+          metaEl.textContent = parts.join(" · ") || "Видео";
+        }
       }
 
       function buildCardButton(item, className, index) {
@@ -5377,7 +6034,7 @@
 
         const metaEl = document.createElement("div");
         metaEl.className = "card-meta";
-        metaEl.textContent = itemMetaLine(item, false) || "Видео";
+        renderCardMeta(metaEl, item);
         card.appendChild(metaEl);
 
         card.addEventListener("click", function () {
@@ -5604,6 +6261,10 @@
         detailView.classList.remove("active");
         bottomNav.style.display = "none";
         verifyGate.style.display = "block";
+        if (state.requiresVerification) {
+          const pgEl = document.getElementById("profileGate");
+          if (pgEl) pgEl.classList.remove("visible", "is-leaving");
+        }
 
         if (state.requiresAuth) {
           topCount.textContent = "Вход";
@@ -7417,7 +8078,7 @@
       }
 
       function handleDeepLinkIfNeeded() {
-        if (state.deepLinkHandled || state.requiresVerification || state.requiresAuth || !state.items.length) return;
+        if (state.deepLinkHandled || state.requiresVerification || state.requiresAuth || !state.profileGateDismissed || !state.items.length) return;
         const urlParams = new URLSearchParams(window.location.search);
         let pathId = "";
         const filmPathMatch = window.location.pathname.match(/^\/film\/([^/?#]+)/);
@@ -7535,6 +8196,9 @@
             return;
           }
           state.requiresVerification = false;
+          if (!state.profileGateDismissed && splashDataDone) {
+            syncProfileGateVisibility();
+          }
           if (typeof data.turnstile_enabled === "boolean") {
             state.turnstileEnabled = data.turnstile_enabled;
           }
@@ -8316,6 +8980,9 @@
         state.requiresAuth = false;
         if (hadAuthLock) {
           fetchCatalog();
+        }
+        if (!state.profileGateDismissed) {
+          renderProfileGate();
         }
         if (mergeLocal) {
           syncLibraryWithServer(false);
@@ -9770,6 +10437,9 @@
                 loadProfileLocalState(state.activeProfileId);
                 showToast("Профиль обновлён");
               }
+              if (!state.profileGateDismissed) {
+                renderProfileGate();
+              }
             } else {
               errEl.textContent = (res.data && res.data.error) || "Не удалось сохранить профиль";
             }
@@ -9817,6 +10487,9 @@
                 }
                 closeAuthSheet();
                 loadProfileLocalState(state.activeProfileId);
+                if (!state.profileGateDismissed) {
+                  renderProfileGate();
+                }
                 showToast("Детский профиль удалён");
               } else {
                 errEl.textContent = (res.data && res.data.error) || "Не удалось удалить";
@@ -9830,6 +10503,293 @@
           authSheetBody.appendChild(delBtn);
         }
         setTimeout(function () { try { nameInput.focus(); } catch (e) {} }, 120);
+      }
+
+      function dismissProfileGate() {
+        state.profileGateDismissed = true;
+        const gateEl = document.getElementById("profileGate");
+        if (gateEl) {
+          gateEl.classList.add("is-leaving");
+          setTimeout(function () {
+            gateEl.classList.remove("visible", "is-leaving");
+          }, 380);
+        }
+        syncTopKidBadge();
+        renderCatalog();
+        handleDeepLinkIfNeeded();
+      }
+
+      function syncProfileGateVisibility() {
+        const gateEl = document.getElementById("profileGate");
+        if (!gateEl) return;
+        if (state.requiresVerification || state.profileGateDismissed) {
+          gateEl.classList.remove("visible", "is-leaving");
+          return;
+        }
+        renderProfileGate();
+        gateEl.classList.remove("is-leaving");
+        gateEl.classList.add("visible");
+      }
+
+      function renderProfileGate() {
+        const inner = document.getElementById("profileGateInner");
+        if (!inner) return;
+        inner.innerHTML = "";
+
+        const heading = document.createElement("div");
+        heading.className = "profile-gate-heading";
+        const titleEl = document.createElement("h2");
+        titleEl.className = "profile-gate-title";
+
+        if (!state.user && state.requireAuthToWatch) {
+          titleEl.textContent = "Войдите для просмотра";
+          heading.appendChild(titleEl);
+          const subEl = document.createElement("p");
+          subEl.className = "profile-gate-sub";
+          subEl.textContent = "Без регистрации просмотр недоступен. Войдите через Email, Telegram или по QR-коду с телевизора.";
+          heading.appendChild(subEl);
+          inner.appendChild(heading);
+
+          const actions = document.createElement("div");
+          actions.className = "netflix-gate-actions";
+
+          const emailBtn = document.createElement("button");
+          emailBtn.type = "button";
+          emailBtn.className = "netflix-gate-btn primary";
+          emailBtn.textContent = "Войти / Регистрация по Email";
+          emailBtn.addEventListener("click", function () {
+            haptic("light");
+            openEmailAuthSheet("login");
+          });
+          actions.appendChild(emailBtn);
+
+          const tgBtn = document.createElement("button");
+          tgBtn.type = "button";
+          tgBtn.className = "netflix-gate-btn tg";
+          tgBtn.textContent = "Войти через Telegram";
+          tgBtn.addEventListener("click", function () {
+            haptic("light");
+            openTelegramAuthSheet("login");
+          });
+          actions.appendChild(tgBtn);
+
+          const qrBtn = document.createElement("button");
+          qrBtn.type = "button";
+          qrBtn.className = "netflix-gate-btn";
+          qrBtn.textContent = "Вход по QR для TV";
+          qrBtn.addEventListener("click", function () {
+            haptic("light");
+            openQrAuthSheet();
+          });
+          actions.appendChild(qrBtn);
+
+          const tip = document.createElement("p");
+          tip.className = "netflix-gate-tip";
+          tip.textContent = "На телевизоре удобнее войти по QR-коду с телефона, чем вводить данные с пульта.";
+          actions.appendChild(tip);
+
+          inner.appendChild(actions);
+          return;
+        }
+
+        titleEl.textContent = "Кто смотрит?";
+        heading.appendChild(titleEl);
+        inner.appendChild(heading);
+
+        const row = document.createElement("div");
+        row.className = "netflix-profiles-row";
+
+        if (state.user) {
+          // 1. Adult Main Profile Tile
+          const adultTile = document.createElement("button");
+          adultTile.type = "button";
+          adultTile.className = "netflix-profile-tile";
+
+          const adultBox = document.createElement("div");
+          adultBox.className = "netflix-avatar-box";
+          adultBox.textContent = getInitials(state.user.display_name, state.user.email || state.user.telegram_username);
+          if (state.user.telegram_id) {
+            const avImg = document.createElement("img");
+            avImg.src = "/api/avatar/tg/" + encodeURIComponent(state.user.telegram_id);
+            avImg.alt = state.user.display_name || "Профиль";
+            avImg.onerror = function () { avImg.style.display = "none"; };
+            adultBox.appendChild(avImg);
+          }
+          if (isKidModeActive() && state.user.has_pin) {
+            const lockEl = document.createElement("span");
+            lockEl.className = "netflix-avatar-lock";
+            lockEl.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>';
+            adultBox.appendChild(lockEl);
+          }
+
+          const adultLbl = document.createElement("div");
+          adultLbl.className = "netflix-profile-label";
+          const adultNm = document.createElement("span");
+          adultNm.className = "netflix-profile-name";
+          adultNm.textContent = state.user.display_name || "Основной";
+          adultLbl.appendChild(adultNm);
+          if (isKidModeActive() && state.user.has_pin) {
+            const adultSub = document.createElement("span");
+            adultSub.className = "netflix-profile-sub";
+            adultSub.textContent = "PIN";
+            adultLbl.appendChild(adultSub);
+          }
+
+          adultTile.appendChild(adultBox);
+          adultTile.appendChild(adultLbl);
+          adultTile.addEventListener("click", function () {
+            haptic("light");
+            if (isKidModeActive() && state.user && state.user.has_pin) {
+              openPinVerifySheet({
+                title: "Выход из детского режима",
+                subtitle: "Введите 4-значный PIN-код родителя.",
+                onVerified: function () {
+                  closeAuthSheet();
+                  loadProfileLocalState("adult");
+                  dismissProfileGate();
+                },
+              });
+              return;
+            }
+            if ((state.activeProfileId || "adult") !== "adult") {
+              loadProfileLocalState("adult");
+            }
+            dismissProfileGate();
+          });
+          row.appendChild(adultTile);
+
+          // 2. Child Profile Tiles
+          getAllChildProfiles().forEach(function (prof) {
+            const tile = document.createElement("button");
+            tile.type = "button";
+            tile.className = "netflix-profile-tile";
+
+            const box = document.createElement("div");
+            box.className = "netflix-avatar-box";
+            const c = prof.avatar_color || "#38bdf8";
+            box.style.background = "linear-gradient(145deg, " + c + " 0%, #0f172a 140%)";
+            box.textContent = getInitials(prof.name, "К");
+
+            const lbl = document.createElement("div");
+            lbl.className = "netflix-profile-label";
+            const nm = document.createElement("span");
+            nm.className = "netflix-profile-name";
+            nm.textContent = prof.name;
+            const sub = document.createElement("span");
+            sub.className = "netflix-profile-sub";
+            sub.textContent = (Number(prof.age_limit) || 0) + "+";
+            lbl.appendChild(nm);
+            lbl.appendChild(sub);
+
+            tile.appendChild(box);
+            tile.appendChild(lbl);
+            tile.addEventListener("click", function () {
+              haptic("light");
+              if (String(state.activeProfileId) !== String(prof.id)) {
+                loadProfileLocalState(prof.id);
+              }
+              dismissProfileGate();
+            });
+            row.appendChild(tile);
+          });
+
+          // 3. Add Child Profile Tile
+          if (getAllChildProfiles().length < 6) {
+            const addTile = document.createElement("button");
+            addTile.type = "button";
+            addTile.className = "netflix-profile-tile";
+
+            const addBox = document.createElement("div");
+            addBox.className = "netflix-avatar-box is-add";
+            addBox.innerHTML = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+
+            const addLbl = document.createElement("div");
+            addLbl.className = "netflix-profile-label";
+            const addNm = document.createElement("span");
+            addNm.className = "netflix-profile-name";
+            addNm.textContent = "Добавить";
+            addLbl.appendChild(addNm);
+
+            addTile.appendChild(addBox);
+            addTile.appendChild(addLbl);
+            addTile.addEventListener("click", function () {
+              haptic("light");
+              if (state.user && state.user.has_pin && isKidModeActive()) {
+                requireParentPin({
+                  title: "Профиль ребёнка",
+                  onVerified: function () { openChildProfileEditor(null); },
+                });
+              } else {
+                openChildProfileEditor(null);
+              }
+            });
+            row.appendChild(addTile);
+          }
+
+          inner.appendChild(row);
+        } else {
+          // No account / profile yet -> "Войти как гость" + Login / QR TV options
+          const guestTile = document.createElement("button");
+          guestTile.type = "button";
+          guestTile.className = "netflix-profile-tile";
+
+          const guestBox = document.createElement("div");
+          guestBox.className = "netflix-avatar-box is-guest";
+          guestBox.innerHTML = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>';
+
+          const guestLbl = document.createElement("div");
+          guestLbl.className = "netflix-profile-label";
+          const guestNm = document.createElement("span");
+          guestNm.className = "netflix-profile-name";
+          guestNm.textContent = "Войти как гость";
+          guestLbl.appendChild(guestNm);
+
+          guestTile.appendChild(guestBox);
+          guestTile.appendChild(guestLbl);
+          guestTile.addEventListener("click", function () {
+            haptic("light");
+            dismissProfileGate();
+          });
+          row.appendChild(guestTile);
+
+          const loginTile = document.createElement("button");
+          loginTile.type = "button";
+          loginTile.className = "netflix-profile-tile";
+
+          const loginBox = document.createElement("div");
+          loginBox.className = "netflix-avatar-box is-login";
+          loginBox.innerHTML = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line></svg>';
+
+          const loginLbl = document.createElement("div");
+          loginLbl.className = "netflix-profile-label";
+          const loginNm = document.createElement("span");
+          loginNm.className = "netflix-profile-name";
+          loginNm.textContent = "Войти";
+          loginLbl.appendChild(loginNm);
+
+          loginTile.appendChild(loginBox);
+          loginTile.appendChild(loginLbl);
+          loginTile.addEventListener("click", function () {
+            haptic("light");
+            openEmailAuthSheet("login");
+          });
+          row.appendChild(loginTile);
+
+          inner.appendChild(row);
+
+          const actions = document.createElement("div");
+          actions.className = "netflix-gate-actions";
+          const qrBtn = document.createElement("button");
+          qrBtn.type = "button";
+          qrBtn.className = "netflix-gate-btn subtle";
+          qrBtn.textContent = "Вход по QR для TV";
+          qrBtn.addEventListener("click", function () {
+            haptic("light");
+            openQrAuthSheet();
+          });
+          actions.appendChild(qrBtn);
+          inner.appendChild(actions);
+        }
       }
 
       function switchProfileWithGuard(targetPid) {
@@ -11196,12 +12156,52 @@
         return "";
       }
 
+      const splashEl = document.getElementById("kinoSplash");
+      const reduceMotion = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      const splashMinMs = reduceMotion ? 450 : 2850;
+      let splashMinDone = false;
+      let splashDataDone = false;
+      let splashClosed = false;
+
+      function maybeDismissSplash() {
+        if (splashClosed || !splashMinDone || !splashDataDone) return;
+        splashClosed = true;
+        syncProfileGateVisibility();
+        if (!splashEl) return;
+        splashEl.classList.add("is-leaving");
+        setTimeout(function () {
+          if (splashEl && splashEl.parentNode) {
+            splashEl.parentNode.removeChild(splashEl);
+          }
+        }, 480);
+      }
+
+      setTimeout(function () {
+        splashMinDone = true;
+        maybeDismissSplash();
+      }, splashMinMs);
+
+      setTimeout(function () {
+        splashDataDone = true;
+        maybeDismissSplash();
+      }, 4800);
+
       const bootQrToken = checkQrBootParam();
-      fetchCatalog();
-      fetchAuthMe().then(function () {
+      if (bootQrToken) {
+        state.profileGateDismissed = true;
+      }
+      const catBootPromise = fetchCatalog();
+      const authBootPromise = fetchAuthMe().then(function () {
         if (bootQrToken) {
           openQrConfirmSheet(bootQrToken);
         }
+      });
+      Promise.all([
+        Promise.resolve(catBootPromise).catch(function () {}),
+        Promise.resolve(authBootPromise).catch(function () {}),
+      ]).then(function () {
+        splashDataDone = true;
+        maybeDismissSplash();
       });
     })();
   </script>
