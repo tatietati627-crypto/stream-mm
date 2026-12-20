@@ -116,6 +116,10 @@ SITE_WEBHOOK_SECRET = os.getenv("SITE_WEBHOOK_SECRET", "").strip()
 WEBHOOK_INCLUDE_UNBOUND = os.getenv("WEBHOOK_INCLUDE_UNBOUND", "false").strip().lower() in ("1", "true", "yes")
 MINIAPP_SHORT_NAME = os.getenv("MINIAPP_SHORT_NAME", "films").strip().strip("/")
 BOT_CAPTCHA_ENABLED = os.getenv("BOT_CAPTCHA_ENABLED", "true").strip().lower() not in ("0", "false", "no")
+TV_BYPASS_CAPTCHA = os.getenv("TV_BYPASS_CAPTCHA", "true").strip().lower() not in ("0", "false", "no")
+APP_SETTINGS_FILE = "app_settings.json"
+_APP_SETTINGS_MARKER = "APP_SETTINGS"
+_APP_SETTINGS_META: dict[str, Any] = {}
 
 # Supabase Profiles & Resend Email Auth
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").strip()
@@ -2569,6 +2573,12 @@ async def _sync_single_storage_full(
             and ext.get("meta_msg_id")
             and str(ext.get("meta_storage") or "forum") == storage
         ]
+        + (
+            [int(_APP_SETTINGS_META["meta_msg_id"])]
+            if _APP_SETTINGS_META.get("meta_msg_id")
+            and str(_APP_SETTINGS_META.get("meta_storage") or "forum") == storage
+            else []
+        )
         + ([max(FORUM_TOPICS.values(), default=0)] if storage == "forum" else [])
         + [0]
     )
@@ -2616,6 +2626,8 @@ async def _sync_single_storage_full(
                     t_title = (getattr(action, "title", None) or "").strip()
                     if t_title:
                         fresh_topics[t_title] = int(msg.id)
+            if _maybe_recover_app_settings_from_msg(storage, msg):
+                continue
             if out_extras is not None and _maybe_recover_title_extra_from_msg(storage, msg, out_extras):
                 continue
             if not msg.media:
@@ -3633,6 +3645,229 @@ def save_verified_users() -> None:
 VERIFIED_USERS: dict[int, str] = load_verified_users()
 
 
+_TV_UA_TOKENS = (
+    "smart-tv",
+    "smarttv",
+    "tizen",
+    "web0s",
+    "webos",
+    "netcast",
+    "hbbtv",
+    "googletv",
+    "android tv",
+    "androidtv",
+    "bravia",
+    "crkey",
+    "aft",
+    "mibox",
+    "mi box",
+    "shield android tv",
+    "roku",
+    "vidaa",
+    "hisense",
+    "viera",
+    "philipstv",
+    "opera tv",
+    "inettv",
+    "playstation",
+    "xbox",
+    "sberbox",
+    "salutetv",
+    "appletv",
+    "maple",
+    "dtv",
+    "tv safari",
+    "large screen",
+    "nintendo",
+    "chromecast",
+    "firetv",
+    "fire tv",
+    "yandex.tv",
+    "yandextv",
+    "kion tv",
+)
+
+
+def _is_tv_user_agent(request: Any) -> bool:
+    if request is None:
+        return False
+    ua = str(request.headers.get("User-Agent") or "").lower()
+    if not ua:
+        return False
+    return any(tok in ua for tok in _TV_UA_TOKENS)
+
+
+def _should_bypass_captcha_for_tv(request: Any) -> bool:
+    return bool(TV_BYPASS_CAPTCHA and _is_tv_user_agent(request))
+
+
+def _is_turnstile_active(request: Any = None) -> bool:
+    if not BOT_CAPTCHA_ENABLED or not TURNSTILE_ENABLED:
+        return False
+    if request is not None and _should_bypass_captcha_for_tv(request):
+        return False
+    return True
+
+
+def _load_app_settings_local() -> None:
+    global BOT_CAPTCHA_ENABLED, TV_BYPASS_CAPTCHA
+    try:
+        if os.path.exists(APP_SETTINGS_FILE):
+            with open(APP_SETTINGS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                if isinstance(data.get("bot_captcha_enabled"), bool):
+                    BOT_CAPTCHA_ENABLED = data["bot_captcha_enabled"]
+                if isinstance(data.get("tv_bypass_captcha"), bool):
+                    TV_BYPASS_CAPTCHA = data["tv_bypass_captcha"]
+                for k in ("meta_msg_id", "meta_storage", "meta_topic_id", "updated_ts"):
+                    if k in data:
+                        _APP_SETTINGS_META[k] = data[k]
+    except Exception as e:
+        logger.warning(f"Failed to load {APP_SETTINGS_FILE}: {e}")
+
+
+def _save_app_settings_local() -> None:
+    try:
+        payload = {
+            "bot_captcha_enabled": bool(BOT_CAPTCHA_ENABLED),
+            "tv_bypass_captcha": bool(TV_BYPASS_CAPTCHA),
+            "meta_msg_id": _APP_SETTINGS_META.get("meta_msg_id"),
+            "meta_storage": _APP_SETTINGS_META.get("meta_storage"),
+            "meta_topic_id": _APP_SETTINGS_META.get("meta_topic_id"),
+            "updated_ts": float(_APP_SETTINGS_META.get("updated_ts") or time.time()),
+        }
+        with open(APP_SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        logger.warning(f"Failed to save {APP_SETTINGS_FILE}: {e}")
+
+
+_load_app_settings_local()
+
+
+def _format_app_settings_tg_msg() -> str:
+    return "\n".join([
+        f"⚙️ <b>{_APP_SETTINGS_MARKER}</b>",
+        f"🛡 <b>Проверка на бота:</b> <code>{'on' if BOT_CAPTCHA_ENABLED else 'off'}</code>",
+        f"📺 <b>Обход для ТВ:</b> <code>{'on' if TV_BYPASS_CAPTCHA else 'off'}</code>",
+        f"🕒 <b>TS:</b> <code>{int(_APP_SETTINGS_META.get('updated_ts') or time.time())}</code>",
+    ])
+
+
+def _maybe_recover_app_settings_from_msg(storage: str, msg: Any) -> bool:
+    global BOT_CAPTCHA_ENABLED, TV_BYPASS_CAPTCHA
+    raw_txt = (getattr(msg, "raw_text", None) or "").strip()
+    if not raw_txt or _APP_SETTINGS_MARKER not in raw_txt:
+        return False
+    msg_dt = getattr(msg, "edit_date", None) or getattr(msg, "date", None)
+    msg_ts = msg_dt.timestamp() if msg_dt is not None else 0.0
+    ts_m = re.search(r"TS:\s*(\d+)", raw_txt, re.IGNORECASE)
+    rec_ts = max(msg_ts, float(ts_m.group(1)) if ts_m else 0.0)
+    prev_ts = float(_APP_SETTINGS_META.get("updated_ts") or 0.0)
+    cap_m = re.search(r"Проверка на бота:\s*(on|off|true|false|1|0)", raw_txt, re.IGNORECASE)
+    tv_m = re.search(r"Обход для ТВ:\s*(on|off|true|false|1|0)", raw_txt, re.IGNORECASE)
+    if not cap_m and not tv_m:
+        return False
+    if rec_ts >= prev_ts:
+        if cap_m:
+            BOT_CAPTCHA_ENABLED = cap_m.group(1).lower() in ("on", "true", "1")
+        if tv_m:
+            TV_BYPASS_CAPTCHA = tv_m.group(1).lower() in ("on", "true", "1")
+        _APP_SETTINGS_META["meta_msg_id"] = int(msg.id)
+        _APP_SETTINGS_META["meta_storage"] = storage
+        _APP_SETTINGS_META["updated_ts"] = rec_ts
+        if storage == "forum":
+            r_to = getattr(msg, "reply_to", None)
+            t_id = getattr(r_to, "reply_to_top_id", None) or getattr(r_to, "reply_to_msg_id", None)
+            if t_id:
+                _APP_SETTINGS_META["meta_topic_id"] = int(t_id)
+        _save_app_settings_local()
+    return True
+
+
+async def _persist_app_settings_to_telegram() -> tuple[bool, str]:
+    _APP_SETTINGS_META["updated_ts"] = time.time()
+    _save_app_settings_local()
+    target_storage = "forum" if FORUM_GROUP else "bin"
+    target_chat = FORUM_GROUP if FORUM_GROUP else BIN_CHANNEL
+    desired_tid = await ensure_forum_topic(EXTRAS_TOPIC_NAME) if FORUM_GROUP else None
+    text_html = _format_app_settings_tg_msg()
+
+    old_mid = _APP_SETTINGS_META.get("meta_msg_id")
+    old_st = str(_APP_SETTINGS_META.get("meta_storage") or "")
+    old_tid = _APP_SETTINGS_META.get("meta_topic_id")
+    can_edit = bool(
+        old_mid
+        and old_st == target_storage
+        and (target_storage != "forum" or (desired_tid and old_tid and int(old_tid) == int(desired_tid)))
+    )
+    if can_edit:
+        try:
+            await bot.edit_message(target_chat, int(old_mid), text_html, parse_mode="html", link_preview=False)
+            if target_storage == "forum":
+                return True, f"Сохранено в «{EXTRAS_TOPIC_NAME}» (msg #{int(old_mid)})"
+            return True, f"Сохранено в BIN_CHANNEL (msg #{int(old_mid)})"
+        except MessageNotModifiedError:
+            return True, f"Актуально в Telegram (msg #{int(old_mid)})"
+        except Exception as ed_err:
+            logger.info(f"APP_SETTINGS edit failed ({target_storage}:{old_mid}); posting fresh: {ed_err}")
+
+    sent_id, actual_st, actual_tid, info_msg, err_msg = await _send_text_to_forum_topic(
+        text_html,
+        topic_name=EXTRAS_TOPIC_NAME,
+    )
+    if sent_id is not None:
+        if old_mid and (old_st != actual_st or int(sent_id) != int(old_mid)):
+            await _delete_title_extra_from_telegram("app_settings", {"meta_msg_id": old_mid, "meta_storage": old_st})
+        _APP_SETTINGS_META["meta_msg_id"] = int(sent_id)
+        _APP_SETTINGS_META["meta_storage"] = actual_st
+        if actual_tid:
+            _APP_SETTINGS_META["meta_topic_id"] = int(actual_tid)
+        else:
+            _APP_SETTINGS_META.pop("meta_topic_id", None)
+        _save_app_settings_local()
+        return True, info_msg
+    return False, err_msg or "Не удалось сохранить настройку в Telegram"
+
+
+def _format_verify_panel_ui(status_note: str = "") -> tuple[str, list[list]]:
+    lines: list[str] = []
+    if status_note:
+        lines.append(status_note)
+        lines.append("")
+    cap_state = "🟢 <b>Включена</b>" if BOT_CAPTCHA_ENABLED else "🔴 <b>Отключена (доступ открыт всем)</b>"
+    tv_state = "🟢 <b>Включён (ТВ без проверки)</b>" if TV_BYPASS_CAPTCHA else "🔴 <b>Выключен</b>"
+    ts_state = "настроен" if TURNSTILE_ENABLED else "не задан"
+    lines.extend([
+        "🛡 <b>Управление проверкой на бота</b>\n",
+        f"• Общая проверка: {cap_state}",
+        f"• Обход для телевизоров (Smart TV): {tv_state}",
+        f"• Cloudflare Turnstile: <code>{ts_state}</code>",
+        f"• Подтверждённых пользователей: <code>{len(VERIFIED_USERS)}</code>",
+    ])
+    toggle_btn = (
+        Button.inline("🔴 Отключить проверку на бота", b"verifycfg:off")
+        if BOT_CAPTCHA_ENABLED
+        else Button.inline("🟢 Включить проверку на бота", b"verifycfg:on")
+    )
+    tv_btn = (
+        Button.inline("📺 Для ТВ: без проверки (ВКЛ)", b"verifycfg:tv_toggle")
+        if TV_BYPASS_CAPTCHA
+        else Button.inline("📺 Для ТВ: проверять (ВЫКЛ)", b"verifycfg:tv_toggle")
+    )
+    buttons = [
+        [toggle_btn],
+        [tv_btn],
+        [
+            Button.inline("🧪 Тест проверки", b"verifycfg:test"),
+            Button.inline("🧹 Сбросить всех", b"verifycfg:reset_all"),
+        ],
+        [Button.inline("✖️ Закрыть", b"verifycfg:close")],
+    ]
+    return "\n".join(lines), buttons
+
+
 def _is_user_verified(user_id: int | None) -> bool:
     if not BOT_CAPTCHA_ENABLED:
         return True
@@ -4419,6 +4654,13 @@ async def handle_callbacks(event):
         await _handle_lbdel_callback(event, data)
         return
 
+    if data.startswith("verifycfg:"):
+        if event.sender_id != ADMIN_ID:
+            await event.answer("Доступно только владельцу.", alert=True)
+            return
+        await _handle_verifycfg_callback(event, data)
+        return
+
 @bot.on(events.NewMessage(pattern=r"^/start(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_start(event):
     """Welcome handler + anti-bot verification + deep-link video delivery."""
@@ -4473,7 +4715,8 @@ async def handle_start(event):
         "Я очищу название, присвою ID и выдам короткую ссылку для плеера.\n\n"
         "🛠 **Команды управления:**\n"
         "• `/app` — открыть встроенный Telegram Mini App кинотеатр\n"
-        "• `/verify_toggle` — включить/выключить обязательную проверку на бота для пользователей\n"
+        "• `/verify` — панель управления проверкой на бота (отключить/включить, обход для Smart TV)\n"
+        "• `/verify_toggle` — быстро включить/выключить проверку на бота\n"
         "• `/verify_test` — протестировать проверку на бота на своём аккаунте\n"
         "• `/verify_reset [user_id | all]` — сбросить прохождение проверки пользователю\n"
         "• `/source` — переключить поиск между **Кинопоиск (`kp`)**, **TMDB (`tt`)** или **Оба**\n"
@@ -4653,19 +4896,82 @@ async def handle_app_command(event):
     )
 
 
+async def _handle_verifycfg_callback(event, data: str) -> None:
+    global BOT_CAPTCHA_ENABLED, TV_BYPASS_CAPTCHA
+    if data == "verifycfg:close":
+        await event.answer("Закрыто")
+        try:
+            await event.delete()
+        except Exception:
+            await event.edit("Закрыто.", buttons=None)
+        return
+
+    if data == "verifycfg:test":
+        await event.answer("Запускаю тест...")
+        _TEST_CAPTCHA_USERS.add(int(event.sender_id))
+        await _send_captcha_challenge(event.chat_id, event.sender_id, pending_payload="verify")
+        return
+
+    if data == "verifycfg:reset_all":
+        count = len(VERIFIED_USERS)
+        VERIFIED_USERS.clear()
+        save_verified_users()
+        await event.answer(f"Сброшено: {count}")
+        txt, btns = _format_verify_panel_ui(f"🧹 Сброшена проверка для всех пользователей (<code>{count}</code>).")
+        await event.edit(txt, parse_mode="html", buttons=btns)
+        return
+
+    if data in ("verifycfg:on", "verifycfg:off"):
+        BOT_CAPTCHA_ENABLED = (data == "verifycfg:on")
+        ok, info = await _persist_app_settings_to_telegram()
+        await event.answer("Проверка включена" if BOT_CAPTCHA_ENABLED else "Проверка отключена")
+        note = (
+            ("🟢 <b>Проверка на бота включена</b>" if BOT_CAPTCHA_ENABLED else "🔴 <b>Проверка на бота полностью отключена</b>")
+            + "\n"
+            + (f"💾 {html.escape(info)}" if ok else f"⚠️ В Telegram не сохранено: <code>{html.escape(info[:180])}</code>")
+        )
+        txt, btns = _format_verify_panel_ui(note)
+        await event.edit(txt, parse_mode="html", buttons=btns)
+        return
+
+    if data == "verifycfg:tv_toggle":
+        TV_BYPASS_CAPTCHA = not TV_BYPASS_CAPTCHA
+        ok, info = await _persist_app_settings_to_telegram()
+        await event.answer("Обход для ТВ включён" if TV_BYPASS_CAPTCHA else "Обход для ТВ выключен")
+        note = (
+            ("📺 <b>Обход для телевизоров включён</b>" if TV_BYPASS_CAPTCHA else "📺 <b>Обход для телевизоров выключен</b>")
+            + "\n"
+            + (f"💾 {html.escape(info)}" if ok else f"⚠️ В Telegram не сохранено: <code>{html.escape(info[:180])}</code>")
+        )
+        txt, btns = _format_verify_panel_ui(note)
+        await event.edit(txt, parse_mode="html", buttons=btns)
+        return
+
+
+@bot.on(events.NewMessage(pattern=r"^/verify(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_verify_panel(event):
+    """Show interactive control panel to turn bot verification ON/OFF and manage Smart TV bypass."""
+    if not is_owner(event):
+        return
+    txt, btns = _format_verify_panel_ui()
+    await event.respond(txt, parse_mode="html", buttons=btns)
+
+
 @bot.on(events.NewMessage(pattern=r"^/verify_toggle(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_verify_toggle(event):
-    """Toggle required bot human-verification gate on/off."""
+    """Toggle required bot human-verification gate on/off (persisted to Telegram)."""
     if not is_owner(event):
         return
     global BOT_CAPTCHA_ENABLED
     BOT_CAPTCHA_ENABLED = not BOT_CAPTCHA_ENABLED
-    state_label = "включена ✅" if BOT_CAPTCHA_ENABLED else "отключена ⏸"
-    await event.respond(
-        f"🛡 <b>Проверка на бота:</b> {state_label}\n"
-        f"Подтверждённых пользователей в базе: <code>{len(VERIFIED_USERS)}</code>",
-        parse_mode="html",
+    ok, info = await _persist_app_settings_to_telegram()
+    note = (
+        ("🟢 <b>Проверка на бота включена</b>" if BOT_CAPTCHA_ENABLED else "🔴 <b>Проверка на бота полностью отключена</b>")
+        + "\n"
+        + (f"💾 {html.escape(info)}" if ok else f"⚠️ В Telegram не сохранено: <code>{html.escape(info[:180])}</code>")
     )
+    txt, btns = _format_verify_panel_ui(note)
+    await event.respond(txt, parse_mode="html", buttons=btns)
 
 
 @bot.on(events.NewMessage(pattern=r"^/verify_test(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
@@ -10367,7 +10673,7 @@ def _authenticate_miniapp_request(request) -> tuple[int | None, web.Response | N
         except Exception:
             tg_user_id = None
 
-    if BOT_CAPTCHA_ENABLED:
+    if BOT_CAPTCHA_ENABLED and not _should_bypass_captcha_for_tv(request):
         if TURNSTILE_ENABLED:
             cookie_ok = _is_verified_cookie_valid(request)
             tg_ok = tg_user_id is not None and _is_user_verified(tg_user_id)
@@ -10425,15 +10731,16 @@ async def handle_miniapp_catalog(request):
         intro_payload.get("msg_id") if intro_payload else 0,
         bool(intro_payload),
     )
-    cache_key = ("v9", _catalog_version, _title_extras_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME, intro_sig, TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "")
+    turnstile_active = _is_turnstile_active(request)
+    cache_key = ("v9", _catalog_version, _title_extras_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME, intro_sig, TURNSTILE_SITE_KEY if turnstile_active else "")
     if not search_q and not type_filter:
         if _MINIAPP_CATALOG_CACHE["key"] != cache_key or not _MINIAPP_CATALOG_CACHE["raw"]:
             all_items = _build_site_catalog_items(include_unbound=True)
             payload_bytes = json.dumps(
                 {
                     "requires_verification": False,
-                    "turnstile_enabled": TURNSTILE_ENABLED,
-                    "turnstile_site_key": TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "",
+                    "turnstile_enabled": turnstile_active,
+                    "turnstile_site_key": TURNSTILE_SITE_KEY if turnstile_active else "",
                     "bot_username": BOT_USERNAME,
                     "miniapp_short_name": MINIAPP_SHORT_NAME,
                     "tmdb_enabled": tmdb_client.is_configured(),
@@ -10477,8 +10784,8 @@ async def handle_miniapp_catalog(request):
         raw_bytes = json.dumps(
             {
                 "requires_verification": False,
-                "turnstile_enabled": TURNSTILE_ENABLED,
-                "turnstile_site_key": TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "",
+                "turnstile_enabled": turnstile_active,
+                "turnstile_site_key": TURNSTILE_SITE_KEY if turnstile_active else "",
                 "bot_username": BOT_USERNAME,
                 "miniapp_short_name": MINIAPP_SHORT_NAME,
                 "tmdb_enabled": tmdb_client.is_configured(),
@@ -10801,7 +11108,7 @@ def _no_store_json(payload: dict[str, Any], status: int = 200) -> web.Response:
 async def handle_verify_turnstile(request):
     if not _passes_csrf_check(request, used_cookie=True):
         return _no_store_json({"error": "Запрос отклонён"}, 403)
-    if not TURNSTILE_ENABLED:
+    if not _is_turnstile_active(request):
         return _no_store_json({"ok": True, "verified": True, "turnstile_enabled": False})
     body = await _read_json_dict(request)
     if body is None:
@@ -10822,11 +11129,12 @@ async def handle_verify_turnstile(request):
 
 async def handle_auth_me(request):
     user, _, _ = await _get_authenticated_user(request)
+    turnstile_active = _is_turnstile_active(request)
     return _no_store_json({
         "configured": auth_manager.is_configured,
         "resend_enabled": auth_manager.resend_configured,
-        "turnstile_enabled": TURNSTILE_ENABLED,
-        "turnstile_site_key": TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "",
+        "turnstile_enabled": turnstile_active,
+        "turnstile_site_key": TURNSTILE_SITE_KEY if turnstile_active else "",
         "support_username": SUPPORT_USERNAME,
         "bot_username": BOT_USERNAME,
         "authenticated": user is not None,
@@ -10911,7 +11219,7 @@ async def handle_support_submit(request):
     tg_uid = _extract_verified_tg_uid_from_header(request)
     client_ip = _get_request_client_ip(request)
 
-    if TURNSTILE_ENABLED and not user:
+    if _is_turnstile_active(request) and not user:
         ok, err = await verify_turnstile_token(body.get("turnstile_token"), client_ip)
         if not ok:
             return _no_store_json({"error": err, "turnstile_required": True}, 403)
@@ -10974,7 +11282,7 @@ async def handle_report_submit(request):
     tg_uid = _extract_verified_tg_uid_from_header(request)
     client_ip = _get_request_client_ip(request)
 
-    if TURNSTILE_ENABLED and not user:
+    if _is_turnstile_active(request) and not user:
         ok, err = await verify_turnstile_token(body.get("turnstile_token"), client_ip)
         if not ok:
             return _no_store_json({"error": err, "turnstile_required": True}, 403)
@@ -11022,7 +11330,7 @@ async def handle_auth_email_send(request):
     if mode == "link" and not _passes_csrf_check(request, used_cookie):
         return _no_store_json({"error": "Запрос отклонён"}, 403)
     client_ip = _get_request_client_ip(request)
-    if TURNSTILE_ENABLED:
+    if _is_turnstile_active(request):
         ok, err = await verify_turnstile_token(body.get("turnstile_token"), client_ip)
         if not ok:
             return _no_store_json({"error": err, "turnstile_required": True}, 403)
@@ -11066,7 +11374,7 @@ async def handle_auth_telegram_verify(request):
     if mode == "link" and not _passes_csrf_check(request, used_cookie):
         return _no_store_json({"error": "Запрос отклонён"}, 403)
     client_ip = _get_request_client_ip(request)
-    if TURNSTILE_ENABLED:
+    if _is_turnstile_active(request):
         ok, err = await verify_turnstile_token(body.get("turnstile_token"), client_ip)
         if not ok:
             return _no_store_json({"error": err, "turnstile_required": True}, 403)
@@ -11095,7 +11403,7 @@ async def handle_auth_telegram_initdata(request):
     user, _, used_cookie = await _get_authenticated_user(request)
     if mode == "link" and not _passes_csrf_check(request, used_cookie):
         return _no_store_json({"error": "Запрос отклонён"}, 403)
-    if TURNSTILE_ENABLED and mode == "login":
+    if _is_turnstile_active(request) and mode == "login":
         ok, err = await verify_turnstile_token(body.get("turnstile_token"), _get_request_client_ip(request))
         if not ok:
             return _no_store_json({"error": err, "turnstile_required": True}, 403)
