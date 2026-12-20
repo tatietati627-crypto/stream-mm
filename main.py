@@ -4482,8 +4482,9 @@ async def handle_start(event):
         "• `/grab_inline` + список — классический импорт только через inline-режим\n"
         "• `/grab_all <запрос>` — импорт до 10 подходящих фильмов по запросу\n"
         "• `/grab_ladybug` — скачать все 7 сезонов «Леди Баг и Супер-Кот» из каналов (даже если уже есть)\n"
+        "• `/grab_svaty7` — скачать 7 сезон «Сваты» из приватного канала\n"
         "• `/del_ladybug` — в один клик удалить все серии или отдельные сезоны «Леди Баг»\n"
-        "• `/grab_channels` — загрузить сезоны сериала из списка Telegram-каналов (по одному каналу на сезон)\n"
+        "• `/grab_channels` — загрузить сезоны сериала из списка Telegram-каналов (поддерживаются и `t.me/+...`)\n"
         "• `/grab_status` — текущий статус массового импорта\n"
         "• `/resume` — продолжить импорт после прохождения проверки на бота\n"
         "• `/export` — скачать один общий `.json` (`src/catalog`) + `.txt` по выгруженным фильмам\n"
@@ -8027,6 +8028,13 @@ _CHANNEL_SEASON_PRESETS: dict[str, dict[str, Any]] = {
             (7, "https://t.me/sevenseason7"),
         ],
     },
+    "svaty7": {
+        "title": "Сваты (2008)",
+        "category": "Сериал",
+        "channels": [
+            (7, "https://t.me/+z69i4vCH1CwwMjUy"),
+        ],
+    },
 }
 
 _CH_GRAB_DRAFT: dict[int, dict[str, Any]] = {}
@@ -8066,10 +8074,24 @@ _CH_GRAB_FIELD_PROMPTS: dict[str, str] = {
 }
 
 
+_TG_INVITE_RE = re.compile(
+    r"^(?:https?://)?(?:t\.me|telegram\.me)/(?:\+|joinchat/)([A-Za-z0-9_-]{8,80})(?:[/?#].*)?$",
+    re.IGNORECASE,
+)
+
+
+def _extract_tg_invite_hash(raw: str) -> str:
+    m = _TG_INVITE_RE.match((raw or "").strip())
+    return m.group(1) if m else ""
+
+
 def _normalize_tg_channel_ref(raw: str) -> str:
     val = (raw or "").strip()
     if not val:
         return ""
+    inv_hash = _extract_tg_invite_hash(val)
+    if inv_hash:
+        return f"https://t.me/+{inv_hash}"
     if val.startswith("@"):
         uname = val[1:].split("/", 1)[0].split("?", 1)[0].strip()
         if re.fullmatch(r"[A-Za-z0-9_]{4,64}", uname):
@@ -8081,6 +8103,77 @@ def _normalize_tg_channel_ref(raw: str) -> str:
     if re.fullmatch(r"[A-Za-z0-9_]{4,64}", val):
         return f"https://t.me/{val}"
     return ""
+
+
+async def _resolve_channel_entity_for_grab(ch_url: str) -> tuple[Any | None, str]:
+    """Resolve public @username OR private invite link (https://t.me/+... / joinchat/...) using user_client."""
+    assert user_client is not None
+    inv_hash = _extract_tg_invite_hash(ch_url)
+    if inv_hash:
+        try:
+            from telethon.tl.functions.messages import CheckChatInviteRequest, ImportChatInviteRequest
+            from telethon.tl.types import ChatInviteAlready
+            from telethon.errors import UserAlreadyParticipantError
+        except ImportError:
+            CheckChatInviteRequest = None
+            ImportChatInviteRequest = None
+            ChatInviteAlready = None
+            UserAlreadyParticipantError = Exception
+
+        if CheckChatInviteRequest is not None and ImportChatInviteRequest is not None:
+            try:
+                inv_info = await asyncio.wait_for(user_client(CheckChatInviteRequest(inv_hash)), timeout=20.0)
+                if ChatInviteAlready is not None and isinstance(inv_info, ChatInviteAlready):
+                    chat_obj = getattr(inv_info, "chat", None)
+                    if chat_obj is not None:
+                        return chat_obj, ""
+                try:
+                    updates = await asyncio.wait_for(user_client(ImportChatInviteRequest(inv_hash)), timeout=20.0)
+                    chats = getattr(updates, "chats", None) or []
+                    if chats:
+                        return chats[0], ""
+                except UserAlreadyParticipantError:
+                    inv_info2 = await asyncio.wait_for(user_client(CheckChatInviteRequest(inv_hash)), timeout=20.0)
+                    chat_obj2 = getattr(inv_info2, "chat", None)
+                    if chat_obj2 is not None:
+                        return chat_obj2, ""
+                except Exception as join_err:
+                    err_name = type(join_err).__name__
+                    if "InviteRequestSent" in err_name:
+                        return None, "Заявка на вступление отправлена, дождитесь одобрения администратором канала."
+                    if "InviteHashExpired" in err_name or "InviteHashInvalid" in err_name:
+                        return None, "Ссылка-приглашение недействительна или устарела."
+                    return None, f"Не удалось вступить в приватный канал: {join_err}"
+            except FloodWaitError as fw:
+                wait_s = min(int(getattr(fw, "seconds", 5)) + 1, 120)
+                await asyncio.sleep(wait_s)
+                return None, f"FloodWait {wait_s}s при проверке приглашения"
+            except Exception as chk_err:
+                err_name = type(chk_err).__name__
+                if "InviteHashExpired" in err_name or "InviteHashInvalid" in err_name:
+                    return None, "Ссылка-приглашение недействительна или устарела."
+                logger.warning(f"CheckChatInviteRequest failed for {ch_url}: {chk_err}")
+
+        # Fallback: try direct get_entity (works when already cached in session)
+        try:
+            entity = await asyncio.wait_for(user_client.get_entity(ch_url), timeout=20.0)
+            return entity, ""
+        except Exception as ent_err:
+            return None, str(ent_err)
+
+    ch_uname = ch_url.rstrip("/").rsplit("/", 1)[-1].lstrip("@")
+    last_err = ""
+    for cand in (ch_uname, ch_url):
+        try:
+            entity = await asyncio.wait_for(user_client.get_entity(cand), timeout=20.0)
+            return entity, ""
+        except FloodWaitError as fw:
+            wait_s = min(int(getattr(fw, "seconds", 5)) + 1, 120)
+            await asyncio.sleep(wait_s)
+            last_err = str(fw)
+        except Exception as ent_err:
+            last_err = str(ent_err)
+    return None, last_err
 
 
 def _extract_channel_episode_number(
@@ -8107,6 +8200,7 @@ def _extract_channel_episode_number(
                 continue
             cleaned = re.sub(r"[_]+", " ", candidate)
             for pat in (
+                r"(?:^|\s)[#№]\s*(?:сери[яий]|эпизод|episode|ep)\s*[:.#№\-—]?\s*(\d{1,3})(?:\b|$)",
                 r"\b(?:сери[яий]|эпизод|episode|ep)\s*[:.#№\-—]?\s*(\d{1,3})\b",
                 r"\b(\d{1,3})\s*(?:сери[яий]|эпизод|часть)\b",
                 r"(?:^|\s)[#№]\s*(\d{1,3})(?:\b|$)",
@@ -8148,12 +8242,45 @@ def _parse_grab_channels_args(body: str) -> tuple[dict[str, Any] | None, str | N
             "auto_start": low in ("now", "start"),
             "awaiting": None,
         }, None
+    if low in ("svaty7", "svaty", "сваты", "сваты7", "сваты 7", "сваты 7 сезон"):
+        preset = _CHANNEL_SEASON_PRESETS["svaty7"]
+        return {
+            "title": preset["title"],
+            "category": preset["category"],
+            "channels": list(preset["channels"]),
+            "kp_id": None,
+            "imdb_id": "",
+            "poster_url": "",
+            "collab_text": "",
+            "collab_url": "",
+            "discussion_label": "",
+            "discussion_url": "",
+            "auto_start": False,
+            "awaiting": None,
+        }, None
 
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     first_low = lines[0].lower()
     if first_low in ("ladybug", "леди баг", "ледибаг") or first_low.startswith(("ladybug ", "леди баг ")):
         preset = _CHANNEL_SEASON_PRESETS["ladybug"]
         draft: dict[str, Any] = {
+            "title": preset["title"],
+            "category": preset["category"],
+            "channels": list(preset["channels"]),
+            "kp_id": None,
+            "imdb_id": "",
+            "poster_url": "",
+            "collab_text": "",
+            "collab_url": "",
+            "discussion_label": "",
+            "discussion_url": "",
+            "auto_start": "now" in first_low.split() or "start" in first_low.split(),
+            "awaiting": None,
+        }
+        rest = lines[1:]
+    elif first_low in ("svaty7", "svaty", "сваты", "сваты7", "сваты 7") or first_low.startswith(("svaty7 ", "svaty ", "сваты ")):
+        preset = _CHANNEL_SEASON_PRESETS["svaty7"]
+        draft = {
             "title": preset["title"],
             "category": preset["category"],
             "channels": list(preset["channels"]),
@@ -8527,25 +8654,9 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
                 f"✅ Загружено: <code>{total_uploaded}</code> | ⚠️ Ошибок: <code>{total_errors}</code>"
             )
 
-            entity = None
-            ch_uname = ch_url.rstrip("/").rsplit("/", 1)[-1].lstrip("@")
-            last_ent_err: Exception | None = None
-            for cand in (ch_uname, ch_url):
-                try:
-                    entity = await asyncio.wait_for(user_client.get_entity(cand), timeout=20.0)
-                    break
-                except FloodWaitError as fw:
-                    wait_s = min(int(getattr(fw, "seconds", 5)) + 1, 120)
-                    await _set_status(
-                        f"📥 <b>{html.escape(base_title)}</b>\n"
-                        f"⏳ FloodWait при открытии <code>{html.escape(ch_url)}</code>: жду <code>{wait_s}</code> сек..."
-                    )
-                    await asyncio.sleep(wait_s)
-                    last_ent_err = fw
-                except Exception as ent_err:
-                    last_ent_err = ent_err
+            entity, ent_err_str = await _resolve_channel_entity_for_grab(ch_url)
             if entity is None:
-                err_txt = f"Сезон {season_num} ({ch_url}): {last_ent_err}"
+                err_txt = f"Сезон {season_num} ({ch_url}): {ent_err_str}"
                 logger.warning(f"chgrab entity error: {err_txt}")
                 season_errors.append(err_txt)
                 total_errors += 1
@@ -8900,7 +9011,7 @@ async def _handle_chgrab_draft_input(event, draft: dict[str, Any]) -> bool:
     return True
 
 
-@bot.on(events.NewMessage(pattern=r"^/(?:grab_ladybug|grab_channels)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+@bot.on(events.NewMessage(pattern=r"^/(?:grab_ladybug|grab_svaty7|grab_svaty|grab_channels)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_grab_channels(event):
     """Bulk import all seasons/episodes from Telegram channels (force-imports even if already present)."""
     if not is_owner(event):
@@ -8908,7 +9019,8 @@ async def handle_grab_channels(event):
 
     raw_text = (event.raw_text or "").strip()
     is_ladybug_cmd = bool(re.match(r"^/grab_ladybug(?:@[A-Za-z0-9_]+)?(?:\s|$)", raw_text, re.IGNORECASE))
-    body = re.sub(r"^/(?:grab_ladybug|grab_channels)(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
+    is_svaty_cmd = bool(re.match(r"^/grab_svaty7?(?:@[A-Za-z0-9_]+)?(?:\s|$)", raw_text, re.IGNORECASE))
+    body = re.sub(r"^/(?:grab_ladybug|grab_svaty7|grab_svaty|grab_channels)(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
 
     if is_ladybug_cmd and not body:
         body = "ladybug"
@@ -8916,15 +9028,22 @@ async def handle_grab_channels(event):
         body = "ladybug now"
     elif is_ladybug_cmd:
         body = "ladybug\n" + body
+    elif is_svaty_cmd and not body:
+        body = "svaty7"
+    elif is_svaty_cmd and body.lower() in ("now", "start", "!"):
+        body = "svaty7 now"
+    elif is_svaty_cmd:
+        body = "svaty7\n" + body
 
-    if not is_ladybug_cmd and not body:
+    if not is_ladybug_cmd and not is_svaty_cmd and not body:
         await event.respond(
             "📥 <b>Импорт сезонов из Telegram-каналов</b>\n\n"
             "• <code>/grab_ladybug</code> — загрузить все 7 сезонов «Леди Баг и Супер-Кот» (принудительно, даже если уже есть)\n"
-            "• Свой сериал:\n"
+            "• <code>/grab_svaty7</code> — загрузить 7 сезон «Сваты» из приватного канала\n"
+            "• Свой сериал (поддерживаются и приватные ссылки <code>https://t.me/+...</code>):\n"
             "<code>/grab_channels Название (Год)\n"
             "1: https://t.me/channel_s1\n"
-            "2: https://t.me/channel_s2\n"
+            "2: https://t.me/+private_invite\n"
             "collab: Партнёр | @partner\n"
             "discussion: Обсуждение | @chat\n"
             "kp: 123456</code>\n\n"
