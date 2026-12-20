@@ -734,7 +734,7 @@ def _resolve_entry_extras(entry: dict[str, Any], s_key: str = "") -> tuple[dict[
 # Persistent Telegram Forum Storage for Title Extras (survives Railway restarts)
 # ------------------------------------------------------------------------------
 _EXTRA_META_MARKER = "EXTRA_META"
-_EXTRA_META_KEY_RE = re.compile(r"🔑\s*Ключ:\s*(\S+)", re.IGNORECASE)
+_EXTRA_META_KEY_RE = re.compile(r"🔑\s*Ключ:\s*(.+)", re.IGNORECASE)
 _EXTRA_META_TITLE_RE = re.compile(r"🎬\s*Название:\s*(.+)", re.IGNORECASE)
 _EXTRA_META_CUSTOM_RE = re.compile(r"📝\s*Своё название:\s*(.+)", re.IGNORECASE)
 
@@ -842,6 +842,11 @@ def _maybe_recover_title_extra_from_msg(storage: str, msg: Any, target_dict: dic
         return True
     ext["meta_msg_id"] = int(msg.id)
     ext["meta_storage"] = storage
+    if storage == "forum":
+        r_to = getattr(msg, "reply_to", None)
+        t_id = getattr(r_to, "reply_to_top_id", None) or getattr(r_to, "reply_to_msg_id", None)
+        if t_id:
+            ext["meta_topic_id"] = int(t_id)
     ext["_ts"] = ts
     target_dict[g_key] = ext
     return True
@@ -861,13 +866,115 @@ async def _delete_title_extra_from_telegram(g_key: str, ext: dict[str, Any] | No
         logger.warning(f"Could not delete EXTRA_META message {m_st}:{m_id} ({g_key}): {e}")
 
 
+async def _send_text_via_bot_api(
+    chat_id: int,
+    text_html: str,
+    *,
+    message_thread_id: int | None = None,
+) -> tuple[int | None, str]:
+    """Send HTML text via native Telegram Bot API (authoritative for forum message_thread_id)."""
+    if not BOT_TOKEN:
+        return None, "BOT_TOKEN не задан"
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+    payload: dict[str, Any] = {
+        "chat_id": int(chat_id),
+        "text": text_html,
+        "parse_mode": "HTML",
+        "disable_web_page_preview": True,
+    }
+    if message_thread_id:
+        payload["message_thread_id"] = int(message_thread_id)
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=15)) as resp:
+                data = await resp.json(content_type=None)
+                if resp.status == 200 and data.get("ok"):
+                    mid = int((data.get("result") or {}).get("message_id") or 0)
+                    if mid > 0:
+                        return mid, ""
+                desc = str(data.get("description") or f"HTTP {resp.status}")
+                return None, desc
+    except Exception as e:
+        return None, str(e)
+
+
+async def _send_text_to_forum_topic(
+    text_html: str,
+    *,
+    topic_name: str,
+) -> tuple[int | None, str, int | None, str, str]:
+    """
+    Send HTML text into the named forum topic (with Bot API fallback) or BIN_CHANNEL.
+    Returns (msg_id, actual_storage, actual_topic_id, human_info, error_text).
+    """
+    if not FORUM_GROUP:
+        try:
+            sent = await bot.send_message(BIN_CHANNEL, text_html, parse_mode="html", link_preview=False)
+            return int(sent.id), "bin", None, f"Сохранено в BIN_CHANNEL (msg #{int(sent.id)})", ""
+        except Exception as e:
+            return None, "", None, "", f"BIN_CHANNEL: {e}"
+
+    tid = await ensure_forum_topic(topic_name)
+    forum_err = ""
+    if not tid:
+        forum_err = _get_last_forum_topic_error(topic_name) or f"не удалось создать/найти ветку «{topic_name}» (проверьте право «Управление темами» у бота)"
+        logger.warning(f"EXTRA_META topic '{topic_name}' unavailable in FORUM_GROUP={FORUM_GROUP}: {forum_err}")
+    else:
+        for attempt in range(2):
+            cur_tid = tid
+            try:
+                sent = await bot.send_message(
+                    FORUM_GROUP,
+                    text_html,
+                    parse_mode="html",
+                    link_preview=False,
+                    reply_to=cur_tid,
+                )
+                mid = int(sent.id)
+                return mid, "forum", cur_tid, f"Сохранено в «{topic_name}» (topic #{cur_tid}, msg #{mid})", ""
+            except Exception as tele_err:
+                logger.warning(f"Telethon send_message to topic '{topic_name}' (tid={cur_tid}) failed: {tele_err}")
+                api_mid, api_err = await _send_text_via_bot_api(
+                    FORUM_GROUP,
+                    text_html,
+                    message_thread_id=cur_tid,
+                )
+                if api_mid:
+                    return api_mid, "forum", cur_tid, f"Сохранено в «{topic_name}» (topic #{cur_tid}, msg #{api_mid})", ""
+                forum_err = api_err or str(tele_err)
+                if attempt == 0 and any(tok in forum_err.upper() for tok in ("TOPIC", "THREAD", "REPLY", "MESSAGE_ID_INVALID")):
+                    invalidate_forum_topic(topic_name)
+                    new_tid = await ensure_forum_topic(topic_name)
+                    if new_tid and new_tid != cur_tid:
+                        tid = new_tid
+                        continue
+                    forum_err = _get_last_forum_topic_error(topic_name) or forum_err
+                break
+
+    # Safe durable fallback: save to BIN_CHANNEL so data isn't lost on Railway restarts,
+    # while explicitly warning the owner why it didn't reach the forum topic.
+    if BIN_CHANNEL and BIN_CHANNEL != FORUM_GROUP:
+        try:
+            sent_bin = await bot.send_message(BIN_CHANNEL, text_html, parse_mode="html", link_preview=False)
+            b_mid = int(sent_bin.id)
+            warn_info = (
+                f"⚠️ В ветку «{topic_name}» не попало ({forum_err}); "
+                f"резервно сохранено в BIN_CHANNEL (msg #{b_mid})"
+            )
+            return b_mid, "bin", None, warn_info, forum_err
+        except Exception as bin_err:
+            return None, "", None, "", f"FORUM «{topic_name}»: {forum_err} | BIN_CHANNEL: {bin_err}"
+
+    return None, "", None, "", f"FORUM «{topic_name}»: {forum_err}"
+
+
 async def _persist_title_extra_to_telegram(
     g_key: str,
     *,
     display_title: str = "",
     kp_id: int | None = None,
     imdb_id: str | None = None,
-) -> bool:
+) -> tuple[bool, str]:
     """Save, edit, or delete a title's collaboration/discussion record inside the dedicated Telegram forum topic."""
     ext = TITLE_EXTRAS.get(g_key)
     if not _title_extra_has_payload(ext):
@@ -875,7 +982,7 @@ async def _persist_title_extra_to_telegram(
             await _delete_title_extra_from_telegram(g_key, ext)
             TITLE_EXTRAS.pop(g_key, None)
             save_title_extras(TITLE_EXTRAS)
-        return True
+        return True, "Запись удалена из Telegram"
 
     assert isinstance(ext, dict)
     if display_title and not ext.get("title"):
@@ -888,6 +995,7 @@ async def _persist_title_extra_to_telegram(
 
     target_storage = "forum" if FORUM_GROUP else "bin"
     target_chat = FORUM_GROUP if FORUM_GROUP else BIN_CHANNEL
+    desired_tid = await ensure_forum_topic(EXTRAS_TOPIC_NAME) if FORUM_GROUP else None
     text_html = _format_title_extra_tg_msg(
         g_key,
         ext,
@@ -898,54 +1006,53 @@ async def _persist_title_extra_to_telegram(
 
     old_mid = ext.get("meta_msg_id")
     old_st = str(ext.get("meta_storage") or "")
-    if old_mid and old_st == target_storage:
+    old_tid = ext.get("meta_topic_id")
+    # Only edit in place if it already lives in the exact same storage AND (for forum) inside the active topic.
+    can_edit_in_place = bool(
+        old_mid
+        and old_st == target_storage
+        and (
+            target_storage != "forum"
+            or (desired_tid and old_tid and int(old_tid) == int(desired_tid))
+        )
+    )
+    if can_edit_in_place:
         try:
             await bot.edit_message(target_chat, int(old_mid), text_html, parse_mode="html", link_preview=False)
             save_title_extras(TITLE_EXTRAS)
-            return True
+            if target_storage == "forum":
+                return True, f"Обновлено в «{EXTRAS_TOPIC_NAME}» (topic #{desired_tid}, msg #{int(old_mid)})"
+            return True, f"Обновлено в BIN_CHANNEL (msg #{int(old_mid)})"
         except MessageNotModifiedError:
-            return True
+            if target_storage == "forum":
+                return True, f"Уже актуально в «{EXTRAS_TOPIC_NAME}» (topic #{desired_tid}, msg #{int(old_mid)})"
+            return True, f"Уже актуально в BIN_CHANNEL (msg #{int(old_mid)})"
         except Exception as ed_err:
             logger.info(f"EXTRA_META edit failed for {target_storage}:{old_mid} ({g_key}); posting fresh: {ed_err}")
 
     try:
-        if target_storage == "forum":
-            sent = await _send_text_to_forum_topic(text_html, topic_name=EXTRAS_TOPIC_NAME)
-        else:
-            sent = await bot.send_message(target_chat, text_html, parse_mode="html", link_preview=False)
-        if sent is not None:
-            if old_mid and (old_st != target_storage or int(sent.id) != int(old_mid)):
+        sent_id, actual_st, actual_tid, info_msg, err_msg = await _send_text_to_forum_topic(
+            text_html,
+            topic_name=EXTRAS_TOPIC_NAME,
+        )
+        if sent_id is not None:
+            if old_mid and (old_st != actual_st or int(sent_id) != int(old_mid)):
                 await _delete_title_extra_from_telegram(g_key, {"meta_msg_id": old_mid, "meta_storage": old_st})
-            ext["meta_msg_id"] = int(sent.id)
-            ext["meta_storage"] = target_storage
+            ext["meta_msg_id"] = int(sent_id)
+            ext["meta_storage"] = actual_st
+            if actual_tid:
+                ext["meta_topic_id"] = int(actual_tid)
+            else:
+                ext.pop("meta_topic_id", None)
             TITLE_EXTRAS[g_key] = ext
             save_title_extras(TITLE_EXTRAS)
-            return True
+            return True, info_msg
+        save_title_extras(TITLE_EXTRAS)
+        return False, err_msg or "Telegram отклонил сообщение"
     except Exception as send_err:
         logger.warning(f"Failed to persist EXTRA_META to Telegram ({g_key}): {send_err}")
-    save_title_extras(TITLE_EXTRAS)
-    return False
-
-
-async def _send_text_to_forum_topic(text_html: str, *, topic_name: str):
-    if not FORUM_GROUP:
-        return await bot.send_message(BIN_CHANNEL, text_html, parse_mode="html", link_preview=False)
-    tid = await ensure_forum_topic(topic_name)
-    kwargs: dict[str, Any] = {"parse_mode": "html", "link_preview": False}
-    if tid:
-        kwargs["reply_to"] = tid
-    try:
-        return await bot.send_message(FORUM_GROUP, text_html, **kwargs)
-    except Exception as send_err:
-        if tid and any(tok in str(send_err).upper() for tok in ("TOPIC", "REPLY", "MESSAGE_ID_INVALID")):
-            invalidate_forum_topic(topic_name)
-            new_tid = await ensure_forum_topic(topic_name)
-            if new_tid:
-                kwargs["reply_to"] = new_tid
-            else:
-                kwargs.pop("reply_to", None)
-            return await bot.send_message(FORUM_GROUP, text_html, **kwargs)
-        raise
+        save_title_extras(TITLE_EXTRAS)
+        return False, str(send_err)
 
 
 def _invalidate_storage_msg_cache(storage: str, msg_id: int) -> None:
@@ -1305,8 +1412,16 @@ def invalidate_forum_topic(topic_name: str) -> None:
     if FORUM_TOPICS.pop(topic_name, None) is not None:
         save_forum_topics()
 
+_LAST_FORUM_TOPIC_ERROR: dict[str, str] = {}
+
+
+def _get_last_forum_topic_error(title: str) -> str:
+    return _LAST_FORUM_TOPIC_ERROR.get(title, "")
+
+
 async def _create_forum_topic_api(title: str) -> int | None:
     if not FORUM_GROUP:
+        _LAST_FORUM_TOPIC_ERROR[title] = "FORUM_GROUP не задан"
         return None
     url = f"https://api.telegram.org/bot{BOT_TOKEN}/createForumTopic"
     try:
@@ -1320,10 +1435,14 @@ async def _create_forum_topic_api(title: str) -> int | None:
                 if resp.status == 200 and data.get("ok"):
                     tid = int((data.get("result") or {}).get("message_thread_id") or 0)
                     if tid > 0:
+                        _LAST_FORUM_TOPIC_ERROR.pop(title, None)
                         logger.info(f"Created forum topic '{title}' (thread_id={tid}) in {FORUM_GROUP}")
                         return tid
+                desc = str(data.get("description") or f"HTTP {resp.status}")
+                _LAST_FORUM_TOPIC_ERROR[title] = desc
                 logger.warning(f"createForumTopic '{title}' failed ({resp.status}): {data}")
     except Exception as e:
+        _LAST_FORUM_TOPIC_ERROR[title] = str(e)
         logger.warning(f"createForumTopic '{title}' request error: {e}")
     return None
 
@@ -2442,6 +2561,13 @@ async def _sync_single_storage_full(
             for s_key in _extract_storage_keys_from_export_record(rec)
             for st, mid in [parse_storage_key(s_key)]
             if st == storage
+        ]
+        + [
+            int(ext["meta_msg_id"])
+            for ext in TITLE_EXTRAS.values()
+            if isinstance(ext, dict)
+            and ext.get("meta_msg_id")
+            and str(ext.get("meta_storage") or "forum") == storage
         ]
         + ([max(FORUM_TOPICS.values(), default=0)] if storage == "forum" else [])
         + [0]
@@ -4836,6 +4962,7 @@ async def handle_extras_command(event):
     raw_text = (event.raw_text or "").strip()
     arg = re.sub(r"^/(?:extras|sync_extras|partners)(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip().lower()
     topic_id = await ensure_forum_topic(EXTRAS_TOPIC_NAME) if FORUM_GROUP else None
+    topic_err = _get_last_forum_topic_error(EXTRAS_TOPIC_NAME) if (FORUM_GROUP and not topic_id) else ""
 
     if arg in ("sync", "push", "save", "обновить", "синк"):
         wait_m = await event.respond(
@@ -4843,28 +4970,53 @@ async def handle_extras_command(event):
             parse_mode="html",
         )
         pushed = 0
+        warned = 0
+        failed_lines: list[str] = []
         for gk, ext in list(TITLE_EXTRAS.items()):
             if _title_extra_has_payload(ext):
-                ok = await _persist_title_extra_to_telegram(gk)
+                ok, info = await _persist_title_extra_to_telegram(gk)
                 if ok:
                     pushed += 1
+                    if "⚠️" in info:
+                        warned += 1
+                        failed_lines.append(f"• <code>{html.escape(gk)}</code>: {html.escape(info[:160])}")
+                else:
+                    failed_lines.append(f"• ❌ <code>{html.escape(gk)}</code>: {html.escape(info[:160])}")
                 await asyncio.sleep(0.15)
         await sync_catalog_from_channel()
-        await wait_m.edit(
-            f"✅ <b>Синхронизация завершена!</b>\n\n"
-            f"📁 Ветка форума: <b>{html.escape(EXTRAS_TOPIC_NAME)}</b>"
-            + (f" (topic <code>{topic_id}</code>)" if topic_id else "") + "\n"
-            f"⬆️ Сохранено в Telegram: <code>{pushed}</code>\n"
+        topic_id = FORUM_TOPICS.get(EXTRAS_TOPIC_NAME) if FORUM_GROUP else None
+        topic_err = _get_last_forum_topic_error(EXTRAS_TOPIC_NAME) if (FORUM_GROUP and not topic_id) else ""
+        head = "⚠️ <b>Синхронизация завершена с замечаниями</b>" if (failed_lines or topic_err) else "✅ <b>Синхронизация завершена!</b>"
+        lines_out = [
+            f"{head}\n",
+            (
+                f"📁 Ветка форума: <b>{html.escape(EXTRAS_TOPIC_NAME)}</b>"
+                + (f" (topic <code>{topic_id}</code>, FORUM_GROUP <code>{FORUM_GROUP}</code>)" if topic_id else f" (❌ не создана в <code>{FORUM_GROUP}</code>)")
+                if FORUM_GROUP
+                else "📁 Хранилище: <b>BIN_CHANNEL</b> (<code>FORUM_GROUP</code> не задан)"
+            ),
+            f"⬆️ Сохранено в Telegram: <code>{pushed}</code>" + (f" (из них в резерве: <code>{warned}</code>)" if warned else ""),
             f"📚 Всего активных записей: <code>{len(TITLE_EXTRAS)}</code>",
-            parse_mode="html",
-        )
+        ]
+        if topic_err:
+            lines_out.append(f"\n⚠️ <b>Ошибка создания ветки:</b> <code>{html.escape(topic_err[:240])}</code>")
+            lines_out.append("<i>Проверьте, что бот добавлен в FORUM_GROUP как админ с правом «Управление темами».</i>")
+        if failed_lines:
+            lines_out.append("\n<b>Подробности:</b>\n" + "\n".join(failed_lines[:8]))
+        await wait_m.edit("\n".join(lines_out), parse_mode="html", link_preview=False)
         return
 
-    where = (
-        f"FORUM_GROUP → <b>{html.escape(EXTRAS_TOPIC_NAME)}</b>" + (f" (topic <code>{topic_id}</code>)" if topic_id else "")
-        if FORUM_GROUP
-        else "BIN_CHANNEL"
-    )
+    if FORUM_GROUP:
+        if topic_id:
+            where = f"FORUM_GROUP <code>{FORUM_GROUP}</code> → <b>{html.escape(EXTRAS_TOPIC_NAME)}</b> (topic <code>{topic_id}</code>)"
+        else:
+            where = (
+                f"FORUM_GROUP <code>{FORUM_GROUP}</code> → ❌ <b>{html.escape(EXTRAS_TOPIC_NAME)}</b> не создана"
+                + (f"\n⚠️ Причина: <code>{html.escape(topic_err[:220])}</code>" if topic_err else "")
+            )
+    else:
+        where = "BIN_CHANNEL (<code>FORUM_GROUP</code> не задан)"
+
     if not TITLE_EXTRAS:
         await event.respond(
             f"🤝💬 <b>Сотрудничество и обсуждения</b>\n\n"
@@ -4884,8 +5036,16 @@ async def handle_extras_command(event):
     ]
     for gk, ext in sorted(TITLE_EXTRAS.items()):
         t_lbl = html.escape(str(ext.get("title") or ext.get("custom_title") or gk))
-        saved_mark = "✅" if ext.get("meta_msg_id") else "⏳"
-        parts_row = [f"{saved_mark} <b>{t_lbl}</b> (<code>{html.escape(gk)}</code>)"]
+        m_id = ext.get("meta_msg_id")
+        m_st = str(ext.get("meta_storage") or "")
+        m_tid = ext.get("meta_topic_id")
+        if m_id:
+            loc_tag = f"{m_st}#{m_id}" + (f" (topic #{m_tid})" if m_tid else "")
+            saved_mark = "✅" if (m_st == "forum" and m_tid) or not FORUM_GROUP else "⚠️"
+        else:
+            loc_tag = "НЕ в Telegram"
+            saved_mark = "❌"
+        parts_row = [f"{saved_mark} <b>{t_lbl}</b> (<code>{html.escape(gk)}</code> · <code>{html.escape(loc_tag)}</code>)"]
         c_val = _format_collab_caption_value(str(ext.get("collab_text") or ""), str(ext.get("collab_url") or ""))
         if c_val:
             parts_row.append(f"   🤝 {html.escape(c_val)}")
@@ -5193,6 +5353,8 @@ async def _edit_single_storage_entry(
         disabled=is_disabled,
     )
 
+    edited_ok = False
+    bot_edit_err = ""
     while True:
         try:
             await bot.edit_message(
@@ -5202,14 +5364,41 @@ async def _edit_single_storage_entry(
                 parse_mode="html",
                 link_preview=False,
             )
+            edited_ok = True
             break
         except MessageNotModifiedError:
+            edited_ok = True
             break
         except FloodWaitError as e:
             await asyncio.sleep(e.seconds + 1)
         except Exception as e:
-            logger.warning(f"Failed editing caption {s_key}: {e}")
-            return False, str(e)
+            bot_edit_err = str(e)
+            logger.warning(f"Bot edit_message failed for {s_key}: {e}; trying user_client fallback")
+            break
+
+    if not edited_ok:
+        if user_client is not None:
+            try:
+                if not user_client.is_connected():
+                    await asyncio.wait_for(user_client.connect(), timeout=15.0)
+                if await asyncio.wait_for(user_client.is_user_authorized(), timeout=10.0):
+                    await user_client.edit_message(
+                        target_chat,
+                        msg_id,
+                        new_caption,
+                        parse_mode="html",
+                        link_preview=False,
+                    )
+                    edited_ok = True
+                else:
+                    return False, f"bot: {bot_edit_err} | user_client не авторизован"
+            except MessageNotModifiedError:
+                edited_ok = True
+            except Exception as u_err:
+                logger.warning(f"user_client edit_message fallback failed for {s_key}: {u_err}")
+                return False, f"bot: {bot_edit_err} | user: {u_err}"
+        else:
+            return False, bot_edit_err or "edit_failed"
 
     entry = dict(prev)
     entry["id"] = int(msg_id)
@@ -5416,6 +5605,8 @@ def _format_edit_card_html_and_buttons(storage: str, msg_id: int, scope: str = "
         scope_label = f"Весь тайтл ({group_count} сер.)" if scope == "all" else "Только эта серия"
         lines.append("")
         lines.append(f"📌 <b>Режим изменения:</b> {scope_label}")
+        if scope != "all":
+            lines.append("<i>Чтобы сохранить сотрудничество/обсуждение в форум на весь тайтл, переключите область ниже.</i>")
 
     sc = "all" if scope == "all" else "single"
     buttons: list[list] = [
@@ -5703,16 +5894,23 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
             return True
         EDIT_PENDING.pop(uid, None)
         updated = 0
+        last_edit_err = ""
         for t_st, t_mid in targets:
-            ok, _ = await _edit_single_storage_entry(t_st, t_mid, poster=poster_url)
+            ok, err = await _edit_single_storage_entry(t_st, t_mid, poster=poster_url)
             if ok:
                 updated += 1
+            elif err:
+                last_edit_err = err
             if len(targets) > 1:
                 await asyncio.sleep(0.15)
         save_catalog(CATALOG)
         txt, btns = _format_edit_card_html_and_buttons(st, mid, scope=scope)
+        if updated > 0:
+            hdr = f"✅ <b>Постер обновлён!</b> (постов: <code>{updated}</code>)"
+        else:
+            hdr = f"❌ <b>Не удалось обновить подпись видео!</b> (<code>{html.escape(last_edit_err[:200])}</code>)"
         await wait_m.edit(
-            f"✅ <b>Постер обновлён!</b> (постов: <code>{updated}</code>)\n\n" + txt,
+            hdr + "\n\n" + txt,
             parse_mode="html",
             link_preview=False,
             buttons=btns,
@@ -5723,7 +5921,12 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
         return True
 
     is_clear = raw_text.lower() in ("-", "удалить", "убрать", "очистить", "none", "clear")
+    persist_to_forum = (scope == "all") or (len(group_entries) <= 1)
     updated = 0
+    last_edit_err = ""
+    persist_attempted = False
+    persist_ok = True
+    persist_info = ""
     note = ""
 
     if field == "title":
@@ -5734,16 +5937,19 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
         for t_st, t_mid in targets:
             cur_t = str((CATALOG.get(make_storage_key(t_st, t_mid)) or {}).get("title") or "")
             final_t = _replace_base_title_keep_episode(cur_t, raw_text) if scope == "all" else raw_text
-            ok, _ = await _edit_single_storage_entry(t_st, t_mid, title=final_t, custom_title_flag=True)
+            ok, err = await _edit_single_storage_entry(t_st, t_mid, title=final_t, custom_title_flag=True)
             if ok:
                 updated += 1
+            elif err:
+                last_edit_err = err
             if len(targets) > 1:
                 await asyncio.sleep(0.15)
-        if scope == "all":
+        if persist_to_forum:
             TITLE_EXTRAS.setdefault(g_key, {})["custom_title"] = raw_text
             save_title_extras(TITLE_EXTRAS)
             _ext_e = CATALOG.get(make_storage_key(st, mid)) or {}
-            await _persist_title_extra_to_telegram(
+            persist_attempted = True
+            persist_ok, persist_info = await _persist_title_extra_to_telegram(
                 g_key,
                 display_title=raw_text,
                 kp_id=_ext_e.get("kp_id"),
@@ -5755,9 +5961,11 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
         if is_clear:
             EDIT_PENDING.pop(uid, None)
             for t_st, t_mid in targets:
-                ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_poster=True)
+                ok, err = await _edit_single_storage_entry(t_st, t_mid, clear_poster=True)
                 if ok:
                     updated += 1
+                elif err:
+                    last_edit_err = err
                 if len(targets) > 1:
                     await asyncio.sleep(0.15)
             note = "Постер убран"
@@ -5772,9 +5980,11 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
                 return True
             EDIT_PENDING.pop(uid, None)
             for t_st, t_mid in targets:
-                ok, _ = await _edit_single_storage_entry(t_st, t_mid, poster=norm_url)
+                ok, err = await _edit_single_storage_entry(t_st, t_mid, poster=norm_url)
                 if ok:
                     updated += 1
+                elif err:
+                    last_edit_err = err
                 if len(targets) > 1:
                     await asyncio.sleep(0.15)
             note = "Постер обновлён"
@@ -5783,9 +5993,11 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
         if is_clear:
             EDIT_PENDING.pop(uid, None)
             for t_st, t_mid in targets:
-                ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_kp=True)
+                ok, err = await _edit_single_storage_entry(t_st, t_mid, clear_kp=True)
                 if ok:
                     updated += 1
+                elif err:
+                    last_edit_err = err
                 if len(targets) > 1:
                     await asyncio.sleep(0.15)
             note = "KP ID отвязан"
@@ -5800,9 +6012,11 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
                 return True
             EDIT_PENDING.pop(uid, None)
             for t_st, t_mid in targets:
-                ok, _ = await _edit_single_storage_entry(t_st, t_mid, kp_id=kp_val)
+                ok, err = await _edit_single_storage_entry(t_st, t_mid, kp_id=kp_val)
                 if ok:
                     updated += 1
+                elif err:
+                    last_edit_err = err
                 if len(targets) > 1:
                     await asyncio.sleep(0.15)
             note = f"KP ID обновлён на kp{kp_val}"
@@ -5811,9 +6025,11 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
         if is_clear:
             EDIT_PENDING.pop(uid, None)
             for t_st, t_mid in targets:
-                ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_imdb=True)
+                ok, err = await _edit_single_storage_entry(t_st, t_mid, clear_imdb=True)
                 if ok:
                     updated += 1
+                elif err:
+                    last_edit_err = err
                 if len(targets) > 1:
                     await asyncio.sleep(0.15)
             note = "IMDb ID отвязан"
@@ -5828,9 +6044,11 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
                 return True
             EDIT_PENDING.pop(uid, None)
             for t_st, t_mid in targets:
-                ok, _ = await _edit_single_storage_entry(t_st, t_mid, imdb_id=imdb_val)
+                ok, err = await _edit_single_storage_entry(t_st, t_mid, imdb_id=imdb_val)
                 if ok:
                     updated += 1
+                elif err:
+                    last_edit_err = err
                 if len(targets) > 1:
                     await asyncio.sleep(0.15)
             note = f"IMDb ID обновлён на {imdb_val}"
@@ -5840,44 +6058,50 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
         _ext_e = CATALOG.get(make_storage_key(st, mid)) or {}
         _ext_base = _series_base_title(str(_ext_e.get("title") or ""))
         if is_clear:
-            if scope == "all":
+            if persist_to_forum:
                 ext = TITLE_EXTRAS.get(g_key) or {}
                 ext.pop("collab_text", None)
                 ext.pop("collab_url", None)
                 if _title_extra_has_payload(ext):
                     TITLE_EXTRAS[g_key] = ext
-                await _persist_title_extra_to_telegram(
+                persist_attempted = True
+                persist_ok, persist_info = await _persist_title_extra_to_telegram(
                     g_key,
                     display_title=_ext_base,
                     kp_id=_ext_e.get("kp_id"),
                     imdb_id=_ext_e.get("imdb_id"),
                 )
             for t_st, t_mid in targets:
-                ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_collab=True)
+                ok, err = await _edit_single_storage_entry(t_st, t_mid, clear_collab=True)
                 if ok:
                     updated += 1
+                elif err:
+                    last_edit_err = err
                 if len(targets) > 1:
                     await asyncio.sleep(0.15)
             note = "Сотрудничество удалено"
         else:
             c_text, c_url = _parse_collab_value(raw_text)
-            if scope == "all":
+            if persist_to_forum:
                 ext = TITLE_EXTRAS.setdefault(g_key, {})
                 ext["collab_text"] = c_text
                 if c_url:
                     ext["collab_url"] = c_url
                 else:
                     ext.pop("collab_url", None)
-                await _persist_title_extra_to_telegram(
+                persist_attempted = True
+                persist_ok, persist_info = await _persist_title_extra_to_telegram(
                     g_key,
                     display_title=_ext_base,
                     kp_id=_ext_e.get("kp_id"),
                     imdb_id=_ext_e.get("imdb_id"),
                 )
             for t_st, t_mid in targets:
-                ok, _ = await _edit_single_storage_entry(t_st, t_mid, collab_text=c_text, collab_url=c_url)
+                ok, err = await _edit_single_storage_entry(t_st, t_mid, collab_text=c_text, collab_url=c_url)
                 if ok:
                     updated += 1
+                elif err:
+                    last_edit_err = err
                 if len(targets) > 1:
                     await asyncio.sleep(0.15)
             note = "Сотрудничество обновлено"
@@ -5887,22 +6111,25 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
         _ext_base = _series_base_title(str(_ext_e.get("title") or ""))
         if is_clear:
             EDIT_PENDING.pop(uid, None)
-            if scope == "all":
+            if persist_to_forum:
                 ext = TITLE_EXTRAS.get(g_key) or {}
                 ext.pop("discussion_label", None)
                 ext.pop("discussion_url", None)
                 if _title_extra_has_payload(ext):
                     TITLE_EXTRAS[g_key] = ext
-                await _persist_title_extra_to_telegram(
+                persist_attempted = True
+                persist_ok, persist_info = await _persist_title_extra_to_telegram(
                     g_key,
                     display_title=_ext_base,
                     kp_id=_ext_e.get("kp_id"),
                     imdb_id=_ext_e.get("imdb_id"),
                 )
             for t_st, t_mid in targets:
-                ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_discussion=True)
+                ok, err = await _edit_single_storage_entry(t_st, t_mid, clear_discussion=True)
                 if ok:
                     updated += 1
+                elif err:
+                    last_edit_err = err
                 if len(targets) > 1:
                     await asyncio.sleep(0.15)
             note = "Ссылка на обсуждение удалена"
@@ -5919,22 +6146,25 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
                 )
                 return True
             EDIT_PENDING.pop(uid, None)
-            if scope == "all":
+            if persist_to_forum:
                 ext = TITLE_EXTRAS.setdefault(g_key, {})
                 ext["discussion_label"] = d_label or "Обсуждение"
                 ext["discussion_url"] = d_url
-                await _persist_title_extra_to_telegram(
+                persist_attempted = True
+                persist_ok, persist_info = await _persist_title_extra_to_telegram(
                     g_key,
                     display_title=_ext_base,
                     kp_id=_ext_e.get("kp_id"),
                     imdb_id=_ext_e.get("imdb_id"),
                 )
             for t_st, t_mid in targets:
-                ok, _ = await _edit_single_storage_entry(
+                ok, err = await _edit_single_storage_entry(
                     t_st, t_mid, discussion_label=d_label or "Обсуждение", discussion_url=d_url
                 )
                 if ok:
                     updated += 1
+                elif err:
+                    last_edit_err = err
                 if len(targets) > 1:
                     await asyncio.sleep(0.15)
             note = "ТГК / обсуждение обновлено"
@@ -5942,8 +6172,29 @@ async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
     save_catalog(CATALOG)
     rebuild_kp_stream_index()
     txt, btns = _format_edit_card_html_and_buttons(st, mid, scope=scope)
+    status_lines: list[str] = []
+    if updated == 0 and (not persist_attempted or not persist_ok):
+        status_lines.append(f"❌ <b>Не удалось сохранить: {html.escape(note)}</b>")
+    elif updated == 0:
+        status_lines.append(f"⚠️ <b>{html.escape(note)}, но подпись видео НЕ обновлена</b>")
+    elif persist_attempted and not persist_ok:
+        status_lines.append(f"⚠️ <b>{html.escape(note)} (постов: <code>{updated}</code>), но в форум НЕ сохранено!</b>")
+    else:
+        status_lines.append(f"✅ <b>{html.escape(note)}!</b> (обновлено постов: <code>{updated}</code>)")
+
+    if updated == 0 and last_edit_err:
+        status_lines.append(f"⚠️ Ошибка правки подписи: <code>{html.escape(last_edit_err[:220])}</code>")
+    if persist_attempted:
+        if persist_ok:
+            prefix = "" if persist_info.startswith("⚠️") else "💾 "
+            status_lines.append(f"{prefix}{html.escape(persist_info)}")
+        else:
+            status_lines.append(f"❌ В форум НЕ сохранено: <code>{html.escape(persist_info[:260])}</code>")
+    elif field in ("collab", "discussion") and not persist_to_forum:
+        status_lines.append("<i>Режим «Только эта серия»: в общую ветку форума не записано.</i>")
+
     await event.respond(
-        f"✅ <b>{html.escape(note)}!</b> (обновлено постов: <code>{updated}</code>)\n\n" + txt,
+        "\n".join(status_lines) + "\n\n" + txt,
         parse_mode="html",
         link_preview=False,
         buttons=btns,
@@ -7960,6 +8211,9 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
                 logger.warning(f"chgrab KP lookup skipped for {base_title}: {kp_err}")
 
         # Persist title-level extras so newly imported and future episodes share them
+        extra_persist_attempted = False
+        extra_persist_ok = True
+        extra_persist_info = ""
         if collab_text or collab_url or disc_label or disc_url:
             g_key = _get_group_key_for_entry({
                 "title": base_title,
@@ -7977,12 +8231,20 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
                 t_ext["discussion_url"] = disc_url
             TITLE_EXTRAS[g_key] = t_ext
             save_title_extras(TITLE_EXTRAS)
-            await _persist_title_extra_to_telegram(
+            extra_persist_attempted = True
+            extra_persist_ok, extra_persist_info = await _persist_title_extra_to_telegram(
                 g_key,
                 display_title=base_title,
                 kp_id=kp_id,
                 imdb_id=imdb_id,
             )
+            if not extra_persist_ok or extra_persist_info.startswith("⚠️"):
+                await _set_status(
+                    f"⚠️ <b>{html.escape(base_title)}</b>\n"
+                    f"Не удалось записать сотрудничество/обсуждение в ветку форума:\n"
+                    f"<code>{html.escape(extra_persist_info[:260])}</code>\n"
+                    f"<i>Продолжаю загрузку серий...</i>"
+                )
 
         channels: list[tuple[int, str]] = list(cfg.get("channels") or [])
         season_stats: list[str] = []
@@ -8187,6 +8449,12 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
         ]
         if kp_id:
             parts.append(f"🎞 <b>KP:</b> <code>kp{int(kp_id)}</code>")
+        if extra_persist_attempted:
+            if extra_persist_ok:
+                prefix = "" if extra_persist_info.startswith("⚠️") else "💾 "
+                parts.append(f"{prefix}{html.escape(extra_persist_info)}")
+            else:
+                parts.append(f"❌ В форум НЕ сохранено: <code>{html.escape(extra_persist_info[:240])}</code>")
         if season_stats:
             parts.append("\n" + "\n".join(season_stats))
         if season_errors:
