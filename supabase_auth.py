@@ -21,13 +21,21 @@ logger = logging.getLogger("kino_auth")
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,63}$")
 CODE_RE = re.compile(r"^\d{6}$")
+PIN_RE = re.compile(r"^\d{4}$")
+QR_TOKEN_RE = re.compile(r"^[A-Za-z0-9_\-]{12,64}$")
+HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+UUID_RE = re.compile(r"^[0-9a-fA-F\-]{32,36}$")
 
 SESSION_COOKIE_NAME = "kino_session"
 SESSION_TTL_DAYS = 30
 EMAIL_CODE_TTL_MIN = 10
 TG_CODE_TTL_MIN = 5
+QR_SESSION_TTL_MIN = 5
 MAX_CODE_ATTEMPTS = 5
+MAX_CHILD_PROFILES = 6
 EMAIL_RESEND_COOLDOWN_SEC = 45
+ALLOWED_AGE_LIMITS = (0, 6, 12)
+DEFAULT_AVATAR_COLOR = "#38bdf8"
 
 
 def _utc_now() -> datetime:
@@ -76,6 +84,31 @@ def _sanitize_avatar_url(raw: Any) -> str | None:
     if val.startswith("https://") and len(val) <= 500:
         return val
     return None
+
+
+def _sanitize_avatar_color(raw: Any) -> str:
+    val = str(raw or "").strip()
+    if HEX_COLOR_RE.match(val):
+        return val.lower()
+    return DEFAULT_AVATAR_COLOR
+
+
+def _sanitize_age_limit(raw: Any) -> int:
+    try:
+        n = int(raw)
+    except Exception:
+        return 12
+    if n <= 0:
+        return 0
+    if n <= 6:
+        return 6
+    return 12
+
+
+def _sanitize_device_label(raw: Any) -> str:
+    val = re.sub(r"[\x00-\x1f\x7f]+", " ", str(raw or "")).strip()
+    val = re.sub(r"\s+", " ", val)
+    return (val[:80] or "Новое устройство")
 
 
 def _sanitize_favorites(raw: Any) -> list[str]:
@@ -334,7 +367,27 @@ class SupabaseAuthManager:
                 return 502, {"message": "Ошибка соединения с базой данных"}
         return 502, {"message": "Ошибка соединения с базой данных"}
 
-    def serialize_user(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
+    def serialize_child_profile(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
+        if not row or not isinstance(row, dict):
+            return None
+        name = _sanitize_display_name(row.get("name") or "")[:24] or "Ребёнок"
+        return {
+            "id": str(row.get("id") or ""),
+            "name": name,
+            "is_kid": bool(row.get("is_kid", True)),
+            "age_limit": _sanitize_age_limit(row.get("age_limit")),
+            "avatar_color": _sanitize_avatar_color(row.get("avatar_color")),
+            "favorites": _sanitize_favorites(row.get("favorites_json")),
+            "progress": _sanitize_progress(row.get("progress_json")),
+            "created_at": row.get("created_at"),
+        }
+
+    def serialize_user(
+        self,
+        row: dict[str, Any] | None,
+        *,
+        profiles: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any] | None:
         if not row or not isinstance(row, dict):
             return None
         email = row.get("email") or None
@@ -351,7 +404,7 @@ class SupabaseAuthManager:
         avatar_url = _sanitize_avatar_url(row.get("avatar_url"))
         if not avatar_url and tg_id:
             avatar_url = f"/api/avatar/tg/{int(tg_id)}"
-        return {
+        out: dict[str, Any] = {
             "id": str(row.get("id") or ""),
             "email": email,
             "telegram_id": int(tg_id) if tg_id is not None else None,
@@ -360,8 +413,12 @@ class SupabaseAuthManager:
             "avatar_url": avatar_url,
             "favorites": _sanitize_favorites(row.get("favorites_json")),
             "progress": _sanitize_progress(row.get("progress_json")),
+            "has_pin": bool(row.get("parent_pin_hash")),
             "created_at": row.get("created_at"),
         }
+        if profiles is not None:
+            out["profiles"] = profiles
+        return out
 
     # ------------------------------------------------------------------
     # Users & Sessions
@@ -678,7 +735,8 @@ class SupabaseAuthManager:
             )
             if patch_st not in (200, 201) or not isinstance(patched, list) or not patched:
                 return 500, {"error": "Не удалось привязать почту"}, None
-            return 200, {"ok": True, "user": self.serialize_user(patched[0])}, None
+            profiles = await self.list_child_profiles(owner_id)
+            return 200, {"ok": True, "user": self.serialize_user(patched[0], profiles=profiles)}, None
 
         # Login or register
         user = await self.get_user_by_email(email)
@@ -702,7 +760,8 @@ class SupabaseAuthManager:
         if not token:
             return 500, {"error": "Не удалось создать сессию входа"}, None
 
-        return 200, {"ok": True, "user": self.serialize_user(user)}, token
+        profiles = await self.list_child_profiles(str(user.get("id")))
+        return 200, {"ok": True, "user": self.serialize_user(user, profiles=profiles)}, token
 
     # ------------------------------------------------------------------
     # Telegram Bot One-Time Code Login & Link
@@ -880,6 +939,46 @@ class SupabaseAuthManager:
             user_agent=user_agent,
         )
 
+    async def _ensure_telegram_user(
+        self,
+        *,
+        tg_id: int,
+        tg_username: str | None,
+        tg_name: str | None,
+        avatar_url: str,
+    ) -> dict[str, Any] | None:
+        user = await self.get_user_by_telegram_id(tg_id)
+        if not user:
+            c_st, created = await self._sb_request(
+                "POST",
+                "users",
+                json_body={
+                    "telegram_id": tg_id,
+                    "telegram_username": tg_username,
+                    "display_name": tg_name or (f"@{tg_username}" if tg_username else f"User {str(tg_id)[-4:]}"),
+                    "avatar_url": avatar_url,
+                },
+                prefer="return=representation",
+            )
+            if c_st not in (200, 201) or not isinstance(created, list) or not created:
+                logger.error(f"Failed creating TG user ({c_st}): {created}")
+                return None
+            return created[0]
+
+        p_st, patched = await self._sb_request(
+            "PATCH",
+            "users",
+            params={"id": f"eq.{user['id']}"},
+            json_body={
+                "telegram_username": tg_username,
+                "avatar_url": avatar_url,
+            },
+            prefer="return=representation",
+        )
+        if p_st in (200, 201) and isinstance(patched, list) and patched:
+            return patched[0]
+        return user
+
     async def _complete_telegram_auth(
         self,
         *,
@@ -913,44 +1012,452 @@ class SupabaseAuthManager:
             )
             if p_st not in (200, 201) or not isinstance(patched, list) or not patched:
                 return 500, {"error": "Не удалось привязать Telegram"}, None
-            return 200, {"ok": True, "user": self.serialize_user(patched[0])}, None
+            profiles = await self.list_child_profiles(owner_id)
+            return 200, {"ok": True, "user": self.serialize_user(patched[0], profiles=profiles)}, None
 
         # Login or register
-        user = await self.get_user_by_telegram_id(tg_id)
+        user = await self._ensure_telegram_user(
+            tg_id=tg_id,
+            tg_username=tg_username,
+            tg_name=tg_name,
+            avatar_url=avatar_url,
+        )
         if not user:
-            c_st, created = await self._sb_request(
-                "POST",
-                "users",
-                json_body={
-                    "telegram_id": tg_id,
-                    "telegram_username": tg_username,
-                    "display_name": tg_name or (f"@{tg_username}" if tg_username else f"User {str(tg_id)[-4:]}"),
-                    "avatar_url": avatar_url,
-                },
-                prefer="return=representation",
-            )
-            if c_st not in (200, 201) or not isinstance(created, list) or not created:
-                logger.error(f"Failed creating TG user ({c_st}): {created}")
-                return 500, {"error": "Не удалось создать аккаунт"}, None
-            user = created[0]
-        else:
-            p_st, patched = await self._sb_request(
-                "PATCH",
-                "users",
-                params={"id": f"eq.{user['id']}"},
-                json_body={
-                    "telegram_username": tg_username,
-                    "avatar_url": avatar_url,
-                },
-                prefer="return=representation",
-            )
-            if p_st in (200, 201) and isinstance(patched, list) and patched:
-                user = patched[0]
+            return 500, {"error": "Не удалось создать аккаунт"}, None
 
         token = await self.create_session(str(user.get("id")), user_agent=user_agent)
         if not token:
             return 500, {"error": "Не удалось создать сессию входа"}, None
-        return 200, {"ok": True, "user": self.serialize_user(user)}, token
+        profiles = await self.list_child_profiles(str(user.get("id")))
+        return 200, {"ok": True, "user": self.serialize_user(user, profiles=profiles)}, token
+
+    # ------------------------------------------------------------------
+    # QR Code Login (Smart TV / Desktop <-> Phone Camera / Telegram Bot)
+    # ------------------------------------------------------------------
+    async def create_qr_session(
+        self,
+        *,
+        device_label: str = "",
+        client_ip: str = "",
+    ) -> tuple[int, dict[str, Any]]:
+        if not self.is_configured:
+            return 503, {"error": "База данных профилей ещё не настроена"}
+        if client_ip:
+            ok_ip, retry = self.limiter.allow(f"qr_gen:{client_ip}", 15, 300)
+            if not ok_ip:
+                return 429, {"error": f"Слишком много QR-запросов. Подождите {retry} сек."}
+
+        qr_token = secrets.token_urlsafe(15)
+        claim_secret = secrets.token_urlsafe(24)
+        qr_hash = self._hash_value("qr_tok", qr_token)
+        claim_hash = self._hash_value("qr_claim", claim_secret)
+        expires_at = _iso_utc(_utc_now() + timedelta(minutes=QR_SESSION_TTL_MIN))
+        clean_device = _sanitize_device_label(device_label)
+
+        st, data = await self._sb_request(
+            "POST",
+            "qr_login_sessions",
+            json_body={
+                "qr_token_hash": qr_hash,
+                "claim_secret_hash": claim_hash,
+                "status": "pending",
+                "device_label": clean_device,
+                "expires_at": expires_at,
+            },
+            prefer="return=minimal",
+        )
+        if st not in (200, 201, 204):
+            logger.error(f"Failed creating qr_login_session ({st}): {data}")
+            return 500, {"error": self._describe_sb_error(st, data, "Не удалось создать QR-сессию")}
+
+        return 200, {
+            "ok": True,
+            "qr_token": qr_token,
+            "claim_secret": claim_secret,
+            "device_label": clean_device,
+            "expires_in": QR_SESSION_TTL_MIN * 60,
+        }
+
+    async def get_qr_session_info(self, qr_token_raw: Any) -> tuple[int, dict[str, Any]]:
+        if not self.is_configured:
+            return 503, {"error": "База данных профилей ещё не настроена"}
+        qr_token = str(qr_token_raw or "").strip()
+        if not QR_TOKEN_RE.match(qr_token):
+            return 400, {"error": "Некорректный QR-токен"}
+        qr_hash = self._hash_value("qr_tok", qr_token)
+        st, rows = await self._sb_request(
+            "GET",
+            "qr_login_sessions",
+            params={
+                "qr_token_hash": f"eq.{qr_hash}",
+                "select": "id,status,device_label,expires_at",
+                "limit": "1",
+            },
+        )
+        if st != 200:
+            return 500, {"error": self._describe_sb_error(st, rows, "Ошибка проверки QR-кода")}
+        if not isinstance(rows, list) or not rows:
+            return 404, {"error": "QR-код не найден или устарел"}
+        row = rows[0]
+        exp = _parse_iso(row.get("expires_at"))
+        is_expired = (not exp) or exp <= _utc_now()
+        status_val = "expired" if (is_expired and row.get("status") == "pending") else str(row.get("status") or "pending")
+        return 200, {
+            "ok": True,
+            "status": status_val,
+            "device_label": _sanitize_device_label(row.get("device_label")),
+            "expired": is_expired,
+        }
+
+    async def approve_qr_session(
+        self,
+        qr_token_raw: Any,
+        *,
+        approve: bool = True,
+        user: dict[str, Any] | None = None,
+        tg_user: dict[str, Any] | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        if not self.is_configured:
+            return 503, {"error": "База данных профилей ещё не настроена"}
+        qr_token = str(qr_token_raw or "").strip()
+        if not QR_TOKEN_RE.match(qr_token):
+            return 400, {"error": "Некорректный QR-токен"}
+
+        qr_hash = self._hash_value("qr_tok", qr_token)
+        st, rows = await self._sb_request(
+            "GET",
+            "qr_login_sessions",
+            params={
+                "qr_token_hash": f"eq.{qr_hash}",
+                "select": "id,status,device_label,expires_at",
+                "limit": "1",
+            },
+        )
+        if st != 200:
+            return 500, {"error": self._describe_sb_error(st, rows, "Ошибка обработки QR-кода")}
+        if not isinstance(rows, list) or not rows:
+            return 404, {"error": "QR-код не найден или уже устарел"}
+
+        row = rows[0]
+        exp = _parse_iso(row.get("expires_at"))
+        if not exp or exp <= _utc_now():
+            return 410, {"error": "Срок действия QR-кода истёк. Обновите код на экране."}
+        if row.get("status") != "pending":
+            return 409, {"error": "Этот QR-код уже был использован"}
+
+        device_label = _sanitize_device_label(row.get("device_label"))
+
+        if not approve:
+            await self._sb_request(
+                "PATCH",
+                "qr_login_sessions",
+                params={"id": f"eq.{row['id']}", "status": "eq.pending"},
+                json_body={"status": "denied"},
+            )
+            return 200, {"ok": True, "status": "denied", "device_label": device_label}
+
+        target_user: dict[str, Any] | None = user
+        if not target_user and tg_user:
+            try:
+                tg_id = int(tg_user.get("id"))
+            except Exception:
+                return 400, {"error": "Некорректные данные Telegram"}
+            tg_username = str(tg_user.get("username") or "").strip().lstrip("@") or None
+            fn = str(tg_user.get("first_name") or "").strip()
+            ln = str(tg_user.get("last_name") or "").strip()
+            tg_name = _sanitize_display_name(f"{fn} {ln}".strip()) or None
+            avatar_url = _sanitize_avatar_url(tg_user.get("photo_url")) or f"/api/avatar/tg/{tg_id}"
+            target_user = await self._ensure_telegram_user(
+                tg_id=tg_id,
+                tg_username=tg_username,
+                tg_name=tg_name,
+                avatar_url=avatar_url,
+            )
+
+        if not target_user or not target_user.get("id"):
+            return 401, {"error": "Войдите в аккаунт на телефоне или подтвердите через бота"}
+
+        p_st, patched = await self._sb_request(
+            "PATCH",
+            "qr_login_sessions",
+            params={"id": f"eq.{row['id']}", "status": "eq.pending"},
+            json_body={
+                "status": "approved",
+                "user_id": str(target_user["id"]),
+            },
+            prefer="return=representation",
+        )
+        if p_st not in (200, 201) or not isinstance(patched, list) or not patched:
+            return 409, {"error": "QR-код уже был использован"}
+        return 200, {"ok": True, "status": "approved", "device_label": device_label}
+
+    async def poll_qr_session(
+        self,
+        qr_token_raw: Any,
+        claim_secret_raw: Any,
+        *,
+        user_agent: str = "",
+    ) -> tuple[int, dict[str, Any], str | None]:
+        if not self.is_configured:
+            return 503, {"error": "База данных профилей ещё не настроена"}, None
+        qr_token = str(qr_token_raw or "").strip()
+        claim_secret = str(claim_secret_raw or "").strip()
+        if not QR_TOKEN_RE.match(qr_token) or len(claim_secret) < 16:
+            return 400, {"error": "Некорректные параметры QR-сессии"}, None
+
+        qr_hash = self._hash_value("qr_tok", qr_token)
+        st, rows = await self._sb_request(
+            "GET",
+            "qr_login_sessions",
+            params={
+                "qr_token_hash": f"eq.{qr_hash}",
+                "select": "id,claim_secret_hash,status,user_id,expires_at",
+                "limit": "1",
+            },
+        )
+        if st != 200:
+            return 500, {"error": self._describe_sb_error(st, rows, "Ошибка проверки QR")}, None
+        if not isinstance(rows, list) or not rows:
+            return 404, {"ok": False, "status": "expired", "error": "QR-код не найден"}, None
+
+        row = rows[0]
+        expected_claim = str(row.get("claim_secret_hash") or "")
+        cand_claim = self._hash_value("qr_claim", claim_secret)
+        if not expected_claim or not hmac.compare_digest(expected_claim, cand_claim):
+            return 403, {"error": "Недопустимый ключ проверки QR"}, None
+
+        exp = _parse_iso(row.get("expires_at"))
+        status_val = str(row.get("status") or "pending")
+        if (not exp or exp <= _utc_now()) and status_val == "pending":
+            return 200, {"ok": True, "status": "expired"}, None
+        if status_val == "pending":
+            return 200, {"ok": True, "status": "pending"}, None
+        if status_val == "denied":
+            return 200, {"ok": True, "status": "denied"}, None
+        if status_val != "approved":
+            return 200, {"ok": True, "status": "consumed"}, None
+
+        # Atomically claim the approved challenge
+        p_st, claimed = await self._sb_request(
+            "PATCH",
+            "qr_login_sessions",
+            params={"id": f"eq.{row['id']}", "status": "eq.approved"},
+            json_body={"status": "consumed"},
+            prefer="return=representation",
+        )
+        if p_st not in (200, 201) or not isinstance(claimed, list) or not claimed:
+            return 200, {"ok": True, "status": "consumed"}, None
+
+        uid = str(row.get("user_id") or "")
+        user = await self.get_user_by_id(uid) if uid else None
+        if not user:
+            return 404, {"error": "Пользователь не найден"}, None
+
+        token = await self.create_session(uid, user_agent=user_agent)
+        if not token:
+            return 500, {"error": "Не удалось создать сессию входа"}, None
+        profiles = await self.list_child_profiles(uid)
+        return 200, {
+            "ok": True,
+            "status": "approved",
+            "user": self.serialize_user(user, profiles=profiles),
+        }, token
+
+    # ------------------------------------------------------------------
+    # Family / Child Profiles & Parent PIN
+    # ------------------------------------------------------------------
+    async def list_child_profiles(self, user_id: str) -> list[dict[str, Any]]:
+        if not self.is_configured or not user_id:
+            return []
+        st, data = await self._sb_request(
+            "GET",
+            "user_profiles",
+            params={
+                "user_id": f"eq.{user_id}",
+                "select": "*",
+                "order": "created_at.asc",
+            },
+        )
+        if st != 200 or not isinstance(data, list):
+            return []
+        out: list[dict[str, Any]] = []
+        for row in data:
+            ser = self.serialize_child_profile(row)
+            if ser:
+                out.append(ser)
+        return out
+
+    def _verify_pin_digest(self, user: dict[str, Any], pin_raw: Any) -> bool:
+        stored = str(user.get("parent_pin_hash") or "")
+        if not stored:
+            return True
+        pin = re.sub(r"\D+", "", str(pin_raw or ""))
+        if not PIN_RE.match(pin):
+            return False
+        cand = self._hash_value(f"pin:{user['id']}", pin)
+        return hmac.compare_digest(stored, cand)
+
+    async def manage_parent_pin(
+        self,
+        user: dict[str, Any],
+        *,
+        action: str,
+        pin_raw: Any = None,
+        current_pin_raw: Any = None,
+    ) -> tuple[int, dict[str, Any]]:
+        uid = str(user.get("id") or "")
+        ok_rl, retry = self.limiter.allow(f"pin_chk:{uid}", 10, 300)
+        if not ok_rl:
+            return 429, {"error": f"Слишком много попыток PIN. Подождите {retry} сек."}
+
+        act = str(action or "verify").strip().lower()
+        has_pin = bool(user.get("parent_pin_hash"))
+
+        if act == "verify":
+            if not has_pin:
+                return 200, {"ok": True, "has_pin": False}
+            if not self._verify_pin_digest(user, pin_raw):
+                return 403, {"error": "Неверный PIN-код родителя"}
+            return 200, {"ok": True, "has_pin": True}
+
+        if act == "set":
+            pin = re.sub(r"\D+", "", str(pin_raw or ""))
+            if not PIN_RE.match(pin):
+                return 400, {"error": "PIN-код должен состоять из 4 цифр"}
+            if has_pin and not self._verify_pin_digest(user, current_pin_raw):
+                return 403, {"error": "Неверный текущий PIN-код"}
+            pin_hash = self._hash_value(f"pin:{uid}", pin)
+            st, patched = await self._sb_request(
+                "PATCH",
+                "users",
+                params={"id": f"eq.{uid}"},
+                json_body={"parent_pin_hash": pin_hash},
+                prefer="return=representation",
+            )
+            if st not in (200, 201) or not isinstance(patched, list) or not patched:
+                return 500, {"error": self._describe_sb_error(st, patched, "Не удалось сохранить PIN-код")}
+            profiles = await self.list_child_profiles(uid)
+            return 200, {"ok": True, "user": self.serialize_user(patched[0], profiles=profiles)}
+
+        if act == "remove":
+            if has_pin and not self._verify_pin_digest(user, current_pin_raw or pin_raw):
+                return 403, {"error": "Неверный PIN-код родителя"}
+            st, patched = await self._sb_request(
+                "PATCH",
+                "users",
+                params={"id": f"eq.{uid}"},
+                json_body={"parent_pin_hash": None},
+                prefer="return=representation",
+            )
+            if st not in (200, 201) or not isinstance(patched, list) or not patched:
+                return 500, {"error": self._describe_sb_error(st, patched, "Не удалось отключить PIN-код")}
+            profiles = await self.list_child_profiles(uid)
+            return 200, {"ok": True, "user": self.serialize_user(patched[0], profiles=profiles)}
+
+        return 400, {"error": "Неизвестное действие с PIN"}
+
+    async def upsert_child_profile(
+        self,
+        user: dict[str, Any],
+        *,
+        profile_id: Any = None,
+        name_raw: Any = "",
+        age_limit_raw: Any = 12,
+        avatar_color_raw: Any = DEFAULT_AVATAR_COLOR,
+        pin_raw: Any = None,
+    ) -> tuple[int, dict[str, Any]]:
+        uid = str(user.get("id") or "")
+        pid = str(profile_id or "").strip()
+        name = _sanitize_display_name(name_raw)[:24]
+        if not name:
+            return 400, {"error": "Введите имя профиля ребёнка"}
+
+        age_limit = _sanitize_age_limit(age_limit_raw)
+        avatar_color = _sanitize_avatar_color(avatar_color_raw)
+
+        if user.get("parent_pin_hash"):
+            ok_rl, retry = self.limiter.allow(f"pin_chk:{uid}", 10, 300)
+            if not ok_rl:
+                return 429, {"error": f"Слишком много попыток PIN. Подождите {retry} сек."}
+            if not self._verify_pin_digest(user, pin_raw):
+                return 403, {"error": "Введите верный PIN-код родителя", "pin_required": True}
+
+        if pid:
+            if not UUID_RE.match(pid):
+                return 400, {"error": "Некорректный ID профиля"}
+            st, patched = await self._sb_request(
+                "PATCH",
+                "user_profiles",
+                params={"id": f"eq.{pid}", "user_id": f"eq.{uid}"},
+                json_body={
+                    "name": name,
+                    "age_limit": age_limit,
+                    "avatar_color": avatar_color,
+                    "is_kid": True,
+                },
+                prefer="return=representation",
+            )
+            if st not in (200, 201) or not isinstance(patched, list) or not patched:
+                return 404, {"error": self._describe_sb_error(st, patched, "Профиль не найден")}
+            profiles = await self.list_child_profiles(uid)
+            return 200, {
+                "ok": True,
+                "profile": self.serialize_child_profile(patched[0]),
+                "profiles": profiles,
+            }
+
+        existing = await self.list_child_profiles(uid)
+        if len(existing) >= MAX_CHILD_PROFILES:
+            return 400, {"error": f"Можно создать не более {MAX_CHILD_PROFILES} детских профилей"}
+
+        st, created = await self._sb_request(
+            "POST",
+            "user_profiles",
+            json_body={
+                "user_id": uid,
+                "name": name,
+                "is_kid": True,
+                "age_limit": age_limit,
+                "avatar_color": avatar_color,
+            },
+            prefer="return=representation",
+        )
+        if st not in (200, 201) or not isinstance(created, list) or not created:
+            return 500, {"error": self._describe_sb_error(st, created, "Не удалось создать профиль ребёнка")}
+        profiles = await self.list_child_profiles(uid)
+        return 200, {
+            "ok": True,
+            "profile": self.serialize_child_profile(created[0]),
+            "profiles": profiles,
+        }
+
+    async def delete_child_profile(
+        self,
+        user: dict[str, Any],
+        profile_id_raw: Any,
+        *,
+        pin_raw: Any = None,
+    ) -> tuple[int, dict[str, Any]]:
+        uid = str(user.get("id") or "")
+        pid = str(profile_id_raw or "").strip()
+        if not UUID_RE.match(pid):
+            return 400, {"error": "Некорректный ID профиля"}
+        if user.get("parent_pin_hash"):
+            ok_rl, retry = self.limiter.allow(f"pin_chk:{uid}", 10, 300)
+            if not ok_rl:
+                return 429, {"error": f"Слишком много попыток PIN. Подождите {retry} сек."}
+            if not self._verify_pin_digest(user, pin_raw):
+                return 403, {"error": "Введите верный PIN-код родителя", "pin_required": True}
+
+        st, data = await self._sb_request(
+            "DELETE",
+            "user_profiles",
+            params={"id": f"eq.{pid}", "user_id": f"eq.{uid}"},
+        )
+        if st not in (200, 204):
+            return 500, {"error": self._describe_sb_error(st, data, "Не удалось удалить профиль")}
+        profiles = await self.list_child_profiles(uid)
+        return 200, {"ok": True, "profiles": profiles}
 
     # ------------------------------------------------------------------
     # Profile updates, sync & unlinking
@@ -968,7 +1475,8 @@ class SupabaseAuthManager:
         )
         if st not in (200, 201) or not isinstance(patched, list) or not patched:
             return 500, {"error": "Не удалось сохранить имя"}
-        return 200, {"ok": True, "user": self.serialize_user(patched[0])}
+        profiles = await self.list_child_profiles(str(user["id"]))
+        return 200, {"ok": True, "user": self.serialize_user(patched[0], profiles=profiles)}
 
     async def sync_library(
         self,
@@ -976,7 +1484,36 @@ class SupabaseAuthManager:
         *,
         favorites_raw: Any = None,
         progress_raw: Any = None,
+        profile_id_raw: Any = None,
     ) -> tuple[int, dict[str, Any]]:
+        uid = str(user.get("id") or "")
+        pid = str(profile_id_raw or "").strip()
+        if pid and pid != "adult":
+            if not UUID_RE.match(pid):
+                return 400, {"error": "Некорректный профиль"}
+            st_g, rows = await self._sb_request(
+                "GET",
+                "user_profiles",
+                params={"id": f"eq.{pid}", "user_id": f"eq.{uid}", "select": "*", "limit": "1"},
+            )
+            if st_g != 200 or not isinstance(rows, list) or not rows:
+                return 404, {"error": "Детский профиль не найден"}
+            row = rows[0]
+            server_favs = _sanitize_favorites(row.get("favorites_json"))
+            server_prog = _sanitize_progress(row.get("progress_json"))
+            merged_favs = _merge_favorites(server_favs, _sanitize_favorites(favorites_raw)) if favorites_raw is not None else server_favs
+            merged_prog = _merge_progress(server_prog, _sanitize_progress(progress_raw)) if progress_raw is not None else server_prog
+            st_p, patched = await self._sb_request(
+                "PATCH",
+                "user_profiles",
+                params={"id": f"eq.{pid}", "user_id": f"eq.{uid}"},
+                json_body={"favorites_json": merged_favs, "progress_json": merged_prog},
+                prefer="return=representation",
+            )
+            if st_p not in (200, 201) or not isinstance(patched, list) or not patched:
+                return 500, {"error": "Не удалось синхронизировать детский профиль"}
+            return 200, {"ok": True, "profile": self.serialize_child_profile(patched[0])}
+
         server_favs = _sanitize_favorites(user.get("favorites_json"))
         server_prog = _sanitize_progress(user.get("progress_json"))
         merged_favs = _merge_favorites(server_favs, _sanitize_favorites(favorites_raw)) if favorites_raw is not None else server_favs
@@ -984,7 +1521,7 @@ class SupabaseAuthManager:
         st, patched = await self._sb_request(
             "PATCH",
             "users",
-            params={"id": f"eq.{user['id']}"},
+            params={"id": f"eq.{uid}"},
             json_body={
                 "favorites_json": merged_favs,
                 "progress_json": merged_prog,
@@ -993,7 +1530,8 @@ class SupabaseAuthManager:
         )
         if st not in (200, 201) or not isinstance(patched, list) or not patched:
             return 500, {"error": "Не удалось синхронизировать библиотеку"}
-        return 200, {"ok": True, "user": self.serialize_user(patched[0])}
+        profiles = await self.list_child_profiles(uid)
+        return 200, {"ok": True, "user": self.serialize_user(patched[0], profiles=profiles)}
 
     async def unlink_provider(self, user: dict[str, Any], provider: str) -> tuple[int, dict[str, Any]]:
         has_email = bool(user.get("email"))
@@ -1022,4 +1560,5 @@ class SupabaseAuthManager:
         )
         if st not in (200, 201) or not isinstance(patched, list) or not patched:
             return 500, {"error": "Не удалось отвязать способ входа"}
-        return 200, {"ok": True, "user": self.serialize_user(patched[0])}
+        profiles = await self.list_child_profiles(str(user["id"]))
+        return 200, {"ok": True, "user": self.serialize_user(patched[0], profiles=profiles)}

@@ -4010,6 +4010,39 @@ async def _issue_and_send_tg_login_code(
     await bot.send_message(chat_id, text_html, parse_mode="html", buttons=btns)
 
 
+async def _send_qr_bot_prompt(chat_id: int, qr_token: str, *, edit_event=None) -> None:
+    st, info = await auth_manager.get_qr_session_info(qr_token)
+    if st != 200 or not info.get("ok"):
+        err_msg = html.escape(str(info.get("error") or "QR-код не найден или устарел."))
+        await bot.send_message(chat_id, f"⚠️ {err_msg}", parse_mode="html")
+        return
+    status_val = str(info.get("status") or "")
+    if status_val == "expired" or info.get("expired"):
+        await bot.send_message(chat_id, "⌛ Срок действия этого QR-кода истёк. Обновите QR-код на экране входа.", parse_mode="html")
+        return
+    if status_val != "pending":
+        await bot.send_message(chat_id, "ℹ️ Этот QR-код уже был использован.", parse_mode="html")
+        return
+
+    dev_label = html.escape(str(info.get("device_label") or "Новое устройство"))
+    text_html = (
+        "📱 <b>Вход в Kino+ по QR-коду</b>\n\n"
+        f"Устройство: <b>{dev_label}</b>\n\n"
+        "Нажмите кнопку ниже, чтобы мгновенно войти в ваш аккаунт на этом экране."
+    )
+    btns = [
+        [Button.inline("✅ Подтвердить вход", f"qr:ok:{qr_token}".encode("utf-8"))],
+        [Button.inline("❌ Отклонить", f"qr:no:{qr_token}".encode("utf-8"))],
+    ]
+    if edit_event is not None:
+        try:
+            await edit_event.edit(text_html, parse_mode="html", buttons=btns)
+            return
+        except Exception:
+            pass
+    await bot.send_message(chat_id, text_html, parse_mode="html", buttons=btns)
+
+
 async def _send_user_welcome_menu(chat_id: int, *, edit_event=None, prefix_html: str = "") -> None:
     bot_mention = f"@{BOT_USERNAME}" if BOT_USERNAME else "бота"
     user_buttons = [
@@ -4452,6 +4485,9 @@ async def handle_callbacks(event):
             if kp_match:
                 await _deliver_kp_on_demand_to_chat(event.chat_id, int(kp_match.group(1)))
                 return
+            if pending_payload.lower().startswith("qr_") and len(pending_payload) > 3:
+                await _send_qr_bot_prompt(event.chat_id, pending_payload[3:].strip())
+                return
             if pending_payload.lower() in ("auth_login", "auth_link", "login", "code"):
                 await _issue_and_send_tg_login_code(
                     event.chat_id,
@@ -4466,6 +4502,52 @@ async def handle_callbacks(event):
                 return
         elif pending_text:
             await _run_dm_text_search(event.chat_id, pending_text, is_admin=(uid == ADMIN_ID))
+        return
+
+    if data.startswith("qr:"):
+        if not event.is_private:
+            await event.answer("Подтвердите вход в личных сообщениях с ботом.", alert=True)
+            return
+        parts_qr = data.split(":", 2)
+        if len(parts_qr) != 3 or parts_qr[1] not in ("ok", "no"):
+            await event.answer("Некорректный запрос.", alert=True)
+            return
+        qr_action, qr_tok = parts_qr[1], parts_qr[2].strip()
+        if not _is_user_verified(event.sender_id):
+            await event.answer("Сначала пройдите проверку.", alert=False)
+            await _send_captcha_challenge(event.chat_id, event.sender_id, pending_payload=f"qr_{qr_tok}")
+            return
+        sender = await event.get_sender()
+        tg_user_obj = {
+            "id": int(event.sender_id),
+            "username": getattr(sender, "username", None),
+            "first_name": getattr(sender, "first_name", None) or "",
+            "last_name": getattr(sender, "last_name", None) or "",
+        }
+        st_qr, res_qr = await auth_manager.approve_qr_session(
+            qr_tok,
+            approve=(qr_action == "ok"),
+            tg_user=tg_user_obj,
+        )
+        if st_qr == 200 and res_qr.get("ok"):
+            dev_txt = html.escape(str(res_qr.get("device_label") or "Устройство"))
+            if qr_action == "ok":
+                await event.answer("✅ Вход подтверждён!", alert=False)
+                msg_html = f"✅ <b>Вход в Kino+ подтверждён!</b>\n\nУстройство <b>{dev_txt}</b> сейчас автоматически войдёт в ваш профиль."
+            else:
+                await event.answer("Вход отклонён.", alert=False)
+                msg_html = f"❌ Запрос на вход для <b>{dev_txt}</b> отклонён."
+            try:
+                await event.edit(msg_html, parse_mode="html", buttons=None)
+            except Exception:
+                await bot.send_message(event.chat_id, msg_html, parse_mode="html")
+        else:
+            err_txt = str(res_qr.get("error") or "Не удалось обработать QR-код")
+            await event.answer(err_txt[:180], alert=True)
+            try:
+                await event.edit(f"⚠️ {html.escape(err_txt)}", parse_mode="html", buttons=None)
+            except Exception:
+                pass
         return
 
     if data == "auth:code":
@@ -4673,6 +4755,9 @@ async def handle_start(event):
         return
 
     if event.is_private and payload:
+        if payload.startswith("qr_") and len(payload) > 3:
+            await _send_qr_bot_prompt(event.chat_id, payload[3:].strip())
+            return
         if payload.lower() in ("auth_login", "auth_link", "login", "code"):
             sender = await event.get_sender()
             await _issue_and_send_tg_login_code(
@@ -11129,6 +11214,7 @@ async def handle_verify_turnstile(request):
 
 async def handle_auth_me(request):
     user, _, _ = await _get_authenticated_user(request)
+    profiles = await auth_manager.list_child_profiles(str(user["id"])) if user else []
     turnstile_active = _is_turnstile_active(request)
     return _no_store_json({
         "configured": auth_manager.is_configured,
@@ -11138,7 +11224,7 @@ async def handle_auth_me(request):
         "support_username": SUPPORT_USERNAME,
         "bot_username": BOT_USERNAME,
         "authenticated": user is not None,
-        "user": auth_manager.serialize_user(user) if user else None,
+        "user": auth_manager.serialize_user(user, profiles=profiles) if user else None,
     })
 
 
@@ -11456,6 +11542,131 @@ async def handle_profile_sync(request):
         user,
         favorites_raw=body.get("favorites"),
         progress_raw=body.get("progress"),
+        profile_id_raw=body.get("profile_id"),
+    )
+    return _no_store_json(data, status)
+
+
+async def handle_auth_qr_create(request):
+    body = await _read_json_dict(request)
+    device_label = ""
+    if body and body.get("device_label"):
+        device_label = str(body.get("device_label") or "")
+    else:
+        ua = str(request.headers.get("User-Agent") or "")
+        if "SmartTV" in ua or "Tizen" in ua or "Web0S" in ua or "BRAVIA" in ua or "Android TV" in ua:
+            device_label = "Smart TV"
+        elif "iPhone" in ua or "iPad" in ua:
+            device_label = "iPhone / iPad"
+        elif "Android" in ua:
+            device_label = "Android браузер"
+        elif "Macintosh" in ua:
+            device_label = "Mac браузер"
+        elif "Windows" in ua:
+            device_label = "Windows браузер"
+        else:
+            device_label = "Браузер / ТВ"
+    status, data = await auth_manager.create_qr_session(
+        device_label=device_label,
+        client_ip=_get_request_client_ip(request),
+    )
+    return _no_store_json(data, status)
+
+
+async def handle_auth_qr_status(request):
+    qr_token = str(request.query.get("token") or "").strip()
+    claim_secret = str(request.query.get("secret") or "").strip()
+    status, data, session_token = await auth_manager.poll_qr_session(
+        qr_token,
+        claim_secret,
+        user_agent=str(request.headers.get("User-Agent") or ""),
+    )
+    resp = _no_store_json(data, status)
+    if session_token:
+        _set_session_cookie(resp, request, session_token)
+    return resp
+
+
+async def handle_auth_qr_info(request):
+    qr_token = str(request.query.get("token") or "").strip()
+    status, data = await auth_manager.get_qr_session_info(qr_token)
+    return _no_store_json(data, status)
+
+
+async def handle_auth_qr_confirm(request):
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    qr_token = str(body.get("token") or "").strip()
+    approve = bool(body.get("approve", True))
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if user and not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    tg_user = None
+    if not user:
+        init_data = str(body.get("init_data") or request.headers.get("X-Telegram-Init-Data") or "").strip()
+        if init_data:
+            tg_user = _verify_telegram_init_data(init_data)
+    status, data = await auth_manager.approve_qr_session(
+        qr_token,
+        approve=approve,
+        user=user,
+        tg_user=tg_user,
+    )
+    return _no_store_json(data, status)
+
+
+async def handle_profiles_save(request):
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if not user:
+        return _no_store_json({"error": "Требуется вход в аккаунт"}, 401)
+    if not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    status, data = await auth_manager.upsert_child_profile(
+        user,
+        profile_id=body.get("id"),
+        name_raw=body.get("name"),
+        age_limit_raw=body.get("age_limit"),
+        avatar_color_raw=body.get("avatar_color"),
+        pin_raw=body.get("pin"),
+    )
+    return _no_store_json(data, status)
+
+
+async def handle_profiles_delete(request):
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if not user:
+        return _no_store_json({"error": "Требуется вход в аккаунт"}, 401)
+    if not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    status, data = await auth_manager.delete_child_profile(
+        user,
+        body.get("id"),
+        pin_raw=body.get("pin"),
+    )
+    return _no_store_json(data, status)
+
+
+async def handle_profile_pin(request):
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if not user:
+        return _no_store_json({"error": "Требуется вход в аккаунт"}, 401)
+    if not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный запрос"}, 400)
+    status, data = await auth_manager.manage_parent_pin(
+        user,
+        action=body.get("action"),
+        pin_raw=body.get("pin"),
+        current_pin_raw=body.get("current_pin"),
     )
     return _no_store_json(data, status)
 
@@ -11531,10 +11742,17 @@ def create_app():
     app.router.add_post("/api/auth/email/verify", handle_auth_email_verify)
     app.router.add_post("/api/auth/telegram/verify", handle_auth_telegram_verify)
     app.router.add_post("/api/auth/telegram/initdata", handle_auth_telegram_initdata)
+    app.router.add_post("/api/auth/qr/create", handle_auth_qr_create)
+    app.router.add_get("/api/auth/qr/status", handle_auth_qr_status)
+    app.router.add_get("/api/auth/qr/info", handle_auth_qr_info)
+    app.router.add_post("/api/auth/qr/confirm", handle_auth_qr_confirm)
     app.router.add_post("/api/auth/logout", handle_auth_logout)
     app.router.add_post("/api/profile/update", handle_profile_update)
     app.router.add_post("/api/profile/sync", handle_profile_sync)
     app.router.add_post("/api/profile/unlink", handle_profile_unlink)
+    app.router.add_post("/api/profile/pin", handle_profile_pin)
+    app.router.add_post("/api/profiles/save", handle_profiles_save)
+    app.router.add_post("/api/profiles/delete", handle_profiles_delete)
     app.router.add_get("/api/avatar/tg/{telegram_id}", handle_tg_avatar)
     
     # Stream routes (add_get automatically handles HEAD requests in aiohttp)

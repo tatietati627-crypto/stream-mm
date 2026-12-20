@@ -27,7 +27,12 @@
       --radius-poster: 14px;
       --radius-control: 16px;
       --radius-pill: 999px;
-      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+      --ease-silk: cubic-bezier(0.16, 1, 0.3, 1);
+      --ease-spring: cubic-bezier(0.22, 1.14, 0.36, 1);
+      --dur-fast: 220ms;
+      --dur-mid: 340ms;
+      --dur-slow: 480ms;
     }
 
     :root[data-theme="light"] {
@@ -65,6 +70,10 @@
       -webkit-tap-highlight-color: transparent;
     }
 
+    html {
+      scroll-behavior: smooth;
+    }
+
     html, body {
       margin: 0;
       padding: 0;
@@ -76,6 +85,7 @@
       line-height: 1.45;
       -webkit-font-smoothing: antialiased;
       overflow-x: hidden;
+      transition: background-color 320ms var(--ease-silk), color 280ms var(--ease-silk);
     }
 
     button, input, select, textarea {
@@ -97,40 +107,40 @@
     @keyframes viewFadeSlide {
       from {
         opacity: 0;
-        transform: translateY(10px) scale(0.992);
+        transform: translate3d(0, 14px, 0) scale(0.99);
       }
       to {
         opacity: 1;
-        transform: translateY(0) scale(1);
+        transform: translate3d(0, 0, 0) scale(1);
       }
     }
 
     @keyframes detailSlideUp {
       from {
         opacity: 0;
-        transform: translateY(18px) scale(0.985);
+        transform: translate3d(0, 22px, 0) scale(0.98);
       }
       to {
         opacity: 1;
-        transform: translateY(0) scale(1);
+        transform: translate3d(0, 0, 0) scale(1);
       }
     }
 
     @keyframes cardReveal {
       from {
         opacity: 0;
-        transform: translateY(12px) scale(0.975);
+        transform: translate3d(0, 16px, 0) scale(0.968);
       }
       to {
         opacity: 1;
-        transform: translateY(0) scale(1);
+        transform: translate3d(0, 0, 0) scale(1);
       }
     }
 
     @keyframes playerReveal {
       from {
         opacity: 0;
-        transform: scale(0.975);
+        transform: scale(0.97);
       }
       to {
         opacity: 1;
@@ -139,13 +149,26 @@
     }
 
     @keyframes pulseFade {
-      0%, 100% { opacity: 0.45; }
-      50% { opacity: 0.9; }
+      0%, 100% { opacity: 0.42; }
+      50% { opacity: 0.88; }
     }
 
     .anim-reveal {
-      animation: cardReveal 280ms var(--ease-out) both;
+      animation: cardReveal 440ms var(--ease-silk) both;
+      will-change: transform, opacity;
     }
+
+    /* Subtle cascade wave for first visible catalog cards */
+    .catalog-grid > .anim-reveal:nth-child(2) { animation-delay: 28ms; }
+    .catalog-grid > .anim-reveal:nth-child(3) { animation-delay: 56ms; }
+    .catalog-grid > .anim-reveal:nth-child(4) { animation-delay: 84ms; }
+    .catalog-grid > .anim-reveal:nth-child(5) { animation-delay: 112ms; }
+    .catalog-grid > .anim-reveal:nth-child(6) { animation-delay: 140ms; }
+    .catalog-grid > .anim-reveal:nth-child(7) { animation-delay: 168ms; }
+    .catalog-grid > .anim-reveal:nth-child(8) { animation-delay: 196ms; }
+    .catalog-grid > .anim-reveal:nth-child(9) { animation-delay: 224ms; }
+    .catalog-grid > .anim-reveal:nth-child(10) { animation-delay: 252ms; }
+    .catalog-grid > .anim-reveal:nth-child(n+11) { animation-delay: 270ms; }
 
     .app-shell {
       min-height: 100vh;
@@ -168,7 +191,13 @@
       -webkit-backdrop-filter: none;
       border-bottom: 1px solid transparent;
       padding: calc(4px + var(--safe-top)) 16px 4px;
-      transition: background-color 260ms var(--ease-out), border-color 260ms var(--ease-out), backdrop-filter 260ms var(--ease-out), -webkit-backdrop-filter 260ms var(--ease-out);
+      transition: background-color 360ms var(--ease-silk), border-color 360ms var(--ease-silk), backdrop-filter 360ms var(--ease-silk), -webkit-backdrop-filter 360ms var(--ease-silk), opacity 340ms var(--ease-silk), transform 360ms var(--ease-silk);
+    }
+
+    body.in-detail .top-bar {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-10px);
     }
 
     .top-bar.is-scrolled {
@@ -273,7 +302,7 @@
       color: var(--tg-theme-text-color);
       cursor: pointer;
       padding: 0;
-      transition: transform 140ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring);
     }
 
     .theme-toggle-btn:active {
@@ -298,7 +327,7 @@
     }
 
     .catalog-view {
-      animation: viewFadeSlide 240ms var(--ease-out);
+      animation: viewFadeSlide 420ms var(--ease-silk) both;
     }
 
     .catalog-view.hidden {
@@ -316,7 +345,7 @@
       min-height: 46px;
       padding: 0 18px;
       margin-bottom: 12px;
-      transition: border-color 180ms var(--ease-out), transform 180ms var(--ease-out);
+      transition: border-color 260ms var(--ease-silk), transform 260ms var(--ease-spring);
     }
 
     .search-box:focus-within {
@@ -358,7 +387,7 @@
       color: var(--tg-theme-hint-color);
       cursor: pointer;
       padding: 0;
-      transition: transform 140ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring);
     }
 
     .clear-btn:active {
@@ -397,11 +426,11 @@
       white-space: nowrap;
       flex-shrink: 0;
       cursor: pointer;
-      transition: transform 140ms var(--ease-out), background-color 180ms var(--ease-out), color 180ms var(--ease-out), border-color 180ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), background-color 260ms var(--ease-silk), color 260ms var(--ease-silk), border-color 260ms var(--ease-silk);
     }
 
     .filter-tab:active {
-      transform: scale(0.95);
+      transform: scale(0.94);
     }
 
     .filter-tab.active {
@@ -431,7 +460,7 @@
       overflow: hidden;
       cursor: pointer;
       text-align: left;
-      animation: cardReveal 320ms var(--ease-out) both;
+      animation: cardReveal 520ms var(--ease-silk) both;
     }
 
     .app-shell.has-hero-top .featured-hero {
@@ -448,11 +477,12 @@
       object-fit: cover;
       object-position: center 22%;
       pointer-events: none;
-      transition: transform 520ms var(--ease-out);
+      transition: transform 760ms var(--ease-silk);
+      will-change: transform;
     }
 
     .featured-hero:hover .featured-hero-img {
-      transform: scale(1.02);
+      transform: scale(1.03);
     }
 
     .featured-hero-scrim {
@@ -554,7 +584,7 @@
       font-weight: 700;
       white-space: nowrap;
       cursor: pointer;
-      transition: transform 140ms var(--ease-out), opacity 160ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), opacity 240ms var(--ease-silk);
     }
 
     .featured-cta:active {
@@ -578,7 +608,7 @@
       font-weight: 600;
       white-space: nowrap;
       cursor: pointer;
-      transition: transform 140ms var(--ease-out), background-color 160ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), background-color 260ms var(--ease-silk);
     }
 
     .featured-cta-ghost:active {
@@ -640,7 +670,7 @@
     }
 
     .shelf-block {
-      animation: cardReveal 280ms var(--ease-out) both;
+      animation: cardReveal 440ms var(--ease-silk) both;
     }
 
     .shelf-head {
@@ -674,7 +704,7 @@
       border-radius: var(--radius-pill);
       white-space: nowrap;
       flex-shrink: 0;
-      transition: transform 140ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring);
     }
 
     .shelf-more-btn:active {
@@ -711,7 +741,7 @@
       text-align: left;
       cursor: pointer;
       min-width: 0;
-      transition: transform 160ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring);
     }
 
     @media (min-width: 600px) {
@@ -837,11 +867,20 @@
       text-align: left;
       cursor: pointer;
       min-width: 0;
-      transition: transform 160ms var(--ease-out);
+      transition: transform 280ms var(--ease-spring);
     }
 
     .movie-card:active {
-      transform: scale(0.95);
+      transform: scale(0.94);
+    }
+
+    @media (hover: hover) {
+      .movie-card:hover .poster-img.loaded {
+        transform: scale(1.045);
+      }
+      .movie-card:hover {
+        transform: translate3d(0, -3px, 0);
+      }
     }
 
     .poster-box {
@@ -855,6 +894,7 @@
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
       margin-bottom: 7px;
+      transition: border-color 260ms var(--ease-silk), box-shadow 300ms var(--ease-silk);
     }
 
     .poster-img {
@@ -869,11 +909,14 @@
       object-position: center;
       display: block;
       opacity: 0;
-      transition: opacity 240ms var(--ease-out), transform 260ms var(--ease-out);
+      transform: scale(1.03);
+      transition: opacity 420ms var(--ease-silk), transform 520ms var(--ease-silk);
+      will-change: transform, opacity;
     }
 
     .poster-img.loaded {
       opacity: 1;
+      transform: scale(1);
     }
 
     .poster-rating {
@@ -999,22 +1042,85 @@
       font-variant-numeric: tabular-nums;
     }
 
-    /* Detail & Poster-First Preview View */
+    /* Detail & Apple TV Full-Bleed Hero View */
+    @keyframes detailHeroEnter {
+      from {
+        opacity: 0;
+        transform: translate3d(0, 26px, 0) scale(0.975);
+      }
+      to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0) scale(1);
+      }
+    }
+
+    @keyframes heroArtSettle {
+      from {
+        opacity: 0.28;
+        transform: scale(1.08);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    @keyframes heroContentSettle {
+      from {
+        opacity: 0;
+        transform: translate3d(0, 22px, 0);
+      }
+      to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+      }
+    }
+
     .detail-view {
       display: none;
+      opacity: 1;
+      transition: opacity 280ms var(--ease-silk), transform 300ms var(--ease-silk);
+      will-change: transform, opacity;
     }
 
     .detail-view.active {
       display: block;
-      animation: detailSlideUp 280ms var(--ease-out);
+      animation: detailHeroEnter 520ms var(--ease-silk) both;
+    }
+
+    .detail-view.is-closing {
+      opacity: 0;
+      transform: translate3d(0, 18px, 0) scale(0.98);
+      pointer-events: none;
     }
 
     .detail-topbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 50;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      margin-bottom: 14px;
+      padding: calc(10px + var(--safe-top)) 16px 10px;
+      background: transparent;
+      border-bottom: 1px solid transparent;
+      pointer-events: none;
+      transition: background-color 360ms var(--ease-silk), border-color 360ms var(--ease-silk), backdrop-filter 360ms var(--ease-silk), -webkit-backdrop-filter 360ms var(--ease-silk);
+    }
+
+    .detail-topbar.is-scrolled,
+    .detail-view.is-player-mode .detail-topbar {
+      background: var(--tg-theme-header-bg-color);
+      backdrop-filter: blur(22px) saturate(135%);
+      -webkit-backdrop-filter: blur(22px) saturate(135%);
+      border-bottom-color: var(--hairline);
+    }
+
+    .detail-topbar > * {
+      pointer-events: auto;
     }
 
     .detail-topbar-right {
@@ -1024,140 +1130,299 @@
     }
 
     .back-btn,
-    .fav-btn,
+    .share-glass-btn,
     .mode-switch-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 6px;
-      min-height: 42px;
-      padding: 0 15px;
+      min-height: 40px;
+      padding: 0 14px;
       border-radius: var(--radius-pill);
-      border: 1px solid var(--hairline);
-      background: var(--tg-theme-secondary-bg-color);
-      color: var(--tg-theme-text-color);
-      font-size: 13px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(18, 20, 26, 0.44);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      color: #ffffff;
+      font-size: 13.5px;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: transform 140ms var(--ease-out), border-color 160ms var(--ease-out), color 160ms var(--ease-out);
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+      transition: transform 240ms var(--ease-spring), background-color 260ms var(--ease-silk), border-color 260ms var(--ease-silk), color 260ms var(--ease-silk);
+    }
+
+    .detail-topbar.is-scrolled .back-btn,
+    .detail-topbar.is-scrolled .share-glass-btn,
+    .detail-topbar.is-scrolled .mode-switch-btn,
+    .detail-view.is-player-mode .back-btn,
+    .detail-view.is-player-mode .share-glass-btn,
+    .detail-view.is-player-mode .mode-switch-btn {
+      background: var(--tg-theme-secondary-bg-color);
+      border-color: var(--hairline);
+      color: var(--tg-theme-text-color);
+      box-shadow: none;
     }
 
     .back-btn {
-      padding: 0 16px 0 12px;
-      font-size: 14px;
+      width: 40px;
+      padding: 0;
+    }
+
+    .back-btn .back-btn-label {
+      display: none;
+    }
+
+    @media (min-width: 720px) {
+      .back-btn {
+        width: auto;
+        padding: 0 16px 0 12px;
+      }
+      .back-btn .back-btn-label {
+        display: inline;
+      }
+    }
+
+    .share-glass-btn {
+      width: 40px;
+      padding: 0;
+    }
+
+    .share-glass-btn span {
+      display: none;
+    }
+
+    @media (min-width: 720px) {
+      .share-glass-btn {
+        width: auto;
+        padding: 0 15px;
+      }
+      .share-glass-btn span {
+        display: inline;
+      }
     }
 
     .back-btn:active,
-    .fav-btn:active,
-    .mode-switch-btn:active {
-      transform: scale(0.95);
+    .share-glass-btn:active,
+    .mode-switch-btn:active,
+    .fav-btn:active {
+      transform: scale(0.92);
+    }
+
+    /* Circular Apple TV '+' / '✓' Favorite Button next to Primary CTA */
+    .fav-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 52px;
+      height: 52px;
+      min-width: 52px;
+      min-height: 52px;
+      padding: 0;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(20px) saturate(140%);
+      -webkit-backdrop-filter: blur(20px) saturate(140%);
+      color: #ffffff;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 260ms var(--ease-spring), background-color 280ms var(--ease-silk), border-color 280ms var(--ease-silk), color 280ms var(--ease-silk);
+    }
+
+    .fav-btn:hover {
+      background: rgba(255, 255, 255, 0.24);
     }
 
     .fav-btn.saved {
-      border-color: var(--tg-theme-button-color);
-      color: var(--tg-theme-link-color);
+      background: #ffffff;
+      border-color: #ffffff;
+      color: #0b0b0e;
     }
 
-    @media (max-width: 480px) {
-      #shareFilmBtn {
-        width: 42px;
-        padding: 0;
-      }
-      #shareFilmBtn span {
-        display: none;
-      }
-      .back-btn,
-      .fav-btn,
-      .mode-switch-btn {
-        padding: 0 12px;
-        font-size: 12.5px;
-      }
-    }
-
-    /* Poster Preview Stage (shown FIRST when clicking a poster) */
+    /* Apple TV Full-Bleed Hero Stage (shown FIRST when opening a film/series) */
     .poster-preview-stage {
       position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      width: 100vw;
+      margin: calc(-14px - 53px - var(--safe-top)) calc(50% - 50vw) 20px;
+      padding: calc(76px + var(--safe-top)) 0 30px;
+      min-height: clamp(470px, 74vh, 660px);
       overflow: hidden;
-      border-radius: 26px;
-      background: var(--tg-theme-secondary-bg-color);
-      border: 1px solid var(--hairline);
-      padding: 16px;
-      margin-bottom: 12px;
-      animation: cardReveal 320ms var(--ease-out) both;
+      border-radius: 0;
+      border: none;
+      background: #000000;
     }
 
     .poster-preview-bg {
       position: absolute;
-      inset: -24px;
+      inset: 0;
+      width: 100%;
+      height: 100%;
       background-size: cover;
-      background-position: center;
-      filter: blur(32px) saturate(1.25);
-      opacity: 0.24;
+      background-position: center 18%;
+      filter: none;
+      opacity: 1;
       pointer-events: none;
+      will-change: transform, opacity;
+      animation: heroArtSettle 900ms var(--ease-silk) both;
+    }
+
+    .poster-preview-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 18%;
+      pointer-events: none;
+      will-change: transform, opacity;
+      animation: heroArtSettle 900ms var(--ease-silk) both;
+    }
+
+    .poster-preview-scrim {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      background: linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.42) 0%,
+        rgba(0, 0, 0, 0.08) 22%,
+        rgba(0, 0, 0, 0.06) 40%,
+        rgba(0, 0, 0, 0.56) 66%,
+        rgba(0, 0, 0, 0.9) 85%,
+        var(--tg-theme-bg-color) 100%
+      );
+    }
+
+    :root[data-theme="light"] .poster-preview-scrim {
+      background: linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.36) 0%,
+        rgba(0, 0, 0, 0.05) 24%,
+        rgba(0, 0, 0, 0.08) 42%,
+        rgba(0, 0, 0, 0.64) 68%,
+        rgba(0, 0, 0, 0.88) 90%,
+        rgba(0, 0, 0, 0.94) 100%
+      );
     }
 
     .poster-preview-inner {
       position: relative;
-      z-index: 1;
-      display: grid;
-      grid-template-columns: 118px 1fr;
-      gap: 14px;
-      align-items: start;
-    }
-
-    @media (max-width: 390px) {
-      .poster-preview-inner {
-        grid-template-columns: 102px 1fr;
-        gap: 12px;
-      }
-    }
-
-    @media (min-width: 720px) {
-      .poster-preview-inner {
-        grid-template-columns: 174px 1fr;
-        gap: 22px;
-      }
+      z-index: 2;
+      width: 100%;
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 0 22px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      animation: heroContentSettle 640ms var(--ease-silk) 110ms both;
     }
 
     .detail-poster-box {
-      position: relative;
-      display: block;
-      width: 100%;
-      aspect-ratio: 2 / 3;
-      height: auto;
-      border-radius: 18px;
-      overflow: hidden;
-      background: var(--tg-theme-bg-color);
-      border: 1px solid var(--hairline-strong);
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
-      animation: playerReveal 320ms var(--ease-out) both;
-      flex-shrink: 0;
+      display: none !important;
     }
 
     .detail-hero-head {
+      width: 100%;
       min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
     }
 
     .detail-title {
-      font-size: 19px;
+      font-size: clamp(30px, 8.2vw, 48px);
       font-weight: 800;
-      line-height: 1.22;
-      margin: 0 0 4px;
-      color: var(--tg-theme-text-color);
+      line-height: 1.04;
+      letter-spacing: -0.025em;
+      text-transform: uppercase;
+      margin: 0 0 8px;
+      color: #ffffff;
+      text-wrap: balance;
+      text-shadow: 0 6px 28px rgba(0, 0, 0, 0.58);
+      max-width: 18ch;
     }
 
     .detail-orig-title {
-      font-size: 12.5px;
-      color: var(--tg-theme-hint-color);
-      margin: 0 0 6px;
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 0.02em;
+      color: rgba(255, 255, 255, 0.72);
+      margin: 0 0 8px;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
     }
 
     .detail-meta {
-      font-size: 12.5px;
-      color: var(--tg-theme-hint-color);
-      margin-bottom: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 6px 8px;
+      font-size: 13.5px;
+      font-weight: 500;
+      line-height: 1.3;
+      color: rgba(255, 255, 255, 0.86);
+      margin: 0 0 20px;
       font-variant-numeric: tabular-nums;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.52);
+    }
+
+    .detail-age-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 1px 6px;
+      border-radius: 5px;
+      border: 1px solid rgba(255, 255, 255, 0.52);
+      font-size: 11px;
+      font-weight: 700;
+      line-height: 1.2;
+      color: rgba(255, 255, 255, 0.92);
+      letter-spacing: 0.01em;
+    }
+
+    @media (min-width: 720px) {
+      .poster-preview-stage {
+        margin-top: calc(-14px - 57px - var(--safe-top));
+        padding-top: calc(86px + var(--safe-top));
+        padding-bottom: 42px;
+        min-height: clamp(520px, 74vh, 680px);
+      }
+      .poster-preview-scrim {
+        background: radial-gradient(
+          ellipse 90% 80% at 50% 40%,
+          rgba(0, 0, 0, 0.05) 0%,
+          rgba(0, 0, 0, 0.42) 100%
+        ),
+        linear-gradient(
+          180deg,
+          rgba(0, 0, 0, 0.36) 0%,
+          rgba(0, 0, 0, 0.06) 24%,
+          rgba(0, 0, 0, 0.62) 72%,
+          var(--tg-theme-bg-color) 100%
+        );
+      }
+      :root[data-theme="light"] .poster-preview-scrim {
+        background: linear-gradient(
+          180deg,
+          rgba(0, 0, 0, 0.34) 0%,
+          rgba(0, 0, 0, 0.06) 26%,
+          rgba(0, 0, 0, 0.66) 72%,
+          rgba(0, 0, 0, 0.94) 100%
+        );
+      }
+      .detail-title {
+        font-size: clamp(38px, 5vw, 56px);
+      }
+    }
+
+    .detail-view.is-player-mode .player-stage.active {
+      margin-top: calc(12px);
     }
 
     /* Primary 3-Button Facts Row (Rating · KP ID · Our ID) */
@@ -1166,7 +1431,7 @@
       grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 8px;
       margin-bottom: 12px;
-      animation: cardReveal 340ms var(--ease-out) 40ms both;
+      animation: cardReveal 460ms var(--ease-silk) 60ms both;
     }
 
     .primary-fact-btn {
@@ -1183,7 +1448,7 @@
       color: var(--tg-theme-text-color);
       cursor: pointer;
       min-width: 0;
-      transition: transform 160ms var(--ease-out), border-color 180ms var(--ease-out), background-color 180ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), border-color 260ms var(--ease-silk), background-color 260ms var(--ease-silk);
     }
 
     .primary-fact-btn:active {
@@ -1246,12 +1511,12 @@
       color: var(--tg-theme-text-color);
       cursor: pointer;
       text-align: left;
-      transition: transform 160ms var(--ease-out), border-color 180ms var(--ease-out), background-color 180ms var(--ease-out);
-      animation: cardReveal 360ms var(--ease-out) 90ms both;
+      transition: transform 240ms var(--ease-spring), border-color 260ms var(--ease-silk), background-color 260ms var(--ease-silk);
+      animation: cardReveal 480ms var(--ease-silk) 140ms both;
     }
 
     .details-toggle-btn:active {
-      transform: scale(0.985);
+      transform: scale(0.975);
     }
 
     .details-toggle-left {
@@ -1286,7 +1551,7 @@
       justify-content: center;
       color: var(--tg-theme-hint-color);
       flex-shrink: 0;
-      transition: transform 300ms var(--ease-out), color 200ms var(--ease-out), background-color 200ms var(--ease-out);
+      transition: transform 420ms var(--ease-silk), color 260ms var(--ease-silk), background-color 260ms var(--ease-silk);
     }
 
     .details-toggle-btn.open .details-toggle-chevron {
@@ -1298,15 +1563,15 @@
       display: grid;
       grid-template-rows: 0fr;
       opacity: 0;
-      transform: translateY(-6px);
-      transition: grid-template-rows 360ms var(--ease-out), opacity 260ms var(--ease-out), transform 320ms var(--ease-out);
+      transform: translate3d(0, -10px, 0);
+      transition: grid-template-rows 480ms var(--ease-silk), opacity 360ms var(--ease-silk), transform 440ms var(--ease-silk);
       pointer-events: none;
     }
 
     .details-collapse.open {
       grid-template-rows: 1fr;
       opacity: 1;
-      transform: translateY(0);
+      transform: translate3d(0, 0, 0);
       pointer-events: auto;
     }
 
@@ -1314,7 +1579,7 @@
       overflow: hidden;
       min-height: 0;
       padding-top: 0;
-      transition: padding-top 340ms var(--ease-out);
+      transition: padding-top 460ms var(--ease-silk);
     }
 
     .details-collapse.open .details-collapse-inner {
@@ -1369,7 +1634,7 @@
 
     .info-fact.clickable {
       cursor: pointer;
-      transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), border-color 240ms var(--ease-silk);
     }
 
     .info-fact.clickable:active {
@@ -1408,8 +1673,8 @@
 
     /* Video Player Stage (revealed smoothly when user presses Смотреть / picks an episode) */
     @keyframes playerFadeOnly {
-      from { opacity: 0; transform: scale(0.985); }
-      to { opacity: 1; transform: scale(1); }
+      from { opacity: 0; transform: scale(0.97) translate3d(0, 8px, 0); }
+      to { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
     }
 
     @keyframes spin {
@@ -1435,7 +1700,7 @@
 
     .player-stage.active {
       display: block;
-      animation: playerFadeOnly 280ms var(--ease-out) both;
+      animation: playerFadeOnly 420ms var(--ease-silk) both;
     }
 
     .player-stage.pseudo-fullscreen {
@@ -1549,7 +1814,7 @@
       font-size: 12.5px;
       font-weight: 700;
       cursor: pointer;
-      transition: transform 140ms var(--ease-out), background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), background-color 240ms var(--ease-silk), border-color 240ms var(--ease-silk);
     }
 
     .skip-intro-btn.visible {
@@ -1605,7 +1870,7 @@
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: transform 140ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring);
     }
 
     .mini-pill-btn:active {
@@ -1619,10 +1884,33 @@
     }
 
     .detail-actions {
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 0;
+    }
+
+    .detail-cta-main {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      width: 100%;
+      max-width: 380px;
+    }
+
+    .detail-cta-secondary {
       display: flex;
       flex-wrap: wrap;
-      gap: 10px;
-      margin-bottom: 14px;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+
+    .detail-cta-secondary:empty {
+      display: none;
     }
 
     .primary-btn {
@@ -1630,17 +1918,28 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
-      min-height: 46px;
-      padding: 0 22px;
+      min-height: 52px;
+      padding: 0 28px;
       border: none;
       border-radius: var(--radius-pill);
       background: var(--tg-theme-button-color);
       color: var(--tg-theme-button-text-color);
-      font-size: 14px;
+      font-size: 15px;
       font-weight: 700;
       cursor: pointer;
       white-space: nowrap;
-      transition: transform 140ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), opacity 240ms var(--ease-silk), background-color 260ms var(--ease-silk);
+    }
+
+    .poster-preview-stage .primary-btn {
+      flex: 1 1 auto;
+      background: #ffffff;
+      color: #0b0b0e;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
+    }
+
+    .poster-preview-stage .primary-btn:hover {
+      opacity: 0.94;
     }
 
     .primary-btn:active {
@@ -1662,7 +1961,18 @@
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: transform 140ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), background-color 260ms var(--ease-silk);
+    }
+
+    .poster-preview-stage .secondary-btn {
+      min-height: 38px;
+      padding: 0 16px;
+      font-size: 13px;
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.18);
+      color: #ffffff;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
     }
 
     .secondary-btn:active {
@@ -1674,7 +1984,7 @@
       border: 1px solid var(--hairline);
       border-radius: 24px;
       padding: 15px 16px;
-      animation: cardReveal 360ms var(--ease-out) 65ms both;
+      animation: cardReveal 480ms var(--ease-silk) 90ms both;
     }
 
     .detail-genres-line {
@@ -1710,7 +2020,7 @@
       display: flex;
       flex-wrap: wrap;
       gap: 10px;
-      animation: cardReveal 360ms var(--ease-out) 80ms both;
+      animation: cardReveal 480ms var(--ease-silk) 110ms both;
     }
 
     .extra-link-card {
@@ -1732,7 +2042,7 @@
       text-decoration: none;
       cursor: pointer;
       min-width: 0;
-      transition: transform 140ms var(--ease-out), background-color 160ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), background-color 260ms var(--ease-silk);
     }
 
     .extra-link-card.is-tg {
@@ -1869,11 +2179,11 @@
       padding: 0;
       color: inherit;
       cursor: pointer;
-      transition: transform 140ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring);
     }
 
     .cast-card:active {
-      transform: scale(0.96);
+      transform: scale(0.94);
     }
 
     .cast-photo-wrap {
@@ -1896,11 +2206,13 @@
       object-fit: cover;
       display: block;
       opacity: 0;
-      transition: opacity 220ms var(--ease-out);
+      transform: scale(1.04);
+      transition: opacity 420ms var(--ease-silk), transform 520ms var(--ease-silk);
     }
 
     .cast-photo-img.loaded {
       opacity: 1;
+      transform: scale(1);
     }
 
     .cast-initials {
@@ -1937,7 +2249,7 @@
       border: 1px solid var(--hairline);
       border-radius: 24px;
       padding: 15px 16px;
-      animation: cardReveal 360ms var(--ease-out) 80ms both;
+      animation: cardReveal 480ms var(--ease-silk) 110ms both;
     }
 
     .episodes-panel-title {
@@ -1973,11 +2285,11 @@
       white-space: nowrap;
       flex-shrink: 0;
       cursor: pointer;
-      transition: transform 140ms var(--ease-out), background-color 160ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), background-color 260ms var(--ease-silk), color 260ms var(--ease-silk), border-color 260ms var(--ease-silk);
     }
 
     .season-tab:active {
-      transform: scale(0.95);
+      transform: scale(0.93);
     }
 
     .season-tab.active {
@@ -2007,7 +2319,7 @@
       cursor: pointer;
       white-space: nowrap;
       position: relative;
-      transition: transform 120ms var(--ease-out), background-color 160ms var(--ease-out);
+      transition: transform 220ms var(--ease-spring), background-color 240ms var(--ease-silk), color 240ms var(--ease-silk), border-color 240ms var(--ease-silk);
     }
 
     .ep-btn.has-extra::after {
@@ -2047,7 +2359,7 @@
       padding: 32px 20px;
       text-align: center;
       margin-top: 12px;
-      animation: viewFadeSlide 260ms var(--ease-out);
+      animation: viewFadeSlide 420ms var(--ease-silk) both;
     }
 
     .state-icon {
@@ -2126,7 +2438,7 @@
       position: fixed;
       left: 50%;
       bottom: calc(88px + var(--safe-bottom));
-      transform: translateX(-50%) translateY(12px);
+      transform: translateX(-50%) translate3d(0, 14px, 0) scale(0.94);
       background: var(--tg-theme-text-color);
       color: var(--tg-theme-bg-color);
       padding: 10px 18px;
@@ -2136,13 +2448,13 @@
       opacity: 0;
       pointer-events: none;
       z-index: 60;
-      transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+      transition: opacity 280ms var(--ease-silk), transform 340ms var(--ease-spring);
       white-space: nowrap;
     }
 
     .toast.visible {
       opacity: 1;
-      transform: translateX(-50%) translateY(0);
+      transform: translateX(-50%) translate3d(0, 0, 0) scale(1);
     }
 
     /* Floating Glass Capsule Bottom Navigation */
@@ -2204,18 +2516,18 @@
       justify-content: center;
       padding: 0 12px;
       pointer-events: none;
-      transition: transform 340ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms var(--ease-out);
+      transition: transform 440ms var(--ease-silk), opacity 320ms var(--ease-silk);
     }
 
     .bottom-nav-inner {
       pointer-events: auto;
       position: relative;
       width: 100%;
-      max-width: 440px;
+      max-width: 344px;
       height: 64px;
       padding: 4px;
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       align-items: stretch;
       gap: 0;
       border-radius: 9999px;
@@ -2255,7 +2567,7 @@
       top: 4px;
       bottom: 4px;
       left: 4px;
-      width: calc((100% - 8px) / 4);
+      width: calc((100% - 8px) / 3);
       border-radius: 9999px;
       pointer-events: none;
       z-index: 0;
@@ -2318,7 +2630,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
-      transition: transform 160ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring);
       will-change: transform;
     }
 
@@ -2384,7 +2696,7 @@
     }
 
     .catalog-view.tab-switching {
-      animation: viewFadeSlide 260ms var(--ease-out);
+      animation: viewFadeSlide 420ms var(--ease-silk) both;
     }
 
     @media (max-width: 360px) {
@@ -2423,7 +2735,7 @@
       opacity: 0;
       visibility: hidden;
       pointer-events: none;
-      transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 280ms linear;
+      transition: opacity 380ms var(--ease-silk), visibility 380ms linear;
     }
 
     .share-backdrop.visible {
@@ -2444,7 +2756,7 @@
       padding: 12px 18px calc(22px + var(--safe-bottom));
       box-shadow: none;
       transform: translate3d(0, 100%, 0);
-      transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+      transition: transform 460ms var(--ease-silk);
       will-change: transform;
     }
 
@@ -2517,7 +2829,7 @@
       color: var(--tg-theme-text-color);
       text-align: left;
       cursor: pointer;
-      transition: transform 140ms var(--ease-out), border-color 140ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), border-color 240ms var(--ease-silk);
     }
 
     .share-option-btn:active {
@@ -2559,14 +2871,493 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto !important;
+      }
       *, *::before, *::after {
         animation: none !important;
         transition: none !important;
       }
-      .poster-img {
+      .poster-img, .cast-photo-img {
         opacity: 1 !important;
+        transform: none !important;
       }
     }
+    /* Unified Library View (History + Favorites — editorial Apple TV / List layout) */
+    .library-view {
+      display: none;
+      width: 100%;
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 6px 0 28px;
+    }
+
+    .library-view.active {
+      display: block;
+      animation: viewFadeSlide 420ms var(--ease-silk) both;
+    }
+
+    .lib-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+
+    .lib-title {
+      margin: 0;
+      font-size: clamp(28px, 7vw, 36px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.06;
+      color: var(--tg-theme-text-color);
+    }
+
+    .lib-subtitle {
+      margin: 5px 0 0;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--tg-theme-hint-color);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lib-clear-btn {
+      border: none;
+      background: transparent;
+      color: var(--tg-theme-hint-color);
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 12px;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 240ms var(--ease-silk), background-color 240ms var(--ease-silk), transform 240ms var(--ease-spring);
+    }
+
+    .lib-clear-btn:hover {
+      background: var(--surface-soft);
+      color: var(--tg-theme-text-color);
+    }
+
+    .lib-clear-btn.confirming {
+      background: rgba(239, 68, 68, 0.14);
+      color: #f87171;
+    }
+
+    .lib-clear-btn:active {
+      transform: scale(0.94);
+    }
+
+    /* Continue Watching Wide 16:9 Shelf */
+    .lib-continue-section {
+      margin-bottom: 22px;
+    }
+
+    .lib-section-kicker {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--tg-theme-hint-color);
+      letter-spacing: 0.01em;
+      margin: 0 0 10px;
+    }
+
+    .lib-continue-scroller {
+      display: flex;
+      gap: 12px;
+      overflow-x: auto;
+      scrollbar-width: none;
+      scroll-snap-type: x mandatory;
+      margin: 0 -16px;
+      padding: 2px 16px 6px;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .lib-continue-scroller::-webkit-scrollbar {
+      display: none;
+    }
+
+    .lib-continue-card {
+      position: relative;
+      flex: 0 0 clamp(248px, 74vw, 310px);
+      aspect-ratio: 16 / 9;
+      border-radius: 20px;
+      overflow: hidden;
+      background: #141418;
+      scroll-snap-align: start;
+      cursor: pointer;
+      border: 1px solid var(--hairline);
+      transition: transform 280ms var(--ease-spring);
+      animation: cardReveal 440ms var(--ease-silk) both;
+    }
+
+    .lib-continue-card:active {
+      transform: scale(0.96);
+    }
+
+    @media (hover: hover) {
+      .lib-continue-card:hover .lib-continue-img {
+        transform: scale(1.045);
+      }
+    }
+
+    .lib-continue-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 22%;
+      transition: transform 600ms var(--ease-silk);
+      will-change: transform;
+    }
+
+    .lib-continue-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.24) 0%,
+        rgba(0, 0, 0, 0.06) 40%,
+        rgba(0, 0, 0, 0.86) 100%
+      );
+      pointer-events: none;
+    }
+
+    .lib-continue-dismiss {
+      position: absolute;
+      top: 9px;
+      right: 9px;
+      z-index: 3;
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      border: none;
+      background: rgba(14, 16, 22, 0.6);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      color: rgba(255, 255, 255, 0.9);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: transform 220ms var(--ease-spring), background-color 220ms var(--ease-silk);
+    }
+
+    .lib-continue-dismiss:active {
+      transform: scale(0.88);
+    }
+
+    .lib-continue-bottom {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 14px;
+      z-index: 2;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .lib-continue-meta {
+      min-width: 0;
+    }
+
+    .lib-continue-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: #ffffff;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+    }
+
+    .lib-continue-sub {
+      font-size: 11.5px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.8);
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .lib-continue-play {
+      width: 36px;
+      height: 36px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.94);
+      color: #0b0b0e;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    }
+
+    .lib-continue-track {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3.5px;
+      background: rgba(255, 255, 255, 0.22);
+      z-index: 2;
+    }
+
+    .lib-continue-fill {
+      height: 100%;
+      background: var(--tg-theme-button-color);
+      border-radius: 0 3px 3px 0;
+    }
+
+    /* Segmented Capsule Switcher: Все · Избранное · История */
+    .lib-seg-bar {
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      padding: 4px;
+      border-radius: 999px;
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      margin-bottom: 16px;
+    }
+
+    .lib-seg-thumb {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      left: 4px;
+      width: calc((100% - 8px) / 3);
+      border-radius: 999px;
+      background: var(--tg-theme-text-color);
+      transition: transform 380ms var(--ease-spring);
+      pointer-events: none;
+      z-index: 0;
+      will-change: transform;
+    }
+
+    .lib-seg-btn {
+      position: relative;
+      z-index: 1;
+      border: none;
+      background: transparent;
+      color: var(--tg-theme-hint-color);
+      font-size: 13px;
+      font-weight: 600;
+      min-height: 38px;
+      border-radius: 999px;
+      padding: 0 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: color 260ms var(--ease-silk), transform 220ms var(--ease-spring);
+    }
+
+    .lib-seg-btn.active {
+      color: var(--tg-theme-bg-color);
+    }
+
+    .lib-seg-btn:active {
+      transform: scale(0.95);
+    }
+
+    .lib-seg-count {
+      font-size: 11.5px;
+      font-weight: 700;
+      opacity: 0.72;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Editorial Vertical List Rows (completely distinct from poster grid) */
+    .lib-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .lib-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 10px 12px 10px 10px;
+      border-radius: 20px;
+      background: var(--tg-theme-secondary-bg-color);
+      border: none;
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+      transition: transform 240ms var(--ease-spring), background-color 240ms var(--ease-silk);
+      animation: cardReveal 420ms var(--ease-silk) both;
+    }
+
+    .lib-row:active {
+      transform: scale(0.975);
+    }
+
+    @media (hover: hover) {
+      .lib-row:hover {
+        background: var(--surface-soft);
+      }
+    }
+
+    :root[data-theme="light"] .lib-row {
+      background: #ffffff;
+    }
+
+    .lib-row-thumb {
+      width: 54px;
+      height: 80px;
+      border-radius: 12px;
+      overflow: hidden;
+      background: var(--tg-theme-bg-color);
+      flex-shrink: 0;
+      position: relative;
+    }
+
+    .lib-row-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .lib-row-body {
+      flex: 1 1 auto;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .lib-row-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--tg-theme-text-color);
+      line-height: 1.24;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .lib-row-meta {
+      font-size: 12.5px;
+      color: var(--tg-theme-hint-color);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lib-row-prog {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 2px;
+    }
+
+    .lib-row-prog-track {
+      flex: 1 1 auto;
+      max-width: 130px;
+      height: 3.5px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      overflow: hidden;
+    }
+
+    .lib-row-prog-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--tg-theme-button-color);
+    }
+
+    .lib-row-prog-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--tg-theme-hint-color);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+
+    .lib-row-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .lib-icon-btn {
+      width: 38px;
+      height: 38px;
+      border-radius: 999px;
+      border: none;
+      background: var(--surface-soft);
+      color: var(--tg-theme-text-color);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: transform 240ms var(--ease-spring), background-color 240ms var(--ease-silk), color 240ms var(--ease-silk);
+    }
+
+    .lib-icon-btn:active {
+      transform: scale(0.88);
+    }
+
+    .lib-icon-btn.is-fav {
+      background: rgba(223, 72, 114, 0.16);
+      color: var(--tg-theme-button-color);
+    }
+
+    .lib-icon-btn.is-play {
+      background: var(--tg-theme-text-color);
+      color: var(--tg-theme-bg-color);
+    }
+
+    .lib-empty {
+      text-align: center;
+      padding: 46px 20px;
+      border-radius: 26px;
+      background: var(--tg-theme-secondary-bg-color);
+      animation: cardReveal 440ms var(--ease-silk) both;
+    }
+
+    .lib-empty-icon {
+      width: 52px;
+      height: 52px;
+      margin: 0 auto 14px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      color: var(--tg-theme-hint-color);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .lib-empty-title {
+      font-size: 17px;
+      font-weight: 700;
+      margin: 0 0 6px;
+      color: var(--tg-theme-text-color);
+    }
+
+    .lib-empty-sub {
+      font-size: 13.5px;
+      color: var(--tg-theme-hint-color);
+      margin: 0 0 18px;
+      line-height: 1.45;
+    }
+
     /* Profile & Settings Screen (matched to grouped matte reference layout) */
     .profile-view {
       display: none;
@@ -2578,7 +3369,7 @@
 
     .profile-view.active {
       display: block;
-      animation: viewFadeSlide 260ms var(--ease-out);
+      animation: viewFadeSlide 420ms var(--ease-silk) both;
     }
 
     .profile-hero {
@@ -2679,7 +3470,7 @@
       color: var(--tg-theme-text-color);
       text-align: left;
       cursor: pointer;
-      transition: background-color 150ms var(--ease-out);
+      transition: background-color 240ms var(--ease-silk);
     }
 
     .settings-row:active {
@@ -2809,17 +3600,17 @@
 
     .auth-fullscreen.visible {
       display: flex;
-      animation: authScreenIn 240ms var(--ease-out);
+      animation: authScreenIn 380ms var(--ease-silk) both;
     }
 
     @keyframes authScreenIn {
       from {
         opacity: 0;
-        transform: translateX(18px);
+        transform: translate3d(22px, 0, 0);
       }
       to {
         opacity: 1;
-        transform: translateX(0);
+        transform: translate3d(0, 0, 0);
       }
     }
 
@@ -2853,7 +3644,7 @@
       font-size: 16px;
       font-weight: 500;
       cursor: pointer;
-      transition: background-color 140ms var(--ease-out), opacity 140ms var(--ease-out);
+      transition: background-color 240ms var(--ease-silk), opacity 240ms var(--ease-silk);
     }
 
     .auth-back-btn:active {
@@ -2947,7 +3738,7 @@
       padding: 0 14px;
       font-size: 16px;
       outline: none;
-      transition: border-color 160ms var(--ease-out);
+      transition: border-color 240ms var(--ease-silk);
     }
 
     .auth-input:focus {
@@ -2978,7 +3769,7 @@
       align-items: center;
       justify-content: center;
       gap: 9px;
-      transition: transform 140ms var(--ease-out), opacity 160ms var(--ease-out);
+      transition: transform 240ms var(--ease-spring), opacity 240ms var(--ease-silk);
     }
 
     .auth-primary-btn:active {
@@ -3005,7 +3796,7 @@
       justify-content: center;
       gap: 9px;
       text-decoration: none;
-      transition: background-color 150ms var(--ease-out), transform 140ms var(--ease-out);
+      transition: background-color 240ms var(--ease-silk), transform 240ms var(--ease-spring);
     }
 
     .auth-secondary-btn:active {
@@ -3115,7 +3906,7 @@
       line-height: 1.48;
       resize: vertical;
       outline: none;
-      transition: border-color 160ms var(--ease-out);
+      transition: border-color 240ms var(--ease-silk);
     }
 
     .auth-textarea:focus {
@@ -3137,7 +3928,7 @@
       font-size: 13.5px;
       font-weight: 500;
       cursor: pointer;
-      transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 120ms var(--ease-out);
+      transition: background-color 240ms var(--ease-silk), border-color 240ms var(--ease-silk), color 240ms var(--ease-silk), transform 220ms var(--ease-spring);
     }
 
     .choice-pill:active {
@@ -3169,7 +3960,7 @@
       padding: 8px 14px;
       border-radius: 999px;
       cursor: pointer;
-      transition: color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+      transition: color 240ms var(--ease-silk), background-color 240ms var(--ease-silk);
     }
 
     .report-detail-btn:active {
@@ -3212,6 +4003,268 @@
       line-height: 1.4;
       color: var(--tg-theme-text-color);
     }
+
+    /* QR Code Login UI */
+    .qr-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 14px;
+      padding: 18px 16px;
+      border-radius: 22px;
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      animation: cardReveal 360ms var(--ease-silk) both;
+    }
+
+    .qr-svg-frame {
+      width: min(232px, 68vw);
+      height: min(232px, 68vw);
+      padding: 14px;
+      border-radius: 22px;
+      background: #ffffff;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.28);
+      transition: opacity 280ms var(--ease-silk), transform 320ms var(--ease-spring);
+    }
+
+    .qr-svg-frame svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+      shape-rendering: crispEdges;
+    }
+
+    .qr-svg-frame.is-expired {
+      opacity: 0.28;
+      transform: scale(0.96);
+    }
+
+    .qr-meta-row {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .qr-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--tg-theme-text-color);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .qr-pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: #34d399;
+      animation: pulseFade 1.6s ease-in-out infinite;
+    }
+
+    /* Kid Mode Top Bar Indicator */
+    .kid-top-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px 0 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(56, 189, 248, 0.16);
+      color: var(--tg-theme-text-color);
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 220ms var(--ease-spring), background-color 240ms var(--ease-silk);
+    }
+
+    .kid-top-pill:active {
+      transform: scale(0.94);
+    }
+
+    .app-shell.has-hero-top .top-bar:not(.is-scrolled) .kid-top-pill {
+      background: rgba(18, 22, 32, 0.56);
+      border-color: rgba(255, 255, 255, 0.28);
+      color: #ffffff;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .kid-top-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+
+    /* Family & Child Profile Cards */
+    .family-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .family-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 8px;
+      padding: 14px 10px 12px;
+      border-radius: 20px;
+      background: #1c1c20;
+      border: 1.5px solid rgba(255, 255, 255, 0.06);
+      color: var(--tg-theme-text-color);
+      cursor: pointer;
+      transition: transform 240ms var(--ease-spring), border-color 240ms var(--ease-silk), background-color 240ms var(--ease-silk);
+    }
+
+    :root[data-theme="light"] .family-card {
+      background: #ffffff;
+      border-color: rgba(15, 23, 42, 0.08);
+    }
+
+    .family-card:active {
+      transform: scale(0.96);
+    }
+
+    .family-card.active {
+      border-color: var(--tg-theme-button-color);
+      background: rgba(238, 80, 135, 0.09);
+    }
+
+    .family-avatar {
+      width: 48px;
+      height: 48px;
+      border-radius: 999px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      font-weight: 800;
+      color: #ffffff;
+      overflow: hidden;
+      flex-shrink: 0;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+    }
+
+    .family-avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .family-name {
+      font-size: 13.5px;
+      font-weight: 700;
+      line-height: 1.2;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .family-badge {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--tg-theme-hint-color);
+    }
+
+    .family-card.active .family-badge {
+      color: #ee5087;
+    }
+
+    .family-edit-btn {
+      position: absolute;
+      top: 7px;
+      right: 7px;
+      width: 26px;
+      height: 26px;
+      border-radius: 999px;
+      border: none;
+      background: var(--surface-soft);
+      color: var(--tg-theme-hint-color);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+      transition: transform 200ms var(--ease-spring), color 200ms var(--ease-silk);
+    }
+
+    .family-edit-btn:active {
+      transform: scale(0.88);
+    }
+
+    .age-seg-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .age-seg-btn {
+      min-height: 46px;
+      border-radius: 14px;
+      border: 1.5px solid var(--hairline-strong);
+      background: var(--tg-theme-secondary-bg-color);
+      color: var(--tg-theme-text-color);
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: transform 220ms var(--ease-spring), border-color 220ms var(--ease-silk), background-color 220ms var(--ease-silk);
+    }
+
+    .age-seg-btn:active {
+      transform: scale(0.96);
+    }
+
+    .age-seg-btn.active {
+      border-color: var(--tg-theme-button-color);
+      background: rgba(238, 80, 135, 0.16);
+      color: #ffffff;
+    }
+
+    :root[data-theme="light"] .age-seg-btn.active {
+      color: #be185d;
+    }
+
+    .color-swatch-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .color-swatch-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 999px;
+      border: 2.5px solid transparent;
+      cursor: pointer;
+      padding: 0;
+      transition: transform 220ms var(--ease-spring), border-color 220ms var(--ease-silk);
+    }
+
+    .color-swatch-btn.active {
+      transform: scale(1.12);
+      border-color: var(--tg-theme-text-color);
+      box-shadow: 0 0 0 2px var(--tg-theme-bg-color) inset;
+    }
   </style>
 </head>
 <body>
@@ -3229,6 +4282,7 @@
           <span class="brand-fallback" id="brandFallback" style="display:none;">Kino+</span>
         </a>
         <div class="top-right-controls">
+          <button class="kid-top-pill" id="kidModeTopBadge" type="button" style="display:none;"></button>
           <span class="top-count" id="topCount"></span>
           <button class="theme-toggle-btn" id="themeToggleBtn" type="button" aria-label="Переключить тему" style="display:none;"></button>
         </div>
@@ -3289,19 +4343,19 @@
         </div>
       </section>
 
-      <!-- Detail View (Poster-First Information + Smooth Toggle to Inline Player) -->
+      <!-- Detail View (Apple TV Full-Bleed Hero + Smooth Toggle to Inline Player) -->
       <section class="detail-view" id="detailView" aria-live="polite">
-        <div class="detail-topbar">
-          <button class="back-btn" id="backBtn" type="button">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <div class="detail-topbar" id="detailTopbar">
+          <button class="back-btn" id="backBtn" type="button" aria-label="Назад">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="15 18 9 12 15 6"></polyline>
             </svg>
-            Назад
+            <span class="back-btn-label">Назад</span>
           </button>
           <div class="detail-topbar-right">
             <button class="mode-switch-btn" id="togglePosterModeBtn" type="button" style="display:none;">Постер и инфо</button>
-            <button class="fav-btn" id="shareFilmBtn" type="button" aria-label="Поделиться">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <button class="share-glass-btn" id="shareFilmBtn" type="button" aria-label="Поделиться">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <circle cx="18" cy="5" r="3"></circle>
                 <circle cx="6" cy="12" r="3"></circle>
                 <circle cx="18" cy="19" r="3"></circle>
@@ -3310,23 +4364,34 @@
               </svg>
               <span>Поделиться</span>
             </button>
-            <button class="fav-btn" id="favToggleBtn" type="button">В избранное</button>
           </div>
         </div>
 
-        <!-- Stage A: Poster & Title Hero (shown FIRST when clicking any poster) -->
+        <!-- Stage A: Full-Bleed Hero (Apple TV style, shown FIRST when clicking any poster) -->
         <div class="poster-preview-stage" id="posterPreviewStage">
           <div class="poster-preview-bg" id="posterPreviewBg"></div>
+          <img class="poster-preview-img" id="posterPreviewImg" alt="" referrerpolicy="no-referrer" style="display:none;" />
+          <div class="poster-preview-scrim" aria-hidden="true"></div>
           <div class="poster-preview-inner">
-            <div class="detail-poster-box" id="detailPosterBox"></div>
+            <div class="detail-poster-box" id="detailPosterBox" aria-hidden="true"></div>
             <div class="detail-hero-head">
               <h1 class="detail-title" id="detailTitle"></h1>
               <div class="detail-orig-title" id="detailOrigTitle" style="display:none;"></div>
               <div class="detail-meta" id="detailMeta"></div>
               <div class="detail-actions">
-                <button class="primary-btn" id="playNowBtn" type="button">Смотреть</button>
-                <button class="secondary-btn" id="nextEpBtn" type="button" style="display:none;">Следующая серия</button>
-                <button class="secondary-btn" id="openSiteHeroBtn" type="button" style="display:none;">В браузере</button>
+                <div class="detail-cta-main">
+                  <button class="primary-btn" id="playNowBtn" type="button">Смотреть</button>
+                  <button class="fav-btn" id="favToggleBtn" type="button" aria-label="Добавить в избранное" title="В избранное">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="12" y1="5" x2="12" y2="19"></line>
+                      <line x1="5" y1="12" x2="19" y2="12"></line>
+                    </svg>
+                  </button>
+                </div>
+                <div class="detail-cta-secondary">
+                  <button class="secondary-btn" id="nextEpBtn" type="button" style="display:none;">Следующая серия</button>
+                  <button class="secondary-btn" id="openSiteHeroBtn" type="button" style="display:none;">В браузере</button>
+                </div>
               </div>
             </div>
           </div>
@@ -3420,6 +4485,9 @@
         </div>
       </section>
 
+      <!-- Unified Library View (History + Favorites) -->
+      <section class="library-view" id="libraryView" aria-label="Медиатека"></section>
+
       <!-- Profile & Settings View -->
       <section class="profile-view" id="profileView" aria-label="Профиль и настройки"></section>
     </main>
@@ -3483,19 +4551,7 @@
           </span>
           <span class="nav-tab-label">Каталог</span>
         </button>
-        <button class="nav-tab" data-tab="continue" type="button" aria-label="История">
-          <span class="nav-icon-wrap" aria-hidden="true">
-            <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="8.5"></circle>
-              <polyline points="12 7.5 12 12 15.2 13.8"></polyline>
-            </svg>
-            <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
-              <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2.5C6.753 2.5 2.5 6.753 2.5 12C2.5 17.247 6.753 21.5 12 21.5C17.247 21.5 21.5 17.247 21.5 12C21.5 6.753 17.247 2.5 12 2.5ZM12.95 7.4C12.95 6.875 12.525 6.45 12 6.45C11.475 6.45 11.05 6.875 11.05 7.4V12C11.05 12.342 11.234 12.658 11.531 12.826L14.781 14.676C15.237 14.936 15.817 14.776 16.076 14.32C16.336 13.864 16.176 13.284 15.72 13.024L12.95 11.448V7.4Z"></path>
-            </svg>
-          </span>
-          <span class="nav-tab-label">История</span>
-        </button>
-        <button class="nav-tab" data-tab="favorites" type="button" aria-label="Избранное">
+        <button class="nav-tab" data-tab="library" type="button" aria-label="Медиатека">
           <span class="nav-icon-wrap" aria-hidden="true">
             <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
               <path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path>
@@ -3504,7 +4560,7 @@
               <path d="M8 2.5C6.62 2.5 5.5 3.62 5.5 5V20.3C5.5 20.92 6.19 21.3 6.72 20.95L12 17.5L17.28 20.95C17.81 21.3 18.5 20.92 18.5 20.3V5C18.5 3.62 17.38 2.5 16 2.5H8Z"></path>
             </svg>
           </span>
-          <span class="nav-tab-label">Избранное</span>
+          <span class="nav-tab-label">Медиатека</span>
         </button>
         <button class="nav-tab" data-tab="profile" type="button" aria-label="Профиль">
           <span class="nav-icon-wrap" aria-hidden="true">
@@ -3513,7 +4569,7 @@
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
             </svg>
             <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
-              <path fill-rule="evenodd" clip-rule="evenodd" d="M10.325 2.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM12 15.2a3.2 3.2 0 100-6.4 3.2 3.2 0 000 6.4z"></path>
+              <path fill-rule="evenodd" clip-rule="evenodd" d="M10.44 5.02 L10.78 2.33 Q11.15 2.14 12.00 2.05 Q12.85 2.14 13.22 2.33 L13.56 5.02 Q14.68 5.53 15.83 5.96 L17.98 4.30 Q18.37 4.42 19.04 4.96 Q19.58 5.63 19.70 6.02 L18.04 8.17 Q18.47 9.32 18.98 10.44 L21.67 10.78 Q21.86 11.15 21.95 12.00 Q21.86 12.85 21.67 13.22 L18.98 13.56 Q18.47 14.68 18.04 15.83 L19.70 17.98 Q19.58 18.37 19.04 19.04 Q18.37 19.58 17.98 19.70 L15.83 18.04 Q14.68 18.47 13.56 18.98 L13.22 21.67 Q12.85 21.86 12.00 21.95 Q11.15 21.86 10.78 21.67 L10.44 18.98 Q9.32 18.47 8.17 18.04 L6.02 19.70 Q5.63 19.58 4.96 19.04 Q4.42 18.37 4.30 17.98 L5.96 15.83 Q5.53 14.68 5.02 13.56 L2.33 13.22 Q2.14 12.85 2.05 12.00 Q2.14 11.15 2.33 10.78 L5.02 10.44 Q5.53 9.32 5.96 8.17 L4.30 6.02 Q4.42 5.63 4.96 4.96 Q5.63 4.42 6.02 4.30 L8.17 5.96 Q9.32 5.53 10.44 5.02 Z M12.00 8.85a3.15 3.15 0 1 0 0 6.30a3.15 3.15 0 1 0 0 -6.30Z"></path>
             </svg>
           </span>
           <span class="nav-tab-label">Профиль</span>
@@ -3690,6 +4746,9 @@
       const LS_PROGRESS = "miniapp_playback_progress_v1";
       const LS_FAVS = "miniapp_favorites_v1";
       const LS_CATALOG = "miniapp_catalog_cache_v4";
+      const LS_ACTIVE_PROFILE = "kinoplus_active_profile_v1";
+      const LS_LOCAL_PROFILES = "kinoplus_local_profiles_v1";
+      const KID_AVATAR_COLORS = ["#38bdf8", "#a855f7", "#f472b6", "#34d399", "#fb923c", "#facc15"];
       const PAGE_SIZE = 30;
       const BASE_CATEGORIES = [
         { key: "all", label: "Все" },
@@ -3712,6 +4771,19 @@
         try {
           localStorage.setItem(key, JSON.stringify(val));
         } catch (e) {}
+      }
+
+      let initialActiveProfileId = "adult";
+      try {
+        initialActiveProfileId = localStorage.getItem(LS_ACTIVE_PROFILE) || "adult";
+      } catch (e) {}
+
+      function getFavoritesLsKeyFor(pid) {
+        return (!pid || pid === "adult") ? LS_FAVS : ("miniapp_favorites_p_" + pid);
+      }
+
+      function getProgressLsKeyFor(pid) {
+        return (!pid || pid === "adult") ? LS_PROGRESS : ("miniapp_progress_p_" + pid);
       }
 
       const cachedItems = loadJson(LS_CATALOG, []);
@@ -3742,8 +4814,11 @@
         selectedSeasonIdx: 0,
         selectedEpisodeIdx: 0,
         deepLinkHandled: false,
-        progressMap: loadJson(LS_PROGRESS, {}),
-        favorites: loadJson(LS_FAVS, {}),
+        activeProfileId: initialActiveProfileId,
+        childProfiles: loadJson(LS_LOCAL_PROFILES, []),
+        progressMap: loadJson(getProgressLsKeyFor(initialActiveProfileId), {}),
+        favorites: loadJson(getFavoritesLsKeyFor(initialActiveProfileId), {}),
+        libraryFilter: "all",
         authLoaded: false,
         authConfigured: false,
         resendEnabled: false,
@@ -3751,7 +4826,127 @@
         turnstileSiteKey: "",
         supportUsername: "",
         user: null,
+        pendingQrToken: "",
       };
+
+      function getAllChildProfiles() {
+        if (state.user && Array.isArray(state.user.profiles)) {
+          return state.user.profiles;
+        }
+        return Array.isArray(state.childProfiles) ? state.childProfiles : [];
+      }
+
+      function getActiveProfile() {
+        const pid = state.activeProfileId || "adult";
+        if (pid === "adult") return null;
+        const list = getAllChildProfiles();
+        return list.find(function (p) { return p && String(p.id) === String(pid); }) || null;
+      }
+
+      function saveActiveFavorites() {
+        const pid = state.activeProfileId || "adult";
+        saveJson(getFavoritesLsKeyFor(pid), state.favorites);
+        const prof = getActiveProfile();
+        if (prof) {
+          prof.favorites = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); });
+        } else if (state.user) {
+          state.user.favorites = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); });
+        }
+      }
+
+      function saveActiveProgress() {
+        const pid = state.activeProfileId || "adult";
+        saveJson(getProgressLsKeyFor(pid), state.progressMap);
+        const prof = getActiveProfile();
+        if (prof) {
+          prof.progress = state.progressMap;
+        } else if (state.user) {
+          state.user.progress = state.progressMap;
+        }
+      }
+
+      function parseAgeLimitValue(raw) {
+        if (raw === null || raw === undefined || raw === "") return null;
+        const s = String(raw).trim().toUpperCase();
+        const numM = s.match(/(\d{1,2})\s*\+?/);
+        if (numM) {
+          const n = parseInt(numM[1], 10);
+          if (!isNaN(n)) return n;
+        }
+        if (s === "G" || s === "TV-Y" || s === "TV-G") return 0;
+        if (s === "PG" || s === "TV-Y7" || s === "TV-PG") return 6;
+        if (s === "PG-13" || s === "TV-14") return 12;
+        if (s === "R" || s === "NC-17" || s === "TV-MA" || s === "X") return 18;
+        return null;
+      }
+
+      function isItemAllowedForProfile(item, profile) {
+        if (!item) return false;
+        if (!profile || !profile.is_kid) return true;
+        const maxAge = Number(profile.age_limit);
+        const limit = (maxAge === 0 || maxAge === 6) ? maxAge : 12;
+        const itemAge = parseAgeLimitValue(item.age_rating);
+        if (itemAge !== null && itemAge > limit) return false;
+
+        const typeLow = String(item.type || "").toLowerCase();
+        const genresLow = Array.isArray(item.genres)
+          ? item.genres.map(function (g) { return String(g || "").toLowerCase().trim(); })
+          : [];
+        const hasGenre = function (arr) {
+          return arr.some(function (g) {
+            return typeLow.indexOf(g) !== -1 || genresLow.some(function (ig) { return ig.indexOf(g) !== -1; });
+          });
+        };
+
+        const hardMature = ["ужасы", "криминал", "для взрослых", "эротика", "триллер"];
+        if (hasGenre(hardMature)) return false;
+
+        if (limit <= 0) {
+          return itemAge === 0 || hasGenre(["мультфильм", "детский", "семейный", "сказка"]);
+        }
+        if (limit <= 6) {
+          const teenMature = ["боевик", "военный", "детектив", "вестерн", "драма", "мелодрама"];
+          if (hasGenre(teenMature)) return false;
+          if (itemAge !== null && itemAge <= 6) return true;
+          return hasGenre(["мультфильм", "детский", "семейный", "сказка", "приключения", "фэнтези", "комедия"]);
+        }
+        // limit === 12
+        if (hasGenre(["военный", "18+"])) return false;
+        return true;
+      }
+
+      function getProfileCatalogItems() {
+        const prof = getActiveProfile();
+        if (!prof || !prof.is_kid) return state.items;
+        return state.items.filter(function (it) {
+          return isItemAllowedForProfile(it, prof);
+        });
+      }
+
+      function syncTopKidBadge() {
+        const badge = document.getElementById("kidModeTopBadge");
+        if (!badge) return;
+        const prof = getActiveProfile();
+        if (!prof) {
+          badge.style.display = "none";
+          badge.innerHTML = "";
+          return;
+        }
+        const ageTxt = (Number(prof.age_limit) || 0) + "+";
+        const color = /^#[0-9a-f]{6}$/i.test(String(prof.avatar_color || "")) ? prof.avatar_color : "#38bdf8";
+        badge.style.display = "inline-flex";
+        badge.innerHTML =
+          '<span class="kid-top-dot" style="background:' + escapeHtml(color) + '"></span>' +
+          '<span>' + escapeHtml(prof.name) + ' · ' + escapeHtml(ageTxt) + '</span>';
+      }
+
+      const kidBadgeEl = document.getElementById("kidModeTopBadge");
+      if (kidBadgeEl) {
+        kidBadgeEl.addEventListener("click", function () {
+          haptic("light");
+          openProfileSwitcherSheet();
+        });
+      }
 
       let toastTimer = null;
       function showToast(msg) {
@@ -3911,9 +5106,13 @@
       function renderFilterRow() {
         const row = document.getElementById("filterRow");
         if (!row) return;
-        const cats = BASE_CATEGORIES.slice();
-        if (state.items.length) {
-          getTopGenres(state.items, 6).forEach(function (gName) {
+        const pool = getProfileCatalogItems();
+        const isKid = Boolean(getActiveProfile());
+        const cats = isKid
+          ? BASE_CATEGORIES.filter(function (c) { return c.key === "all" || c.key === "Мультфильм" || c.key === "Фильм" || c.key === "Сериал" || c.key === "Аниме"; })
+          : BASE_CATEGORIES.slice();
+        if (pool.length) {
+          getTopGenres(pool, 6).forEach(function (gName) {
             cats.push({ key: gName, label: gName });
           });
         }
@@ -3929,7 +5128,7 @@
       }
 
       function getFilteredItems() {
-        let list = state.items.slice();
+        let list = getProfileCatalogItems().slice();
         if (state.tab === "continue") {
           list = list
             .filter(function (it) {
@@ -4120,7 +5319,7 @@
             return ub - ua;
           });
         if (continueList.length) {
-          shelves.push({ title: "Продолжить просмотр", items: continueList.slice(0, 14), targetTab: "continue" });
+          shelves.push({ title: "Продолжить просмотр", items: continueList.slice(0, 14), targetTab: "library", targetLibFilter: "history" });
         }
 
         const highRated = allItems
@@ -4488,8 +5687,9 @@
           return;
         }
 
+        const profilePool = getProfileCatalogItems();
         const filtered = getFilteredItems();
-        topCount.textContent = state.items.length ? state.items.length + " в базе" : "";
+        topCount.textContent = profilePool.length ? profilePool.length + " в базе" : "";
 
         const hasActiveFilter = state.category !== "all" || state.query.trim() !== "" || state.sortBy !== "recent";
         resetFilterBtn.style.display = hasActiveFilter ? "inline-block" : "none";
@@ -4631,7 +5831,7 @@
           featuredSlot.appendChild(fCard);
 
           // Render Netflix-style horizontal shelves
-          const shelves = buildNetflixShelves(state.items);
+          const shelves = buildNetflixShelves(profilePool);
           shelves.forEach(function (shelf, sIdx) {
             const block = document.createElement("section");
             block.className = "shelf-block";
@@ -4651,8 +5851,8 @@
             moreBtn.addEventListener("click", function () {
               haptic("light");
               if (shelf.targetTab) {
-                const tabBtn = document.querySelector('.nav-tab[data-tab="' + shelf.targetTab + '"]');
-                if (tabBtn) tabBtn.click();
+                if (shelf.targetLibFilter) state.libraryFilter = shelf.targetLibFilter;
+                activateNavTab(shelf.targetTab, true);
               } else {
                 applyFilterSelection(shelf.targetCategory || "all", shelf.targetSort || "recent");
               }
@@ -4768,6 +5968,10 @@
       }
 
       function openDetail(item, opts) {
+        if (!isItemAllowedForProfile(item, getActiveProfile())) {
+          showToast("Скрыто ограничениями детского профиля");
+          return;
+        }
         haptic("light");
         state.selectedItem = item;
         // Show Poster + Info FIRST by default; only jump straight to player if explicitly requested
@@ -4805,10 +6009,15 @@
         document.title = (item.title ? (item.title + " — Kino+") : "Kino+");
 
         document.getElementById("catalogView").classList.add("hidden");
+        const lvOnOpen = document.getElementById("libraryView");
+        if (lvOnOpen) lvOnOpen.classList.remove("active");
         const pvOnOpen = document.getElementById("profileView");
         if (pvOnOpen) pvOnOpen.classList.remove("active");
+        document.body.classList.add("in-detail");
         const detailView = document.getElementById("detailView");
-        detailView.classList.remove("active");
+        detailView.classList.remove("active", "is-closing", "is-player-mode");
+        const dTop = document.getElementById("detailTopbar");
+        if (dTop) dTop.classList.remove("is-scrolled");
         void detailView.offsetWidth; // trigger smooth entrance animation
         detailView.classList.add("active");
         window.scrollTo({ top: 0, behavior: "instant" });
@@ -4881,7 +6090,7 @@
         if (!term) return;
         haptic("light");
         if (state.selectedItem) {
-          closeDetail();
+          closeDetail(true);
         }
         state.tab = "catalog";
         state.category = "all";
@@ -5024,7 +6233,7 @@
         setIntroUiVisible(false);
       }
 
-      function closeDetail() {
+      function closeDetail(instant) {
         exitPlayerFullscreen();
         state.playerZoomed = false;
         syncPlayerControlButtons();
@@ -5042,14 +6251,38 @@
         state.selectedItem = null;
         state.detailStageMode = "preview";
         setDetailsExpanded(false);
-        document.getElementById("detailView").classList.remove("active");
-        if (state.tab === "profile") {
-          document.getElementById("catalogView").classList.add("hidden");
-          const pvBack = document.getElementById("profileView");
-          if (pvBack) pvBack.classList.add("active");
-          renderProfileView();
+        const dvClose = document.getElementById("detailView");
+        const finishClose = function () {
+          dvClose.classList.remove("active", "is-closing", "is-player-mode");
+          document.body.classList.remove("in-detail");
+          const dTop = document.getElementById("detailTopbar");
+          if (dTop) dTop.classList.remove("is-scrolled");
+          if (state.tab === "profile") {
+            document.getElementById("catalogView").classList.add("hidden");
+            const lvBack = document.getElementById("libraryView");
+            if (lvBack) lvBack.classList.remove("active");
+            const pvBack = document.getElementById("profileView");
+            if (pvBack) pvBack.classList.add("active");
+            renderProfileView();
+          } else if (state.tab === "library") {
+            document.getElementById("catalogView").classList.add("hidden");
+            const pvBack = document.getElementById("profileView");
+            if (pvBack) pvBack.classList.remove("active");
+            const lvBack = document.getElementById("libraryView");
+            if (lvBack) lvBack.classList.add("active");
+            renderLibraryView();
+          } else {
+            document.getElementById("catalogView").classList.remove("hidden");
+          }
+          renderCatalog();
+        };
+        if (!instant && dvClose && dvClose.classList.contains("active")) {
+          dvClose.classList.add("is-closing");
+          setTimeout(function () {
+            if (!state.selectedItem) finishClose();
+          }, 260);
         } else {
-          document.getElementById("catalogView").classList.remove("hidden");
+          finishClose();
         }
 
         if (!isTelegramEnv && window.history && typeof window.history.replaceState === "function") {
@@ -5066,7 +6299,6 @@
             tg.BackButton.hide();
           } catch (e) {}
         }
-        renderCatalog();
       }
 
       function renderDetail(autoplay) {
@@ -5074,24 +6306,52 @@
         if (!item) return;
 
         const isPlayerMode = state.detailStageMode === "player";
+        const detailViewEl = document.getElementById("detailView");
+        if (detailViewEl) detailViewEl.classList.toggle("is-player-mode", isPlayerMode);
         const previewStage = document.getElementById("posterPreviewStage");
         const playerStage = document.getElementById("playerStage");
         const fallbackBar = document.getElementById("playerFallbackBar");
         const togglePosterBtn = document.getElementById("togglePosterModeBtn");
 
-        previewStage.style.display = isPlayerMode ? "none" : "block";
+        previewStage.style.display = isPlayerMode ? "none" : "flex";
         playerStage.classList.toggle("active", isPlayerMode);
         fallbackBar.classList.toggle("visible", isPlayerMode);
         togglePosterBtn.style.display = isPlayerMode ? "inline-flex" : "none";
 
-        // Ambient backdrop (TMDB w1280 backdrop fallback to poster) + large crisp 2:3 poster
+        // Full-bleed Apple TV hero artwork: vertical poster on portrait phone, widescreen backdrop on desktop
         const previewBg = document.getElementById("posterPreviewBg");
-        const bgUrl = item.backdrop || item.poster;
-        previewBg.style.backgroundImage = bgUrl ? ("url('" + bgUrl.replace(/'/g, "\\'") + "')") : "none";
+        const previewImg = document.getElementById("posterPreviewImg");
+        const preferWide = window.innerWidth >= 720;
+        const heroUrl = preferWide
+          ? (item.backdrop || item.poster)
+          : (item.poster || item.backdrop);
+        const safeHero = heroUrl ? String(heroUrl) : "";
+        previewBg.style.backgroundImage = safeHero ? ("url('" + safeHero.replace(/'/g, "\\'") + "')") : "none";
+        if (previewImg) {
+          previewImg.onerror = function () {
+            const fallbackUrl = preferWide ? (item.poster || "") : (item.backdrop || "");
+            if (fallbackUrl && previewImg.getAttribute("src") !== fallbackUrl) {
+              previewImg.src = fallbackUrl;
+              previewBg.style.backgroundImage = "url('" + fallbackUrl.replace(/'/g, "\\'") + "')";
+            } else {
+              previewImg.style.display = "none";
+            }
+          };
+          if (safeHero) {
+            if (previewImg.getAttribute("src") !== safeHero) {
+              previewImg.src = safeHero;
+            }
+            previewImg.alt = item.title || "";
+            previewImg.style.display = "block";
+          } else {
+            previewImg.removeAttribute("src");
+            previewImg.style.display = "none";
+          }
+        }
         const posterBox = document.getElementById("detailPosterBox");
-        posterBox.innerHTML = "";
-        const posterContent = createPosterNode(item, "poster-box", true);
-        posterBox.appendChild(posterContent);
+        if (posterBox) {
+          posterBox.innerHTML = "";
+        }
 
         document.getElementById("detailTitle").textContent = item.title || "Без названия";
         const origEl = document.getElementById("detailOrigTitle");
@@ -5102,7 +6362,28 @@
           origEl.style.display = "none";
         }
 
-        document.getElementById("detailMeta").textContent = itemMetaLine(item, false);
+        // Apple TV unboxed metadata line: Тип · Жанр · Жанр · Год [18+]
+        const metaEl = document.getElementById("detailMeta");
+        if (metaEl) {
+          metaEl.innerHTML = "";
+          const metaParts = [];
+          if (item.type) metaParts.push(String(item.type));
+          if (Array.isArray(item.genres) && item.genres.length) {
+            item.genres.slice(0, 2).forEach(function (g) {
+              if (g) metaParts.push(String(g));
+            });
+          }
+          if (item.year) metaParts.push(String(item.year));
+          const txtSpan = document.createElement("span");
+          txtSpan.textContent = metaParts.join(" · ") || itemMetaLine(item, false);
+          metaEl.appendChild(txtSpan);
+          if (item.age_rating) {
+            const ageBadge = document.createElement("span");
+            ageBadge.className = "detail-age-badge";
+            ageBadge.textContent = String(item.age_rating);
+            metaEl.appendChild(ageBadge);
+          }
+        }
 
         const trailerBtn = document.getElementById("trailerBtn");
         const trailerBtnWrap = document.getElementById("trailerBtnWrap");
@@ -5159,8 +6440,12 @@
 
         const favBtn = document.getElementById("favToggleBtn");
         const isFav = Boolean(state.favorites[item.bot_id]);
-        favBtn.textContent = isFav ? "В избранном" : "В избранное";
         favBtn.classList.toggle("saved", isFav);
+        favBtn.setAttribute("aria-label", isFav ? "Удалить из избранного" : "Добавить в избранное");
+        favBtn.setAttribute("title", isFav ? "В избранном" : "В избранное");
+        favBtn.innerHTML = isFav
+          ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>'
+          : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
 
         const seasons = Array.isArray(item.seasons) ? item.seasons : [];
         const episodesPanel = document.getElementById("episodesPanel");
@@ -5929,7 +7214,7 @@
           duration: Math.floor(video.duration || 0),
           updatedAt: Date.now(),
         };
-        saveJson(LS_PROGRESS, state.progressMap);
+        saveActiveProgress();
         scheduleLibrarySync();
       }
 
@@ -5945,17 +7230,29 @@
             pathId = filmPathMatch[1];
           }
         }
-        const startParam =
+        const rawStartParam =
           (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ||
           urlParams.get("startapp") ||
+          urlParams.get("qr") ||
           urlParams.get("id") ||
           pathId ||
           "";
-        if (!startParam) {
+        if (!rawStartParam) {
           state.deepLinkHandled = true;
           return;
         }
-        const pLow = String(startParam).trim().toLowerCase();
+        const rawTrimmed = String(rawStartParam).trim();
+        if (/^qr_/i.test(rawTrimmed)) {
+          state.deepLinkHandled = true;
+          openQrConfirmSheet(rawTrimmed.slice(3));
+          return;
+        }
+        if (urlParams.get("qr")) {
+          state.deepLinkHandled = true;
+          openQrConfirmSheet(rawTrimmed);
+          return;
+        }
+        const pLow = rawTrimmed.toLowerCase();
         let normStream = pLow;
         const vMatch = pLow.match(/^v_(bin|forum)_(\d+)$/);
         if (vMatch) {
@@ -6169,12 +7466,20 @@
       }
 
       function activateNavTab(nextTab, fromUser) {
+        if (nextTab === "continue") {
+          state.libraryFilter = "history";
+          nextTab = "library";
+        } else if (nextTab === "favorites") {
+          state.libraryFilter = "favorites";
+          nextTab = "library";
+        }
         const profileViewEl = document.getElementById("profileView");
+        const libraryViewEl = document.getElementById("libraryView");
         const catalogViewEl = document.getElementById("catalogView");
         const prevTab = state.tab;
         const wasDetailOpen = Boolean(state.selectedItem);
         if (wasDetailOpen) {
-          closeDetail();
+          closeDetail(true);
         }
         state.tab = nextTab;
         setActiveNavTab(nextTab, true);
@@ -6183,6 +7488,7 @@
 
         if (nextTab === "profile") {
           catalogViewEl.classList.add("hidden");
+          if (libraryViewEl) libraryViewEl.classList.remove("active");
           if (profileViewEl) {
             profileViewEl.classList.remove("active");
             void profileViewEl.offsetWidth;
@@ -6196,7 +7502,21 @@
           return;
         }
 
+        if (nextTab === "library") {
+          catalogViewEl.classList.add("hidden");
+          if (profileViewEl) profileViewEl.classList.remove("active");
+          if (libraryViewEl) {
+            libraryViewEl.classList.remove("active");
+            void libraryViewEl.offsetWidth;
+            libraryViewEl.classList.add("active");
+          }
+          renderLibraryView();
+          window.scrollTo({ top: 0, behavior: "smooth" });
+          return;
+        }
+
         if (profileViewEl) profileViewEl.classList.remove("active");
+        if (libraryViewEl) libraryViewEl.classList.remove("active");
         catalogViewEl.classList.remove("hidden");
         if (prevTab !== nextTab || fromUser) {
           state.visibleCount = PAGE_SIZE;
@@ -6363,9 +7683,10 @@
           state.favorites[item.bot_id] = true;
           showToast("Добавлено в избранное");
         }
-        saveJson(LS_FAVS, state.favorites);
+        saveActiveFavorites();
         scheduleLibrarySync();
         renderDetail(false);
+        if (state.tab === "library") renderLibraryView();
       });
 
       document.getElementById("playNowBtn").addEventListener("click", function () {
@@ -6668,32 +7989,121 @@
         return { status: resp.status, ok: resp.ok, data: data };
       }
 
+      function loadProfileLocalState(pid) {
+        state.activeProfileId = pid || "adult";
+        try { localStorage.setItem(LS_ACTIVE_PROFILE, state.activeProfileId); } catch (e) {}
+        state.favorites = loadJson(getFavoritesLsKeyFor(state.activeProfileId), {});
+        state.progressMap = loadJson(getProgressLsKeyFor(state.activeProfileId), {});
+
+        const prof = getActiveProfile();
+        if (prof) {
+          const sFavs = Array.isArray(prof.favorites) ? prof.favorites : [];
+          sFavs.forEach(function (id) { if (id && !state.favorites[id]) state.favorites[id] = true; });
+          const sProg = (prof.progress && typeof prof.progress === "object") ? prof.progress : {};
+          Object.keys(sProg).forEach(function (id) {
+            const sv = sProg[id];
+            const lv = state.progressMap[id];
+            if (sv && (!lv || Number(sv.updatedAt || 0) > Number(lv.updatedAt || 0))) {
+              state.progressMap[id] = sv;
+            }
+          });
+          saveActiveFavorites();
+          saveActiveProgress();
+        } else if (state.user) {
+          const uFavs = Array.isArray(state.user.favorites) ? state.user.favorites : [];
+          uFavs.forEach(function (id) { if (id && !state.favorites[id]) state.favorites[id] = true; });
+          const uProg = (state.user.progress && typeof state.user.progress === "object") ? state.user.progress : {};
+          Object.keys(uProg).forEach(function (id) {
+            const sv = uProg[id];
+            const lv = state.progressMap[id];
+            if (sv && (!lv || Number(sv.updatedAt || 0) > Number(lv.updatedAt || 0))) {
+              state.progressMap[id] = sv;
+            }
+          });
+          saveActiveFavorites();
+          saveActiveProgress();
+        }
+
+        state.category = "all";
+        state.visibleCount = PAGE_SIZE;
+        syncTopKidBadge();
+        if (state.selectedItem && !isItemAllowedForProfile(state.selectedItem, prof)) {
+          closeDetail(true);
+        }
+        renderCatalog();
+        if (state.tab === "library") renderLibraryView();
+        if (state.tab === "profile") renderProfileView();
+      }
+
       function applyServerUser(userObj, mergeLocal) {
         state.user = userObj || null;
         if (!state.user) return;
+        if (Array.isArray(state.user.profiles)) {
+          state.childProfiles = state.user.profiles;
+          saveJson(LS_LOCAL_PROFILES, state.childProfiles);
+        }
+        const activeProf = getActiveProfile();
+        if (state.activeProfileId !== "adult" && !activeProf) {
+          state.activeProfileId = "adult";
+          try { localStorage.setItem(LS_ACTIVE_PROFILE, "adult"); } catch (e) {}
+        }
+
+        // Merge adult library always
+        const adultFavKey = getFavoritesLsKeyFor("adult");
+        const adultProgKey = getProgressLsKeyFor("adult");
+        const aFavMap = state.activeProfileId === "adult" ? state.favorites : loadJson(adultFavKey, {});
+        const aProgMap = state.activeProfileId === "adult" ? state.progressMap : loadJson(adultProgKey, {});
         const sFavs = Array.isArray(state.user.favorites) ? state.user.favorites : [];
-        let changedFavs = false;
+        let changedAdultFavs = false;
         sFavs.forEach(function (id) {
-          if (id && !state.favorites[id]) {
-            state.favorites[id] = true;
-            changedFavs = true;
-          }
+          if (id && !aFavMap[id]) { aFavMap[id] = true; changedAdultFavs = true; }
         });
-        if (changedFavs) saveJson(LS_FAVS, state.favorites);
+        if (changedAdultFavs) saveJson(adultFavKey, aFavMap);
 
         const sProg = (state.user.progress && typeof state.user.progress === "object") ? state.user.progress : {};
-        let changedProg = false;
+        let changedAdultProg = false;
         Object.keys(sProg).forEach(function (id) {
           const sv = sProg[id];
-          const lv = state.progressMap[id];
+          const lv = aProgMap[id];
           if (sv && (!lv || Number(sv.updatedAt || 0) > Number(lv.updatedAt || 0))) {
-            state.progressMap[id] = sv;
-            changedProg = true;
+            aProgMap[id] = sv;
+            changedAdultProg = true;
           }
         });
-        if (changedProg) saveJson(LS_PROGRESS, state.progressMap);
+        if (changedAdultProg) saveJson(adultProgKey, aProgMap);
+
+        // Merge active child profile library if currently active
+        if (activeProf) {
+          const cFavs = Array.isArray(activeProf.favorites) ? activeProf.favorites : [];
+          let cFavChanged = false;
+          cFavs.forEach(function (id) {
+            if (id && !state.favorites[id]) { state.favorites[id] = true; cFavChanged = true; }
+          });
+          if (cFavChanged) saveJson(getFavoritesLsKeyFor(activeProf.id), state.favorites);
+          const cProg = (activeProf.progress && typeof activeProf.progress === "object") ? activeProf.progress : {};
+          let cProgChanged = false;
+          Object.keys(cProg).forEach(function (id) {
+            const sv = cProg[id];
+            const lv = state.progressMap[id];
+            if (sv && (!lv || Number(sv.updatedAt || 0) > Number(lv.updatedAt || 0))) {
+              state.progressMap[id] = sv;
+              cProgChanged = true;
+            }
+          });
+          if (cProgChanged) saveJson(getProgressLsKeyFor(activeProf.id), state.progressMap);
+        } else {
+          state.favorites = aFavMap;
+          state.progressMap = aProgMap;
+        }
+
+        syncTopKidBadge();
         if (mergeLocal) {
           syncLibraryWithServer(false);
+        }
+        if (state.pendingQrToken) {
+          const tok = state.pendingQrToken;
+          state.pendingQrToken = "";
+          setTimeout(function () { openQrConfirmSheet(tok); }, 160);
         }
       }
 
@@ -6708,15 +8118,27 @@
       async function syncLibraryWithServer(showMessage) {
         if (!state.user || !state.authConfigured) return;
         const favList = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); });
+        const pid = state.activeProfileId || "adult";
         try {
           const res = await apiAuthRequest("/api/profile/sync", {
             favorites: favList,
             progress: state.progressMap,
+            profile_id: pid,
           });
           if (res.ok && res.data && res.data.user) {
             applyServerUser(res.data.user, false);
             if (state.tab === "profile") renderProfileView();
+            if (state.tab === "library") renderLibraryView();
             if (showMessage) showToast("Библиотека синхронизирована");
+          } else if (res.ok && res.data && res.data.profile) {
+            const p = res.data.profile;
+            if (state.user && Array.isArray(state.user.profiles)) {
+              state.user.profiles = state.user.profiles.map(function (it) { return it.id === p.id ? p : it; });
+            }
+            applyServerUser(state.user, false);
+            if (state.tab === "profile") renderProfileView();
+            if (state.tab === "library") renderLibraryView();
+            if (showMessage) showToast("Детский профиль синхронизирован");
           } else if (showMessage) {
             showToast((res.data && res.data.error) || "Ошибка синхронизации");
           }
@@ -6746,11 +8168,14 @@
               applyServerUser(res.data.user, true);
             } else {
               state.user = null;
+              syncTopKidBadge();
             }
           }
         } catch (e) {
           state.authLoaded = true;
         }
+        renderCatalog();
+        if (state.tab === "library") renderLibraryView();
         if (state.tab === "profile") renderProfileView();
       }
 
@@ -6761,11 +8186,20 @@
         }
       }
 
+      let qrPollTimer = null;
+      let qrCountdownTimer = null;
+
+      function stopQrTimers() {
+        if (qrPollTimer) { clearInterval(qrPollTimer); qrPollTimer = null; }
+        if (qrCountdownTimer) { clearInterval(qrCountdownTimer); qrCountdownTimer = null; }
+      }
+
       function closeAuthSheet() {
         if (resendTimer) {
           clearInterval(resendTimer);
           resendTimer = null;
         }
+        stopQrTimers();
         destroyActiveAuthTurnstile();
         if (authSheetBackdrop) authSheetBackdrop.classList.remove("visible");
         const navEl = document.getElementById("bottomNav");
@@ -6781,6 +8215,7 @@
           clearInterval(resendTimer);
           resendTimer = null;
         }
+        stopQrTimers();
         destroyActiveAuthTurnstile();
         authSheetTitle.textContent = titleText;
         authSheetBody.innerHTML = "";
@@ -7194,6 +8629,1067 @@
         }
       }
 
+      // ------------------------------------------------------------------
+      // Pure-JS ISO/IEC 18004 QR SVG Encoder (Versions 1..10, EC Level M)
+      // ------------------------------------------------------------------
+      const QR_GF_EXP = new Uint8Array(512);
+      const QR_GF_LOG = new Uint8Array(256);
+      (function initQrGalois() {
+        let x = 1;
+        for (let i = 0; i < 255; i++) {
+          QR_GF_EXP[i] = x;
+          QR_GF_LOG[x] = i;
+          x <<= 1;
+          if (x & 0x100) x ^= 0x11d;
+        }
+        for (let i = 255; i < 512; i++) QR_GF_EXP[i] = QR_GF_EXP[i - 255];
+      })();
+
+      function qrGfMul(a, b) {
+        if (a === 0 || b === 0) return 0;
+        return QR_GF_EXP[QR_GF_LOG[a] + QR_GF_LOG[b]];
+      }
+
+      function qrRsGenerator(ecLen) {
+        let g = [1];
+        for (let i = 0; i < ecLen; i++) {
+          const next = new Array(g.length + 1).fill(0);
+          const root = QR_GF_EXP[i];
+          for (let j = 0; j < g.length; j++) {
+            next[j] ^= g[j];
+            next[j + 1] ^= qrGfMul(g[j], root);
+          }
+          g = next;
+        }
+        return g;
+      }
+
+      function qrRsEncode(dataBytes, ecLen) {
+        const gen = qrRsGenerator(ecLen);
+        const res = new Uint8Array(dataBytes.length + ecLen);
+        res.set(dataBytes);
+        for (let i = 0; i < dataBytes.length; i++) {
+          const factor = res[i];
+          if (factor !== 0) {
+            for (let j = 0; j < gen.length; j++) {
+              res[i + j] ^= qrGfMul(gen[j], factor);
+            }
+          }
+        }
+        return Array.from(res.slice(dataBytes.length));
+      }
+
+      const QR_M_SPECS = [
+        null,
+        { v: 1, size: 21, data: 16, ec: 10, blocks: [16], align: [] },
+        { v: 2, size: 25, data: 28, ec: 16, blocks: [28], align: [6, 18] },
+        { v: 3, size: 29, data: 44, ec: 26, blocks: [44], align: [6, 22] },
+        { v: 4, size: 33, data: 64, ec: 18, blocks: [32, 32], align: [6, 26] },
+        { v: 5, size: 37, data: 86, ec: 24, blocks: [43, 43], align: [6, 30] },
+        { v: 6, size: 41, data: 108, ec: 16, blocks: [27, 27, 27, 27], align: [6, 34] },
+        { v: 7, size: 45, data: 124, ec: 18, blocks: [31, 31, 31, 31], align: [6, 22, 38] },
+        { v: 8, size: 49, data: 154, ec: 22, blocks: [38, 38, 39, 39], align: [6, 24, 42] },
+        { v: 9, size: 53, data: 182, ec: 22, blocks: [36, 36, 36, 37, 37], align: [6, 26, 46] },
+        { v: 10, size: 57, data: 216, ec: 26, blocks: [43, 43, 43, 43, 44], align: [6, 28, 50] },
+      ];
+
+      function qrBchDigit(data) {
+        let d = 0;
+        while (data !== 0) { d++; data >>>= 1; }
+        return d;
+      }
+
+      function qrBchCode(val, poly) {
+        let v = val << (qrBchDigit(poly) - 1);
+        const polyBits = qrBchDigit(poly);
+        while (qrBchDigit(v) >= polyBits) {
+          v ^= poly << (qrBchDigit(v) - polyBits);
+        }
+        return v;
+      }
+
+      function encodeQrMatrix(text) {
+        const bytes = typeof TextEncoder !== "undefined"
+          ? Array.from(new TextEncoder().encode(String(text || "")))
+          : Array.from(String(text || "")).map(function (ch) { return ch.charCodeAt(0) & 0xff; });
+
+        let spec = null;
+        for (let v = 1; v < QR_M_SPECS.length; v++) {
+          const s = QR_M_SPECS[v];
+          const lenBits = v >= 10 ? 16 : 8;
+          const reqBits = 4 + lenBits + bytes.length * 8;
+          if (reqBits <= s.data * 8) { spec = s; break; }
+        }
+        if (!spec) spec = QR_M_SPECS[QR_M_SPECS.length - 1];
+
+        const bitBuf = [];
+        function pushBits(val, len) {
+          for (let i = len - 1; i >= 0; i--) bitBuf.push((val >>> i) & 1);
+        }
+        pushBits(0b0100, 4);
+        pushBits(bytes.length, spec.v >= 10 ? 16 : 8);
+        for (let i = 0; i < bytes.length; i++) pushBits(bytes[i], 8);
+
+        const maxDataBits = spec.data * 8;
+        const term = Math.min(4, maxDataBits - bitBuf.length);
+        for (let i = 0; i < term; i++) bitBuf.push(0);
+        while (bitBuf.length % 8 !== 0) bitBuf.push(0);
+
+        const dataCW = [];
+        for (let i = 0; i < bitBuf.length; i += 8) {
+          let b = 0;
+          for (let k = 0; k < 8; k++) b = (b << 1) | bitBuf[i + k];
+          dataCW.push(b);
+        }
+        let padToggle = 0;
+        while (dataCW.length < spec.data) {
+          dataCW.push(padToggle === 0 ? 0xec : 0x11);
+          padToggle ^= 1;
+        }
+
+        const dataBlocks = [];
+        const ecBlocks = [];
+        let offset = 0;
+        for (let b = 0; b < spec.blocks.length; b++) {
+          const bLen = spec.blocks[b];
+          const slice = dataCW.slice(offset, offset + bLen);
+          offset += bLen;
+          dataBlocks.push(slice);
+          ecBlocks.push(qrRsEncode(slice, spec.ec));
+        }
+
+        const interleaved = [];
+        const maxD = Math.max.apply(null, spec.blocks);
+        for (let i = 0; i < maxD; i++) {
+          for (let b = 0; b < dataBlocks.length; b++) {
+            if (i < dataBlocks[b].length) interleaved.push(dataBlocks[b][i]);
+          }
+        }
+        for (let i = 0; i < spec.ec; i++) {
+          for (let b = 0; b < ecBlocks.length; b++) {
+            interleaved.push(ecBlocks[b][i]);
+          }
+        }
+
+        const n = spec.size;
+        function buildBaseMatrix() {
+          const m = Array.from({ length: n }, function () { return new Int8Array(n).fill(-1); });
+          const isFn = Array.from({ length: n }, function () { return new Uint8Array(n); });
+          function setFn(r, c, v) {
+            if (r < 0 || r >= n || c < 0 || c >= n) return;
+            m[r][c] = v ? 1 : 0;
+            isFn[r][c] = 1;
+          }
+          function placeFinder(r0, c0) {
+            for (let dr = -1; dr <= 7; dr++) {
+              for (let dc = -1; dc <= 7; dc++) {
+                const rr = r0 + dr;
+                const cc = c0 + dc;
+                if (rr < 0 || rr >= n || cc < 0 || cc >= n) continue;
+                const inOuter = (dr === 0 || dr === 6 || dc === 0 || dc === 6) && dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+                const inInner = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+                setFn(rr, cc, inOuter || inInner);
+              }
+            }
+          }
+          placeFinder(0, 0);
+          placeFinder(0, n - 7);
+          placeFinder(n - 7, 0);
+
+          const pos = spec.align;
+          for (let i = 0; i < pos.length; i++) {
+            for (let j = 0; j < pos.length; j++) {
+              const ar = pos[i];
+              const ac = pos[j];
+              if (isFn[ar][ac]) continue;
+              for (let dr = -2; dr <= 2; dr++) {
+                for (let dc = -2; dc <= 2; dc++) {
+                  const dark = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0);
+                  setFn(ar + dr, ac + dc, dark);
+                }
+              }
+            }
+          }
+
+          for (let i = 8; i < n - 8; i++) {
+            if (!isFn[6][i]) setFn(6, i, i % 2 === 0);
+            if (!isFn[i][6]) setFn(i, 6, i % 2 === 0);
+          }
+
+          setFn(n - 8, 8, 1);
+
+          // Reserve Format Info slots
+          for (let i = 0; i < 9; i++) {
+            if (!isFn[8][i]) setFn(8, i, 0);
+            if (!isFn[i][8]) setFn(i, 8, 0);
+          }
+          for (let i = n - 8; i < n; i++) setFn(8, i, 0);
+          for (let i = n - 7; i < n; i++) setFn(i, 8, 0);
+
+          if (spec.v >= 7) {
+            const vBits = (spec.v << 12) | qrBchCode(spec.v, 0x1f25);
+            for (let i = 0; i < 18; i++) {
+              const bit = (vBits >>> i) & 1;
+              const a = Math.floor(i / 3);
+              const b = (i % 3) + n - 11;
+              setFn(a, b, bit);
+              setFn(b, a, bit);
+            }
+          }
+          return { m: m, isFn: isFn };
+        }
+
+        const base = buildBaseMatrix();
+        let bitIdx = 0;
+        const totalBits = interleaved.length * 8;
+        let up = true;
+        for (let col = n - 1; col >= 1; col -= 2) {
+          if (col === 6) col--;
+          for (let step = 0; step < n; step++) {
+            const row = up ? (n - 1 - step) : step;
+            for (let k = 0; k < 2; k++) {
+              const c = col - k;
+              if (base.isFn[row][c]) continue;
+              let bit = 0;
+              if (bitIdx < totalBits) {
+                bit = (interleaved[bitIdx >>> 3] >>> (7 - (bitIdx & 7))) & 1;
+                bitIdx++;
+              }
+              base.m[row][c] = bit;
+            }
+          }
+          up = !up;
+        }
+
+        function maskBit(maskId, r, c) {
+          switch (maskId) {
+            case 0: return ((r + c) % 2) === 0;
+            case 1: return (r % 2) === 0;
+            case 2: return (c % 3) === 0;
+            case 3: return ((r + c) % 3) === 0;
+            case 4: return ((Math.floor(r / 2) + Math.floor(c / 3)) % 2) === 0;
+            case 5: return ((r * c) % 2 + (r * c) % 3) === 0;
+            case 6: return ((((r * c) % 2) + ((r * c) % 3)) % 2) === 0;
+            default: return ((((r + c) % 2) + ((r * c) % 3)) % 2) === 0;
+          }
+        }
+
+        function applyFormatInfo(mat, maskId) {
+          // EC Level M = 00
+          const fmtData = (0b00 << 3) | maskId;
+          const fmtBits = ((fmtData << 10) | qrBchCode(fmtData, 0x537)) ^ 0x5412;
+          for (let i = 0; i < 15; i++) {
+            const mod = (fmtBits >>> i) & 1;
+            if (i < 6) mat[i][8] = mod;
+            else if (i < 8) mat[i + 1][8] = mod;
+            else mat[n - 15 + i][8] = mod;
+
+            if (i < 8) mat[8][n - i - 1] = mod;
+            else if (i < 9) mat[8][15 - i] = mod;
+            else mat[8][15 - i - 1] = mod;
+          }
+        }
+
+        function scorePenalty(mat) {
+          let pen = 0;
+          for (let r = 0; r < n; r++) {
+            let run = 1;
+            for (let c = 1; c < n; c++) {
+              if (mat[r][c] === mat[r][c - 1]) run++;
+              else { if (run >= 5) pen += run - 2; run = 1; }
+            }
+            if (run >= 5) pen += run - 2;
+          }
+          for (let c = 0; c < n; c++) {
+            let run = 1;
+            for (let r = 1; r < n; r++) {
+              if (mat[r][c] === mat[r - 1][c]) run++;
+              else { if (run >= 5) pen += run - 2; run = 1; }
+            }
+            if (run >= 5) pen += run - 2;
+          }
+          for (let r = 0; r < n - 1; r++) {
+            for (let c = 0; c < n - 1; c++) {
+              const v = mat[r][c];
+              if (v === mat[r][c + 1] && v === mat[r + 1][c] && v === mat[r + 1][c + 1]) pen += 3;
+            }
+          }
+          let dark = 0;
+          for (let r = 0; r < n; r++) {
+            for (let c = 0; c < n; c++) {
+              if (mat[r][c]) dark++;
+            }
+          }
+          pen += Math.floor(Math.abs(dark * 100 / (n * n) - 50) / 5) * 10;
+          return pen;
+        }
+
+        let bestMat = null;
+        let bestPen = Infinity;
+        for (let maskId = 0; maskId < 8; maskId++) {
+          const cand = base.m.map(function (row, r) {
+            const copy = new Int8Array(row);
+            for (let c = 0; c < n; c++) {
+              if (!base.isFn[r][c] && maskBit(maskId, r, c)) copy[c] ^= 1;
+            }
+            return copy;
+          });
+          applyFormatInfo(cand, maskId);
+          const pen = scorePenalty(cand);
+          if (pen < bestPen) { bestPen = pen; bestMat = cand; }
+        }
+        return bestMat;
+      }
+
+      function generateQrSvg(text) {
+        const mat = encodeQrMatrix(text);
+        const n = mat.length;
+        const quiet = 2;
+        const total = n + quiet * 2;
+        let paths = "";
+        for (let r = 0; r < n; r++) {
+          for (let c = 0; c < n; c++) {
+            if (mat[r][c]) {
+              paths += '<rect x="' + (c + quiet) + '" y="' + (r + quiet) + '" width="1" height="1" rx="0.16"/>';
+            }
+          }
+        }
+        return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + total + " " + total + '" width="220" height="220" shape-rendering="geometricPrecision" role="img" aria-label="QR код входа">' +
+          '<rect width="' + total + '" height="' + total + '" fill="#ffffff" rx="2"/>' +
+          '<g fill="#0b0c10">' + paths + "</g></svg>";
+      }
+
+      // ------------------------------------------------------------------
+      // QR Login & Phone Confirmation Sheets
+      // ------------------------------------------------------------------
+      function formatQrTimer(sec) {
+        const s = Math.max(0, Math.floor(sec));
+        const m = Math.floor(s / 60);
+        const rem = s % 60;
+        return String(m).padStart(2, "0") + ":" + String(rem).padStart(2, "0");
+      }
+
+      async function openQrAuthSheet() {
+        openAuthSheet("Вход по QR-коду (для TV)");
+
+        const desc = document.createElement("p");
+        desc.className = "auth-sheet-desc";
+        desc.textContent = "Идеально для телевизора и Smart TV, чтобы не набирать почту и пароли с пульта: наведите камеру телефона или откройте в Telegram — вход произойдёт мгновенно.";
+
+        const qrCard = document.createElement("div");
+        qrCard.className = "qr-card";
+
+        const svgFrame = document.createElement("div");
+        svgFrame.className = "qr-svg-frame";
+        svgFrame.innerHTML = '<div style="width:220px;height:220px;display:grid;place-items:center;color:#555;font-size:13px;font-weight:600;">Генерация QR...</div>';
+
+        const statusPill = document.createElement("div");
+        statusPill.className = "qr-status-pill";
+        statusPill.innerHTML = '<span class="qr-pulse-dot"></span><span>Ожидание сканирования</span>';
+
+        const metaRow = document.createElement("div");
+        metaRow.className = "qr-meta-row";
+        const devEl = document.createElement("span");
+        devEl.textContent = "Устройство: ТВ / Браузер";
+        const timerEl = document.createElement("span");
+        timerEl.textContent = "05:00";
+        metaRow.appendChild(devEl);
+        metaRow.appendChild(timerEl);
+
+        qrCard.appendChild(svgFrame);
+        qrCard.appendChild(statusPill);
+        qrCard.appendChild(metaRow);
+
+        const errEl = document.createElement("div");
+        errEl.className = "auth-error";
+
+        const refreshBtn = document.createElement("button");
+        refreshBtn.type = "button";
+        refreshBtn.className = "auth-secondary-btn";
+        refreshBtn.textContent = "Обновить QR-код";
+        refreshBtn.addEventListener("click", function () {
+          haptic("light");
+          openQrAuthSheet();
+        });
+
+        authSheetBody.appendChild(desc);
+        authSheetBody.appendChild(qrCard);
+        authSheetBody.appendChild(errEl);
+        authSheetBody.appendChild(refreshBtn);
+
+        try {
+          const res = await apiAuthRequest("/api/auth/qr/create", {});
+          if (!authSheetBackdrop.classList.contains("visible")) return;
+          if (!res.ok || !res.data || !res.data.qr_token) {
+            errEl.textContent = (res.data && res.data.error) || "Не удалось создать QR-код";
+            statusPill.innerHTML = "<span>Ошибка создания QR</span>";
+            return;
+          }
+          const qrToken = res.data.qr_token;
+          const claimSecret = res.data.claim_secret;
+          let leftSec = Number(res.data.expires_in || 300);
+          if (res.data.device_label) devEl.textContent = res.data.device_label;
+          timerEl.textContent = formatQrTimer(leftSec);
+
+          const botName = (state.botUsername || "").replace(/^@/, "").trim();
+          const qrTargetUrl = botName
+            ? ("https://t.me/" + encodeURIComponent(botName) + "?start=qr_" + encodeURIComponent(qrToken))
+            : (window.location.origin + "/?qr=" + encodeURIComponent(qrToken));
+
+          svgFrame.innerHTML = generateQrSvg(qrTargetUrl);
+
+          const browserAltLink = window.location.origin + "/?qr=" + encodeURIComponent(qrToken);
+          const altHint = document.createElement("button");
+          altHint.type = "button";
+          altHint.className = "auth-text-btn";
+          altHint.textContent = "Скопировать ссылку подтверждения";
+          altHint.addEventListener("click", function () {
+            copyText(browserAltLink, "Ссылка");
+          });
+          authSheetBody.appendChild(altHint);
+
+          stopQrTimers();
+          qrCountdownTimer = setInterval(function () {
+            leftSec -= 1;
+            if (leftSec <= 0) {
+              timerEl.textContent = "00:00";
+              stopQrTimers();
+              statusPill.innerHTML = "<span>Срок QR-кода истёк</span>";
+              refreshBtn.className = "auth-primary-btn";
+            } else {
+              timerEl.textContent = formatQrTimer(leftSec);
+            }
+          }, 1000);
+
+          qrPollTimer = setInterval(async function () {
+            if (!authSheetBackdrop.classList.contains("visible")) {
+              stopQrTimers();
+              return;
+            }
+            try {
+              const pRes = await apiAuthRequest(
+                "/api/auth/qr/status?token=" + encodeURIComponent(qrToken) + "&secret=" + encodeURIComponent(claimSecret),
+                undefined,
+                "GET"
+              );
+              if (!pRes.ok || !pRes.data) return;
+              const st = pRes.data.status;
+              if (st === "approved" && pRes.data.user) {
+                stopQrTimers();
+                applyServerUser(pRes.data.user, true);
+                closeAuthSheet();
+                renderProfileView();
+                haptic("medium");
+                showToast("Вход по QR-коду выполнен");
+              } else if (st === "denied") {
+                stopQrTimers();
+                statusPill.innerHTML = "<span>Вход отклонён с телефона</span>";
+                refreshBtn.className = "auth-primary-btn";
+              } else if (st === "expired" || st === "consumed") {
+                stopQrTimers();
+                statusPill.innerHTML = "<span>QR-код устарел</span>";
+                refreshBtn.className = "auth-primary-btn";
+              }
+            } catch (e) {}
+          }, 2000);
+        } catch (e) {
+          errEl.textContent = "Ошибка соединения с сервером";
+        }
+      }
+
+      async function openQrConfirmSheet(qrToken) {
+        const cleanTok = String(qrToken || "").trim();
+        if (!cleanTok) return;
+        openAuthSheet("Подтверждение входа");
+
+        const desc = document.createElement("p");
+        desc.className = "auth-sheet-desc";
+        desc.textContent = "Проверяем QR-запрос...";
+
+        const errEl = document.createElement("div");
+        errEl.className = "auth-error";
+
+        authSheetBody.appendChild(desc);
+        authSheetBody.appendChild(errEl);
+
+        let info = null;
+        try {
+          const iRes = await apiAuthRequest("/api/auth/qr/info?token=" + encodeURIComponent(cleanTok), undefined, "GET");
+          if (iRes.ok && iRes.data) info = iRes.data;
+          else errEl.textContent = (iRes.data && iRes.data.error) || "QR-код не найден или истёк";
+        } catch (e) {
+          errEl.textContent = "Ошибка соединения с сервером";
+        }
+        if (!info || !authSheetBackdrop.classList.contains("visible")) return;
+
+        if (info.expired || info.status !== "pending") {
+          desc.textContent = "Этот QR-код уже использован или истёк. Запросите новый код на экране телевизора или ПК.";
+          const okBtn = document.createElement("button");
+          okBtn.type = "button";
+          okBtn.className = "auth-secondary-btn";
+          okBtn.textContent = "Закрыть";
+          okBtn.addEventListener("click", closeAuthSheet);
+          authSheetBody.appendChild(okBtn);
+          return;
+        }
+
+        const devName = info.device_label || "Новое устройство";
+        desc.textContent = "Запрос на вход в ваш аккаунт Kino+ с устройства: «" + devName + "».";
+
+        const canApproveNow = Boolean(state.user || (isTelegramEnv && tg && tg.initData));
+        if (!canApproveNow) {
+          const note = document.createElement("div");
+          note.className = "auth-steps-pill";
+          note.innerHTML = "<div>Войдите в свой аккаунт на этом телефоне — после входа подтверждение откроется автоматически.</div>";
+          authSheetBody.appendChild(note);
+
+          const emBtn = document.createElement("button");
+          emBtn.type = "button";
+          emBtn.className = "auth-primary-btn";
+          emBtn.textContent = "Войти по Email и подтвердить";
+          emBtn.addEventListener("click", function () {
+            state.pendingQrToken = cleanTok;
+            openEmailAuthSheet("login");
+          });
+          authSheetBody.appendChild(emBtn);
+
+          const tgBtn = document.createElement("button");
+          tgBtn.type = "button";
+          tgBtn.className = "auth-secondary-btn tg-btn";
+          tgBtn.textContent = "Открыть в Telegram боте";
+          tgBtn.addEventListener("click", function () {
+            const link = getBotDeepLink("qr_" + cleanTok);
+            if (link) openUrlExternally(link);
+            else {
+              state.pendingQrToken = cleanTok;
+              openTelegramAuthSheet("login");
+            }
+          });
+          authSheetBody.appendChild(tgBtn);
+          return;
+        }
+
+        const approveBtn = document.createElement("button");
+        approveBtn.type = "button";
+        approveBtn.className = "auth-primary-btn";
+        approveBtn.textContent = "Подтвердить вход";
+
+        const denyBtn = document.createElement("button");
+        denyBtn.type = "button";
+        denyBtn.className = "auth-secondary-btn danger-btn";
+        denyBtn.textContent = "Отклонить";
+
+        async function sendQrDecision(approveVal) {
+          approveBtn.disabled = true;
+          denyBtn.disabled = true;
+          errEl.textContent = "";
+          try {
+            const res = await apiAuthRequest("/api/auth/qr/confirm", {
+              token: cleanTok,
+              approve: approveVal,
+              init_data: (tg && tg.initData) || "",
+            });
+            if (res.ok) {
+              haptic("medium");
+              closeAuthSheet();
+              showToast(approveVal ? ("Вход подтверждён для «" + devName + "»") : "Запрос входа отклонён");
+            } else {
+              errEl.textContent = (res.data && res.data.error) || "Не удалось подтвердить";
+              approveBtn.disabled = false;
+              denyBtn.disabled = false;
+            }
+          } catch (e) {
+            errEl.textContent = "Ошибка соединения";
+            approveBtn.disabled = false;
+            denyBtn.disabled = false;
+          }
+        }
+
+        approveBtn.addEventListener("click", function () { sendQrDecision(true); });
+        denyBtn.addEventListener("click", function () { sendQrDecision(false); });
+        authSheetBody.appendChild(approveBtn);
+        authSheetBody.appendChild(denyBtn);
+      }
+
+      // ------------------------------------------------------------------
+      // Child Profiles, Profile Switcher & Parent PIN Sheets
+      // ------------------------------------------------------------------
+      function isKidModeActive() {
+        const p = getActiveProfile();
+        return Boolean(p && p.is_kid);
+      }
+
+      function openPinVerifySheet(opts) {
+        if (!state.user || !state.user.has_pin) {
+          if (opts && typeof opts.onVerified === "function") opts.onVerified("");
+          return;
+        }
+        openAuthSheet((opts && opts.title) || "PIN-код родителя");
+
+        const desc = document.createElement("p");
+        desc.className = "auth-sheet-desc";
+        desc.textContent = (opts && opts.subtitle) || "Введите 4-значный PIN-код родителя для доступа.";
+
+        const pinInput = document.createElement("input");
+        pinInput.type = "password";
+        pinInput.className = "auth-input otp";
+        pinInput.placeholder = "••••";
+        pinInput.inputMode = "numeric";
+        pinInput.maxLength = 4;
+
+        const errEl = document.createElement("div");
+        errEl.className = "auth-error";
+
+        const confirmBtn = document.createElement("button");
+        confirmBtn.type = "button";
+        confirmBtn.className = "auth-primary-btn";
+        confirmBtn.textContent = (opts && opts.confirmLabel) || "Подтвердить";
+
+        async function verifyPin() {
+          const pinVal = pinInput.value.replace(/\D+/g, "").slice(0, 4);
+          pinInput.value = pinVal;
+          if (pinVal.length !== 4) {
+            errEl.textContent = "Введите 4 цифры";
+            return;
+          }
+          confirmBtn.disabled = true;
+          errEl.textContent = "";
+          try {
+            const res = await apiAuthRequest("/api/profile/pin", { action: "verify", pin: pinVal });
+            if (res.ok) {
+              haptic("medium");
+              if (opts && typeof opts.onVerified === "function") opts.onVerified(pinVal);
+            } else {
+              errEl.textContent = (res.data && res.data.error) || "Неверный PIN-код";
+              pinInput.value = "";
+            }
+          } catch (e) {
+            errEl.textContent = "Ошибка соединения";
+          } finally {
+            confirmBtn.disabled = false;
+          }
+        }
+
+        pinInput.addEventListener("input", function () {
+          pinInput.value = pinInput.value.replace(/\D+/g, "").slice(0, 4);
+          if (pinInput.value.length === 4) verifyPin();
+        });
+        confirmBtn.addEventListener("click", verifyPin);
+
+        authSheetBody.appendChild(desc);
+        authSheetBody.appendChild(pinInput);
+        authSheetBody.appendChild(errEl);
+        authSheetBody.appendChild(confirmBtn);
+        setTimeout(function () { try { pinInput.focus(); } catch (e) {} }, 120);
+      }
+
+      function requireParentPin(opts) {
+        if (!state.user || !state.user.has_pin) {
+          if (opts && typeof opts.onVerified === "function") opts.onVerified("");
+          return;
+        }
+        openPinVerifySheet(opts);
+      }
+
+      function openParentPinSheet() {
+        if (!state.user) return;
+        const hasPin = Boolean(state.user.has_pin);
+        openAuthSheet(hasPin ? "PIN-код родителя" : "Создать PIN-код родителя");
+
+        const desc = document.createElement("p");
+        desc.className = "auth-sheet-desc";
+        desc.textContent = hasPin
+          ? "PIN-код защищает выход из детского режима и редактирование детских профилей."
+          : "Задайте 4-значный PIN-код, чтобы ребёнок не мог переключиться во взрослый профиль.";
+
+        const curPinInput = document.createElement("input");
+        curPinInput.type = "password";
+        curPinInput.className = "auth-input otp";
+        curPinInput.placeholder = "Текущий PIN";
+        curPinInput.inputMode = "numeric";
+        curPinInput.maxLength = 4;
+
+        const newPinInput = document.createElement("input");
+        newPinInput.type = "password";
+        newPinInput.className = "auth-input otp";
+        newPinInput.placeholder = hasPin ? "Новый PIN (4 цифры)" : "Придумайте 4 цифры";
+        newPinInput.inputMode = "numeric";
+        newPinInput.maxLength = 4;
+
+        const errEl = document.createElement("div");
+        errEl.className = "auth-error";
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "auth-primary-btn";
+        saveBtn.textContent = hasPin ? "Обновить PIN-код" : "Включить PIN-код";
+
+        [curPinInput, newPinInput].forEach(function (inp) {
+          inp.addEventListener("input", function () {
+            inp.value = inp.value.replace(/\D+/g, "").slice(0, 4);
+          });
+        });
+
+        saveBtn.addEventListener("click", async function () {
+          const newPin = newPinInput.value.replace(/\D+/g, "").slice(0, 4);
+          const curPin = curPinInput.value.replace(/\D+/g, "").slice(0, 4);
+          if (hasPin && curPin.length !== 4) {
+            errEl.textContent = "Введите текущий 4-значный PIN";
+            return;
+          }
+          if (newPin.length !== 4) {
+            errEl.textContent = "Новый PIN должен содержать 4 цифры";
+            return;
+          }
+          saveBtn.disabled = true;
+          errEl.textContent = "";
+          try {
+            const res = await apiAuthRequest("/api/profile/pin", {
+              action: "set",
+              pin: newPin,
+              current_pin: curPin,
+            });
+            if (res.ok && res.data && res.data.user) {
+              applyServerUser(res.data.user, false);
+              closeAuthSheet();
+              renderProfileView();
+              showToast("PIN-код родителя сохранён");
+            } else {
+              errEl.textContent = (res.data && res.data.error) || "Не удалось сохранить PIN";
+            }
+          } catch (e) {
+            errEl.textContent = "Ошибка соединения";
+          } finally {
+            saveBtn.disabled = false;
+          }
+        });
+
+        authSheetBody.appendChild(desc);
+        if (hasPin) authSheetBody.appendChild(curPinInput);
+        authSheetBody.appendChild(newPinInput);
+        authSheetBody.appendChild(errEl);
+        authSheetBody.appendChild(saveBtn);
+
+        if (hasPin) {
+          const removeBtn = document.createElement("button");
+          removeBtn.type = "button";
+          removeBtn.className = "auth-secondary-btn danger-btn";
+          removeBtn.textContent = "Отключить PIN-код";
+          removeBtn.addEventListener("click", async function () {
+            const curPin = curPinInput.value.replace(/\D+/g, "").slice(0, 4);
+            if (curPin.length !== 4) {
+              errEl.textContent = "Введите текущий PIN-код выше для отключения";
+              return;
+            }
+            removeBtn.disabled = true;
+            errEl.textContent = "";
+            try {
+              const res = await apiAuthRequest("/api/profile/pin", {
+                action: "remove",
+                current_pin: curPin,
+              });
+              if (res.ok && res.data && res.data.user) {
+                applyServerUser(res.data.user, false);
+                closeAuthSheet();
+                renderProfileView();
+                showToast("PIN-код отключён");
+              } else {
+                errEl.textContent = (res.data && res.data.error) || "Не удалось отключить PIN";
+              }
+            } catch (e) {
+              errEl.textContent = "Ошибка соединения";
+            } finally {
+              removeBtn.disabled = false;
+            }
+          });
+          authSheetBody.appendChild(removeBtn);
+        }
+        setTimeout(function () { try { (hasPin ? curPinInput : newPinInput).focus(); } catch (e) {} }, 120);
+      }
+
+      function openChildProfileEditor(existingProfile, verifiedPin) {
+        if (!state.user) return;
+        const isEdit = Boolean(existingProfile && existingProfile.id);
+        if (state.user.has_pin && verifiedPin === undefined) {
+          openPinVerifySheet({
+            title: isEdit ? "Редактировать профиль" : "Создать детский профиль",
+            subtitle: "Введите PIN-код родителя, чтобы изменить настройки.",
+            onVerified: function (pinCode) {
+              openChildProfileEditor(existingProfile, pinCode);
+            },
+          });
+          return;
+        }
+
+        openAuthSheet(isEdit ? ("Профиль: " + existingProfile.name) : "Новый профиль ребёнка");
+
+        const nameInput = document.createElement("input");
+        nameInput.type = "text";
+        nameInput.className = "auth-input";
+        nameInput.maxLength = 24;
+        nameInput.placeholder = "Имя ребёнка (например, Аня)";
+        nameInput.value = isEdit ? (existingProfile.name || "") : "";
+
+        const ageLbl = document.createElement("div");
+        ageLbl.className = "settings-group-label";
+        ageLbl.style.margin = "2px 0 4px";
+        ageLbl.textContent = "Возрастное ограничение";
+
+        let selectedAge = isEdit ? Number(existingProfile.age_limit) : 6;
+        if (selectedAge !== 0 && selectedAge !== 6 && selectedAge !== 12) selectedAge = 6;
+        const ageRow = document.createElement("div");
+        ageRow.className = "age-seg-row";
+        [
+          { val: 0, label: "0+ Малыши" },
+          { val: 6, label: "6+ Дети" },
+          { val: 12, label: "12+ Подростки" },
+        ].forEach(function (opt) {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "age-seg-btn" + (selectedAge === opt.val ? " active" : "");
+          b.textContent = opt.label;
+          b.addEventListener("click", function () {
+            selectedAge = opt.val;
+            Array.prototype.forEach.call(ageRow.children, function (c) { c.classList.remove("active"); });
+            b.classList.add("active");
+            haptic("light");
+          });
+          ageRow.appendChild(b);
+        });
+
+        const colorLbl = document.createElement("div");
+        colorLbl.className = "settings-group-label";
+        colorLbl.style.margin = "2px 0 4px";
+        colorLbl.textContent = "Цвет профиля";
+
+        let selectedColor = (isEdit && existingProfile.avatar_color) ? existingProfile.avatar_color : KID_AVATAR_COLORS[0];
+        const colorRow = document.createElement("div");
+        colorRow.className = "color-swatch-row";
+        KID_AVATAR_COLORS.forEach(function (hex) {
+          const sw = document.createElement("button");
+          sw.type = "button";
+          sw.className = "color-swatch-btn" + (selectedColor.toLowerCase() === hex.toLowerCase() ? " active" : "");
+          sw.style.background = hex;
+          sw.setAttribute("aria-label", "Цвет " + hex);
+          sw.addEventListener("click", function () {
+            selectedColor = hex;
+            Array.prototype.forEach.call(colorRow.children, function (c) { c.classList.remove("active"); });
+            sw.classList.add("active");
+            haptic("light");
+          });
+          colorRow.appendChild(sw);
+        });
+
+        const errEl = document.createElement("div");
+        errEl.className = "auth-error";
+
+        const saveBtn = document.createElement("button");
+        saveBtn.type = "button";
+        saveBtn.className = "auth-primary-btn";
+        saveBtn.textContent = isEdit ? "Сохранить изменения" : "Создать и включить";
+
+        saveBtn.addEventListener("click", async function () {
+          const nameVal = nameInput.value.trim();
+          if (!nameVal) {
+            errEl.textContent = "Введите имя профиля";
+            return;
+          }
+          saveBtn.disabled = true;
+          errEl.textContent = "";
+          try {
+            const payload = {
+              id: isEdit ? existingProfile.id : undefined,
+              name: nameVal,
+              age_limit: selectedAge,
+              avatar_color: selectedColor,
+              pin: verifiedPin || "",
+            };
+            const res = await apiAuthRequest("/api/profiles/save", payload);
+            if (res.ok && res.data) {
+              if (Array.isArray(res.data.profiles)) {
+                state.user.profiles = res.data.profiles;
+                state.childProfiles = res.data.profiles;
+                saveJson(LS_LOCAL_PROFILES, state.childProfiles);
+              }
+              const targetProf = res.data.profile;
+              closeAuthSheet();
+              if (!isEdit && targetProf && targetProf.id) {
+                loadProfileLocalState(targetProf.id);
+                showToast("Включён детский режим: " + targetProf.name);
+              } else {
+                loadProfileLocalState(state.activeProfileId);
+                showToast("Профиль обновлён");
+              }
+            } else {
+              errEl.textContent = (res.data && res.data.error) || "Не удалось сохранить профиль";
+            }
+          } catch (e) {
+            errEl.textContent = "Ошибка соединения";
+          } finally {
+            saveBtn.disabled = false;
+          }
+        });
+
+        authSheetBody.appendChild(nameInput);
+        authSheetBody.appendChild(ageLbl);
+        authSheetBody.appendChild(ageRow);
+        authSheetBody.appendChild(colorLbl);
+        authSheetBody.appendChild(colorRow);
+        authSheetBody.appendChild(errEl);
+        authSheetBody.appendChild(saveBtn);
+
+        if (isEdit) {
+          let delArmed = false;
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "auth-secondary-btn danger-btn";
+          delBtn.textContent = "Удалить профиль ребёнка";
+          delBtn.addEventListener("click", async function () {
+            if (!delArmed) {
+              delArmed = true;
+              delBtn.textContent = "Нажмите ещё раз для удаления";
+              return;
+            }
+            delBtn.disabled = true;
+            try {
+              const res = await apiAuthRequest("/api/profiles/delete", {
+                id: existingProfile.id,
+                pin: verifiedPin || "",
+              });
+              if (res.ok && res.data) {
+                if (Array.isArray(res.data.profiles)) {
+                  state.user.profiles = res.data.profiles;
+                  state.childProfiles = res.data.profiles;
+                  saveJson(LS_LOCAL_PROFILES, state.childProfiles);
+                }
+                if (state.activeProfileId === existingProfile.id) {
+                  state.activeProfileId = "adult";
+                }
+                closeAuthSheet();
+                loadProfileLocalState(state.activeProfileId);
+                showToast("Детский профиль удалён");
+              } else {
+                errEl.textContent = (res.data && res.data.error) || "Не удалось удалить";
+              }
+            } catch (e) {
+              errEl.textContent = "Ошибка соединения";
+            } finally {
+              delBtn.disabled = false;
+            }
+          });
+          authSheetBody.appendChild(delBtn);
+        }
+        setTimeout(function () { try { nameInput.focus(); } catch (e) {} }, 120);
+      }
+
+      function switchProfileWithGuard(targetPid) {
+        const curPid = state.activeProfileId || "adult";
+        if (targetPid === curPid) {
+          closeAuthSheet();
+          return;
+        }
+        const leavingKidToAdult = isKidModeActive() && targetPid === "adult";
+        if (leavingKidToAdult && state.user && state.user.has_pin) {
+          openPinVerifySheet({
+            title: "Выход из детского режима",
+            subtitle: "Введите 4-значный PIN-код родителя.",
+            onVerified: function () {
+              closeAuthSheet();
+              loadProfileLocalState("adult");
+              showToast("Включён основной профиль");
+            },
+          });
+          return;
+        }
+        closeAuthSheet();
+        loadProfileLocalState(targetPid);
+        const prof = getActiveProfile();
+        showToast(prof ? ("Профиль: " + prof.name + " · " + prof.age_limit + "+") : "Включён основной профиль");
+      }
+
+      function openProfileSwitcherSheet() {
+        if (!state.user) {
+          activateNavTab("profile", true);
+          return;
+        }
+        openAuthSheet("Выбор профиля");
+
+        const grid = document.createElement("div");
+        grid.className = "family-grid";
+
+        const adultCard = document.createElement("div");
+        adultCard.className = "family-card" + ((state.activeProfileId || "adult") === "adult" ? " active" : "");
+        const adultAv = document.createElement("div");
+        adultAv.className = "family-avatar";
+        adultAv.textContent = getInitials(state.user.display_name, state.user.email || state.user.telegram_username);
+        const adultName = document.createElement("div");
+        adultName.className = "family-name";
+        adultName.textContent = state.user.display_name || "Основной";
+        const adultBadge = document.createElement("div");
+        adultBadge.className = "family-badge";
+        adultBadge.textContent = (isKidModeActive() && state.user.has_pin) ? "🔒 Взрослый" : "Взрослый";
+        adultCard.appendChild(adultAv);
+        adultCard.appendChild(adultName);
+        adultCard.appendChild(adultBadge);
+        adultCard.addEventListener("click", function () {
+          haptic("light");
+          switchProfileWithGuard("adult");
+        });
+        grid.appendChild(adultCard);
+
+        getAllChildProfiles().forEach(function (prof) {
+          const card = document.createElement("div");
+          card.className = "family-card" + (String(state.activeProfileId) === String(prof.id) ? " active" : "");
+          const av = document.createElement("div");
+          av.className = "family-avatar";
+          av.style.background = prof.avatar_color || "#38bdf8";
+          av.textContent = getInitials(prof.name, "К");
+          const nm = document.createElement("div");
+          nm.className = "family-name";
+          nm.textContent = prof.name;
+          const bdg = document.createElement("div");
+          bdg.className = "family-badge";
+          bdg.textContent = "До " + (Number(prof.age_limit) || 0) + "+";
+          card.appendChild(av);
+          card.appendChild(nm);
+          card.appendChild(bdg);
+          card.addEventListener("click", function () {
+            haptic("light");
+            switchProfileWithGuard(prof.id);
+          });
+          grid.appendChild(card);
+        });
+
+        authSheetBody.appendChild(grid);
+
+        if (getAllChildProfiles().length < 6) {
+          const addBtn = document.createElement("button");
+          addBtn.type = "button";
+          addBtn.className = "auth-secondary-btn";
+          addBtn.textContent = "+ Добавить профиль ребёнка";
+          addBtn.addEventListener("click", function () {
+            openChildProfileEditor(null);
+          });
+          authSheetBody.appendChild(addBtn);
+        }
+
+        const pinBtn = document.createElement("button");
+        pinBtn.type = "button";
+        pinBtn.className = "auth-text-btn";
+        pinBtn.textContent = state.user.has_pin ? "Изменить PIN-код родителя" : "Установить PIN-код родителя";
+        pinBtn.addEventListener("click", function () {
+          if (state.user.has_pin && isKidModeActive()) {
+            requireParentPin({
+              title: "PIN-код родителя",
+              onVerified: function () { openParentPinSheet(); },
+            });
+          } else {
+            openParentPinSheet();
+          }
+        });
+        authSheetBody.appendChild(pinBtn);
+      }
+
       function openEditNameSheet() {
         if (!state.user) return;
         openAuthSheet("Имя профиля");
@@ -7516,6 +10012,397 @@
         }
       }
 
+      let libClearArmed = false;
+      let libClearTimer = null;
+      let lastLibSegIdx = 0;
+
+      function formatProgressInfo(item, prog) {
+        if (!prog) return { pct: 0, label: "" };
+        const pct = (prog.duration && prog.currentTime)
+          ? Math.max(4, Math.min(100, Math.round((prog.currentTime / prog.duration) * 100)))
+          : 0;
+        const seasons = Array.isArray(item.seasons) ? item.seasons : [];
+        const isSeries = seasons.length > 1 || countEpisodes(item) > 1;
+        const parts = [];
+        if (isSeries && typeof prog.seasonIdx === "number") {
+          const sObj = seasons[prog.seasonIdx];
+          const sNum = (sObj && sObj.season) || (prog.seasonIdx + 1);
+          const eps = (sObj && Array.isArray(sObj.episodes)) ? sObj.episodes : [];
+          const eObj = eps[prog.episodeIdx || 0];
+          const eNum = (eObj && eObj.number) || ((prog.episodeIdx || 0) + 1);
+          parts.push("С" + sNum + " · Сер." + eNum);
+        }
+        if (prog.currentTime && prog.currentTime > 5) {
+          if (prog.duration && prog.duration > 10) {
+            parts.push(formatDurationShort(prog.currentTime) + " / " + formatDurationShort(prog.duration));
+          } else {
+            parts.push("с " + formatDurationShort(prog.currentTime));
+          }
+        }
+        return { pct: pct, label: parts.join(" · ") || "Просмотрено" };
+      }
+
+      function renderLibraryView() {
+        const container = document.getElementById("libraryView");
+        if (!container) return;
+        container.innerHTML = "";
+
+        const profilePool = getProfileCatalogItems();
+        const itemsById = {};
+        profilePool.forEach(function (it) {
+          if (it && it.bot_id) itemsById[it.bot_id] = it;
+        });
+
+        const historyItems = profilePool
+          .filter(function (it) { return Boolean(state.progressMap[it.bot_id]); })
+          .sort(function (a, b) {
+            const ua = (state.progressMap[a.bot_id] && state.progressMap[a.bot_id].updatedAt) || 0;
+            const ub = (state.progressMap[b.bot_id] && state.progressMap[b.bot_id].updatedAt) || 0;
+            return ub - ua;
+          });
+        const favItems = profilePool.filter(function (it) { return Boolean(state.favorites[it.bot_id]); });
+
+        const seen = {};
+        const allItems = [];
+        historyItems.forEach(function (it) {
+          if (!seen[it.bot_id]) { seen[it.bot_id] = true; allItems.push(it); }
+        });
+        favItems.forEach(function (it) {
+          if (!seen[it.bot_id]) { seen[it.bot_id] = true; allItems.push(it); }
+        });
+
+        const activeFilter = state.libraryFilter || "all";
+
+        // Editorial Header
+        const header = document.createElement("div");
+        header.className = "lib-header";
+        const hLeft = document.createElement("div");
+        const hTitle = document.createElement("h1");
+        hTitle.className = "lib-title";
+        hTitle.textContent = "Медиатека";
+        const hSub = document.createElement("p");
+        hSub.className = "lib-subtitle";
+        hSub.textContent = favItems.length + " в избранном · " + historyItems.length + " в истории";
+        hLeft.appendChild(hTitle);
+        hLeft.appendChild(hSub);
+        header.appendChild(hLeft);
+
+        if (historyItems.length > 0 && (activeFilter === "history" || activeFilter === "all")) {
+          const clearBtn = document.createElement("button");
+          clearBtn.type = "button";
+          clearBtn.className = "lib-clear-btn" + (libClearArmed ? " confirming" : "");
+          clearBtn.textContent = libClearArmed ? "Точно очистить?" : "Очистить историю";
+          clearBtn.addEventListener("click", function () {
+            haptic("medium");
+            if (!libClearArmed) {
+              libClearArmed = true;
+              clearBtn.classList.add("confirming");
+              clearBtn.textContent = "Точно очистить?";
+              clearTimeout(libClearTimer);
+              libClearTimer = setTimeout(function () {
+                libClearArmed = false;
+                if (clearBtn.isConnected) {
+                  clearBtn.classList.remove("confirming");
+                  clearBtn.textContent = "Очистить историю";
+                }
+              }, 3200);
+              return;
+            }
+            libClearArmed = false;
+            clearTimeout(libClearTimer);
+            state.progressMap = {};
+            saveActiveProgress();
+            scheduleLibrarySync();
+            showToast("История очищена");
+            renderLibraryView();
+          });
+          header.appendChild(clearBtn);
+        }
+        container.appendChild(header);
+
+        // Wide 16:9 "Continue Watching" Shelf (shown on "all" when history exists)
+        if (activeFilter === "all" && historyItems.length > 0) {
+          const cSec = document.createElement("div");
+          cSec.className = "lib-continue-section";
+          const kicker = document.createElement("div");
+          kicker.className = "lib-section-kicker";
+          kicker.textContent = "Продолжить просмотр";
+          cSec.appendChild(kicker);
+
+          const scroller = document.createElement("div");
+          scroller.className = "lib-continue-scroller";
+          historyItems.slice(0, 10).forEach(function (item, idx) {
+            const prog = state.progressMap[item.bot_id];
+            const info = formatProgressInfo(item, prog);
+            const card = document.createElement("div");
+            card.className = "lib-continue-card";
+            card.style.animationDelay = Math.min(idx * 45, 220) + "ms";
+            card.setAttribute("role", "button");
+            card.setAttribute("tabindex", "0");
+
+            const imgUrl = safeAvatarUrl(item.backdrop || item.poster);
+            if (imgUrl) {
+              const img = document.createElement("img");
+              img.className = "lib-continue-img";
+              img.src = imgUrl;
+              img.alt = item.title || "";
+              img.loading = "lazy";
+              img.referrerPolicy = "no-referrer";
+              card.appendChild(img);
+            }
+
+            const scrim = document.createElement("div");
+            scrim.className = "lib-continue-scrim";
+            card.appendChild(scrim);
+
+            const dismiss = document.createElement("button");
+            dismiss.type = "button";
+            dismiss.className = "lib-continue-dismiss";
+            dismiss.setAttribute("aria-label", "Убрать из истории");
+            dismiss.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+            dismiss.addEventListener("click", function (ev) {
+              ev.stopPropagation();
+              haptic("light");
+              delete state.progressMap[item.bot_id];
+              saveActiveProgress();
+              scheduleLibrarySync();
+              showToast("Убрано из истории");
+              renderLibraryView();
+            });
+            card.appendChild(dismiss);
+
+            const bottom = document.createElement("div");
+            bottom.className = "lib-continue-bottom";
+            const meta = document.createElement("div");
+            meta.className = "lib-continue-meta";
+            const tEl = document.createElement("div");
+            tEl.className = "lib-continue-title";
+            tEl.textContent = item.title || "Без названия";
+            const sEl = document.createElement("div");
+            sEl.className = "lib-continue-sub";
+            sEl.textContent = info.label || "Открыть плеер";
+            meta.appendChild(tEl);
+            meta.appendChild(sEl);
+            bottom.appendChild(meta);
+
+            const playCircle = document.createElement("div");
+            playCircle.className = "lib-continue-play";
+            playCircle.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+            bottom.appendChild(playCircle);
+            card.appendChild(bottom);
+
+            if (info.pct > 0) {
+              const track = document.createElement("div");
+              track.className = "lib-continue-track";
+              const fill = document.createElement("div");
+              fill.className = "lib-continue-fill";
+              fill.style.width = info.pct + "%";
+              track.appendChild(fill);
+              card.appendChild(track);
+            }
+
+            card.addEventListener("click", function () {
+              openDetail(item, { autoplay: true });
+            });
+            scroller.appendChild(card);
+          });
+          cSec.appendChild(scroller);
+          container.appendChild(cSec);
+        }
+
+        // Sliding Pill Segmented Control: Все · Избранное · История
+        const segDefs = [
+          { key: "all", label: "Все", count: allItems.length },
+          { key: "favorites", label: "Избранное", count: favItems.length },
+          { key: "history", label: "История", count: historyItems.length },
+        ];
+        const segIdx = Math.max(0, segDefs.findIndex(function (s) { return s.key === activeFilter; }));
+
+        const segBar = document.createElement("div");
+        segBar.className = "lib-seg-bar";
+        segBar.setAttribute("role", "tablist");
+        const thumb = document.createElement("div");
+        thumb.className = "lib-seg-thumb";
+        const fromSegIdx = lastLibSegIdx;
+        thumb.style.transform = "translate3d(" + (fromSegIdx * 100) + "%, 0, 0)";
+        segBar.appendChild(thumb);
+        if (fromSegIdx !== segIdx) {
+          requestAnimationFrame(function () {
+            thumb.style.transform = "translate3d(" + (segIdx * 100) + "%, 0, 0)";
+          });
+        }
+        lastLibSegIdx = segIdx;
+
+        segDefs.forEach(function (def) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "lib-seg-btn" + (def.key === activeFilter ? " active" : "");
+          btn.setAttribute("role", "tab");
+          btn.setAttribute("aria-selected", def.key === activeFilter ? "true" : "false");
+          btn.innerHTML = '<span>' + escapeHtml(def.label) + '</span><span class="lib-seg-count">' + def.count + "</span>";
+          btn.addEventListener("click", function () {
+            if (state.libraryFilter === def.key) return;
+            haptic("light");
+            state.libraryFilter = def.key;
+            libClearArmed = false;
+            renderLibraryView();
+          });
+          segBar.appendChild(btn);
+        });
+        container.appendChild(segBar);
+
+        // Filtered List Items
+        const listItems = activeFilter === "favorites"
+          ? favItems
+          : (activeFilter === "history" ? historyItems : allItems);
+
+        if (!listItems.length) {
+          const empty = document.createElement("div");
+          empty.className = "lib-empty";
+          const eIcon = document.createElement("div");
+          eIcon.className = "lib-empty-icon";
+          eIcon.innerHTML = activeFilter === "history"
+            ? '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><polyline points="12 7.5 12 12 15.2 13.8"></polyline></svg>'
+            : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path></svg>';
+          const eTitle = document.createElement("h3");
+          eTitle.className = "lib-empty-title";
+          const eSub = document.createElement("p");
+          eSub.className = "lib-empty-sub";
+          if (activeFilter === "favorites") {
+            eTitle.textContent = "Избранное пусто";
+            eSub.textContent = "Нажмите «+» на карточке фильма или сериала, чтобы сохранить его сюда.";
+          } else if (activeFilter === "history") {
+            eTitle.textContent = "История просмотров пуста";
+            eSub.textContent = "Все фильмы и серии, которые вы начнёте смотреть, появятся здесь.";
+          } else {
+            eTitle.textContent = "Ваша медиатека пока пуста";
+            eSub.textContent = "Сохраняйте интересные фильмы или начните просмотр из каталога.";
+          }
+          const eBtn = document.createElement("button");
+          eBtn.type = "button";
+          eBtn.className = "primary-btn";
+          eBtn.textContent = "Перейти в каталог";
+          eBtn.addEventListener("click", function () {
+            haptic("light");
+            activateNavTab("catalog", true);
+          });
+          empty.appendChild(eIcon);
+          empty.appendChild(eTitle);
+          empty.appendChild(eSub);
+          empty.appendChild(eBtn);
+          container.appendChild(empty);
+          return;
+        }
+
+        const listEl = document.createElement("div");
+        listEl.className = "lib-list";
+        listItems.forEach(function (item, idx) {
+          const prog = state.progressMap[item.bot_id];
+          const isFav = Boolean(state.favorites[item.bot_id]);
+          const row = document.createElement("div");
+          row.className = "lib-row";
+          row.style.animationDelay = Math.min(idx * 32, 260) + "ms";
+          row.setAttribute("role", "button");
+          row.setAttribute("tabindex", "0");
+
+          const thumbWrap = document.createElement("div");
+          thumbWrap.className = "lib-row-thumb";
+          const thumbUrl = safeAvatarUrl(item.poster || item.backdrop);
+          if (thumbUrl) {
+            const tImg = document.createElement("img");
+            tImg.src = thumbUrl;
+            tImg.alt = item.title || "";
+            tImg.loading = "lazy";
+            tImg.referrerPolicy = "no-referrer";
+            thumbWrap.appendChild(tImg);
+          }
+          row.appendChild(thumbWrap);
+
+          const body = document.createElement("div");
+          body.className = "lib-row-body";
+          const titleEl = document.createElement("div");
+          titleEl.className = "lib-row-title";
+          titleEl.textContent = item.title || "Без названия";
+          body.appendChild(titleEl);
+
+          const metaParts = [];
+          if (item.year) metaParts.push(String(item.year));
+          if (item.type) metaParts.push(String(item.type));
+          if (Array.isArray(item.genres) && item.genres.length) metaParts.push(String(item.genres[0]));
+          const bestRating = itemBestRating(item);
+          if (bestRating > 0) metaParts.push("★ " + bestRating.toFixed(1));
+          const metaEl = document.createElement("div");
+          metaEl.className = "lib-row-meta";
+          metaEl.textContent = metaParts.join(" · ");
+          body.appendChild(metaEl);
+
+          if (prog) {
+            const info = formatProgressInfo(item, prog);
+            const progWrap = document.createElement("div");
+            progWrap.className = "lib-row-prog";
+            if (info.pct > 0) {
+              const pTrack = document.createElement("div");
+              pTrack.className = "lib-row-prog-track";
+              const pFill = document.createElement("div");
+              pFill.className = "lib-row-prog-fill";
+              pFill.style.width = info.pct + "%";
+              pTrack.appendChild(pFill);
+              progWrap.appendChild(pTrack);
+            }
+            const pLbl = document.createElement("span");
+            pLbl.className = "lib-row-prog-label";
+            pLbl.textContent = info.label;
+            progWrap.appendChild(pLbl);
+            body.appendChild(progWrap);
+          }
+          row.appendChild(body);
+
+          const actions = document.createElement("div");
+          actions.className = "lib-row-actions";
+
+          const favAction = document.createElement("button");
+          favAction.type = "button";
+          favAction.className = "lib-icon-btn" + (isFav ? " is-fav" : "");
+          favAction.setAttribute("aria-label", isFav ? "Убрать из избранного" : "В избранное");
+          favAction.innerHTML = isFav
+            ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 2.5C6.62 2.5 5.5 3.62 5.5 5V20.3C5.5 20.92 6.19 21.3 6.72 20.95L12 17.5L17.28 20.95C17.81 21.3 18.5 20.92 18.5 20.3V5C18.5 3.62 17.38 2.5 16 2.5H8Z"></path></svg>'
+            : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path></svg>';
+          favAction.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            haptic("medium");
+            if (state.favorites[item.bot_id]) {
+              delete state.favorites[item.bot_id];
+              showToast("Удалено из избранного");
+            } else {
+              state.favorites[item.bot_id] = true;
+              showToast("Добавлено в избранное");
+            }
+            saveActiveFavorites();
+            scheduleLibrarySync();
+            renderLibraryView();
+          });
+          actions.appendChild(favAction);
+
+          const playAction = document.createElement("button");
+          playAction.type = "button";
+          playAction.className = "lib-icon-btn is-play";
+          playAction.setAttribute("aria-label", "Смотреть");
+          playAction.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+          playAction.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            openDetail(item, { autoplay: true });
+          });
+          actions.appendChild(playAction);
+
+          row.appendChild(actions);
+          row.addEventListener("click", function () {
+            openDetail(item);
+          });
+          listEl.appendChild(row);
+        });
+        container.appendChild(listEl);
+      }
+
       function renderProfileView() {
         const container = document.getElementById("profileView");
         if (!container) return;
@@ -7577,6 +10464,26 @@
           });
           actions.appendChild(tgBtn);
 
+          const qrBtn = document.createElement("button");
+          qrBtn.type = "button";
+          qrBtn.className = "auth-secondary-btn";
+          qrBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="3" height="3"></rect><line x1="21" y1="14" x2="21" y2="21"></line><line x1="14" y1="21" x2="21" y2="21"></line></svg>';
+          const qrSpan = document.createElement("span");
+          qrSpan.textContent = "Вход по QR для TV";
+          qrBtn.appendChild(qrSpan);
+          qrBtn.addEventListener("click", function () {
+            haptic("light");
+            openQrAuthSheet();
+          });
+          actions.appendChild(qrBtn);
+
+          const qrTip = document.createElement("p");
+          qrTip.className = "auth-sheet-desc";
+          qrTip.style.margin = "2px 0 0";
+          qrTip.style.fontSize = "12px";
+          qrTip.textContent = "На телевизоре проще войти по QR-коду с телефона, чем вводить данные с пульта.";
+          actions.appendChild(qrTip);
+
           welcome.appendChild(actions);
 
           const helpLink = document.createElement("button");
@@ -7601,25 +10508,34 @@
           return;
         }
 
-        // Top Profile Hero (Avatar + Email or @username)
+        const activeKid = getActiveProfile();
+        const isKid = Boolean(activeKid && activeKid.is_kid);
+
+        // Top Profile Hero (Adult or Active Child Profile)
         const hero = document.createElement("div");
         hero.className = "profile-hero";
 
         const avatar = document.createElement("div");
         avatar.className = "profile-avatar";
-        const avUrl = safeAvatarUrl(user.avatar_url);
-        if (avUrl) {
-          const img = document.createElement("img");
-          img.src = avUrl;
-          img.alt = user.display_name || "Аватар";
-          img.referrerPolicy = "no-referrer";
-          img.addEventListener("error", function () {
-            avatar.innerHTML = "";
-            avatar.textContent = getInitials(user.display_name, user.email || user.telegram_username);
-          });
-          avatar.appendChild(img);
+        if (isKid) {
+          avatar.style.background = activeKid.avatar_color || "#38bdf8";
+          avatar.style.color = "#ffffff";
+          avatar.textContent = getInitials(activeKid.name, "К");
         } else {
-          avatar.textContent = getInitials(user.display_name, user.email || user.telegram_username);
+          const avUrl = safeAvatarUrl(user.avatar_url);
+          if (avUrl) {
+            const img = document.createElement("img");
+            img.src = avUrl;
+            img.alt = user.display_name || "Аватар";
+            img.referrerPolicy = "no-referrer";
+            img.addEventListener("error", function () {
+              avatar.innerHTML = "";
+              avatar.textContent = getInitials(user.display_name, user.email || user.telegram_username);
+            });
+            avatar.appendChild(img);
+          } else {
+            avatar.textContent = getInitials(user.display_name, user.email || user.telegram_username);
+          }
         }
         hero.appendChild(avatar);
 
@@ -7628,21 +10544,117 @@
         const heroSub = document.createElement("p");
         heroSub.className = "profile-hero-sub";
 
-        heroName.textContent = user.display_name || user.email || (user.telegram_username ? "@" + user.telegram_username : "Профиль Kino+");
-        const idParts = [];
-        if (user.email) idParts.push(user.email);
-        if (user.telegram_username) idParts.push("@" + user.telegram_username);
-        else if (user.telegram_id) idParts.push("TG ID " + user.telegram_id);
-        heroSub.textContent = idParts.join(" · ") || "Аккаунт активен";
+        if (isKid) {
+          heroName.textContent = activeKid.name || "Ребёнок";
+          heroSub.textContent = "Детский профиль · До " + (Number(activeKid.age_limit) || 0) + "+ · Безопасный каталог";
+        } else {
+          heroName.textContent = user.display_name || user.email || (user.telegram_username ? "@" + user.telegram_username : "Профиль Kino+");
+          const idParts = [];
+          if (user.email) idParts.push(user.email);
+          if (user.telegram_username) idParts.push("@" + user.telegram_username);
+          else if (user.telegram_id) idParts.push("TG ID " + user.telegram_id);
+          heroSub.textContent = idParts.join(" · ") || "Аккаунт активен";
+        }
 
         hero.appendChild(heroName);
         hero.appendChild(heroSub);
         container.appendChild(hero);
 
+        // Family Profiles Grid
+        const famLabel = document.createElement("div");
+        famLabel.className = "settings-group-label";
+        famLabel.textContent = "Семейные профили";
+        container.appendChild(famLabel);
+
+        const famGrid = document.createElement("div");
+        famGrid.className = "family-grid";
+
+        const adultCard = document.createElement("div");
+        adultCard.className = "family-card" + (!isKid ? " active" : "");
+        const adultAv = document.createElement("div");
+        adultAv.className = "family-avatar";
+        adultAv.textContent = getInitials(user.display_name, user.email || user.telegram_username);
+        const adultNm = document.createElement("div");
+        adultNm.className = "family-name";
+        adultNm.textContent = user.display_name || "Основной";
+        const adultBd = document.createElement("div");
+        adultBd.className = "family-badge";
+        adultBd.textContent = (isKid && user.has_pin) ? "🔒 Взрослый" : (!isKid ? "Активен" : "Взрослый");
+        adultCard.appendChild(adultAv);
+        adultCard.appendChild(adultNm);
+        adultCard.appendChild(adultBd);
+        adultCard.addEventListener("click", function () {
+          haptic("light");
+          switchProfileWithGuard("adult");
+        });
+        famGrid.appendChild(adultCard);
+
+        const childList = getAllChildProfiles();
+        childList.forEach(function (prof) {
+          const isCur = isKid && String(activeKid.id) === String(prof.id);
+          const card = document.createElement("div");
+          card.className = "family-card" + (isCur ? " active" : "");
+
+          const editBtn = document.createElement("button");
+          editBtn.type = "button";
+          editBtn.className = "family-edit-btn";
+          editBtn.setAttribute("aria-label", "Настроить профиль");
+          editBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>';
+          editBtn.addEventListener("click", function (ev) {
+            ev.stopPropagation();
+            haptic("light");
+            openChildProfileEditor(prof);
+          });
+          card.appendChild(editBtn);
+
+          const av = document.createElement("div");
+          av.className = "family-avatar";
+          av.style.background = prof.avatar_color || "#38bdf8";
+          av.textContent = getInitials(prof.name, "К");
+          const nm = document.createElement("div");
+          nm.className = "family-name";
+          nm.textContent = prof.name;
+          const bd = document.createElement("div");
+          bd.className = "family-badge";
+          bd.textContent = isCur ? ("Активен · " + prof.age_limit + "+") : ("Детский · " + prof.age_limit + "+");
+          card.appendChild(av);
+          card.appendChild(nm);
+          card.appendChild(bd);
+          card.addEventListener("click", function () {
+            haptic("light");
+            switchProfileWithGuard(prof.id);
+          });
+          famGrid.appendChild(card);
+        });
+
+        if (childList.length < 6) {
+          const addCard = document.createElement("div");
+          addCard.className = "family-card";
+          const addAv = document.createElement("div");
+          addAv.className = "family-avatar add-new";
+          addAv.textContent = "+";
+          const addNm = document.createElement("div");
+          addNm.className = "family-name";
+          addNm.textContent = "Ребёнок";
+          const addBd = document.createElement("div");
+          addBd.className = "family-badge";
+          addBd.textContent = "Создать";
+          addCard.appendChild(addAv);
+          addCard.appendChild(addNm);
+          addCard.appendChild(addBd);
+          addCard.addEventListener("click", function () {
+            haptic("light");
+            openChildProfileEditor(null);
+          });
+          famGrid.appendChild(addCard);
+        }
+        container.appendChild(famGrid);
+
         const ICONS = {
           mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"></rect><polyline points="3.5 6.5 12 13 20.5 6.5"></polyline>',
           tg: '<path d="M21 5L2.5 12.2L9.5 14.8L17.5 8.5L11.8 15.8L16.8 19.5L21 5Z"></path>',
           user: '<circle cx="12" cy="8" r="4"></circle><path d="M4.5 20c1.6-3.8 13.4-3.8 15 0"></path>',
+          lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path>',
           bookmark: '<path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path>',
           history: '<circle cx="12" cy="12" r="8.5"></circle><polyline points="12 7.5 12 12 15.2 13.8"></polyline>',
           palette: '<path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.5 6.5 0 0 0 9.8 9.8Z"></path>',
@@ -7651,28 +10663,53 @@
           trash: '<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>',
         };
 
-        if (true) {
-          container.appendChild(makeSettingsSection("Профиль", [
-            makeSettingsRow({
-              iconPaths: ICONS.user,
-              label: "Имя профиля",
-              value: user.display_name || "",
-              onClick: openEditNameSheet,
-            }),
-            makeSettingsRow({
-              iconPaths: ICONS.bookmark,
-              label: "Избранное",
-              value: String(favCount),
-              onClick: function () { activateNavTab("favorites", true); },
-            }),
-            makeSettingsRow({
-              iconPaths: ICONS.history,
-              label: "История просмотров",
-              value: String(histCount),
-              onClick: function () { activateNavTab("continue", true); },
-            }),
-          ]));
+        container.appendChild(makeSettingsSection("Профиль", [
+          makeSettingsRow({
+            iconPaths: ICONS.user,
+            label: isKid ? "Настройки детского профиля" : "Имя профиля",
+            value: isKid ? activeKid.name : (user.display_name || ""),
+            onClick: function () {
+              if (isKid) openChildProfileEditor(activeKid);
+              else openEditNameSheet();
+            },
+          }),
+          makeSettingsRow({
+            iconPaths: ICONS.lock,
+            label: "PIN-код родителя",
+            value: user.has_pin ? "Включён" : "Не задан",
+            valueLinked: Boolean(user.has_pin),
+            onClick: function () {
+              if (isKid && user.has_pin) {
+                requireParentPin({
+                  title: "PIN-код родителя",
+                  onVerified: function () { openParentPinSheet(); },
+                });
+              } else {
+                openParentPinSheet();
+              }
+            },
+          }),
+          makeSettingsRow({
+            iconPaths: ICONS.bookmark,
+            label: "Избранное",
+            value: String(favCount),
+            onClick: function () {
+              state.libraryFilter = "favorites";
+              activateNavTab("library", true);
+            },
+          }),
+          makeSettingsRow({
+            iconPaths: ICONS.history,
+            label: "История просмотров",
+            value: String(histCount),
+            onClick: function () {
+              state.libraryFilter = "history";
+              activateNavTab("library", true);
+            },
+          }),
+        ]));
 
+        if (!isKid) {
           container.appendChild(makeSettingsSection("Привязки", [
             makeSettingsRow({
               iconPaths: ICONS.mail,
@@ -7750,12 +10787,26 @@
               danger: true,
               chevron: false,
               onClick: async function () {
-                try {
-                  await apiAuthRequest("/api/auth/logout", {});
-                } catch (e) {}
-                state.user = null;
-                renderProfileView();
-                showToast("Вы вышли из аккаунта");
+                const performLogout = async function () {
+                  try { await apiAuthRequest("/api/auth/logout", {}); } catch (e) {}
+                  state.user = null;
+                  state.childProfiles = [];
+                  try { localStorage.removeItem(LS_LOCAL_PROFILES); } catch (e) {}
+                  loadProfileLocalState("adult");
+                  showToast("Вы вышли из аккаунта");
+                };
+                if (isKid && user.has_pin) {
+                  requireParentPin({
+                    title: "Выйти из аккаунта",
+                    subtitle: "Введите PIN-код родителя.",
+                    onVerified: function () {
+                      closeAuthSheet();
+                      performLogout();
+                    },
+                  });
+                  return;
+                }
+                performLogout();
               },
             }),
           ]));
@@ -7790,6 +10841,7 @@
       (function initScrollChrome() {
         const shellEl = document.querySelector(".app-shell");
         const topBarEl = document.querySelector(".top-bar");
+        const detailTopbarEl = document.getElementById("detailTopbar");
         const catalogViewEl = document.getElementById("catalogView");
         const featuredSlotEl = document.getElementById("featuredSlot");
         const navEl = document.getElementById("bottomNav");
@@ -7815,6 +10867,9 @@
 
           if (topBarEl) {
             topBarEl.classList.toggle("is-scrolled", curY > 18);
+          }
+          if (detailTopbarEl) {
+            detailTopbarEl.classList.toggle("is-scrolled", curY > 180);
           }
 
           if (navEl) {
@@ -7863,8 +10918,36 @@
         update();
       })();
 
+      function checkQrBootParam() {
+        try {
+          const sp = new URLSearchParams(window.location.search);
+          const rawQr = sp.get("qr");
+          const rawStart = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || sp.get("startapp") || "";
+          let qrTok = "";
+          if (rawQr) {
+            qrTok = String(rawQr).trim();
+            sp.delete("qr");
+            const qs = sp.toString();
+            const cleanUrl = window.location.pathname + (qs ? ("?" + qs) : "") + window.location.hash;
+            window.history.replaceState(null, "", cleanUrl);
+          } else if (/^qr_/i.test(String(rawStart).trim())) {
+            qrTok = String(rawStart).trim().slice(3);
+          }
+          if (qrTok) {
+            state.deepLinkHandled = true;
+            return qrTok;
+          }
+        } catch (e) {}
+        return "";
+      }
+
+      const bootQrToken = checkQrBootParam();
       fetchCatalog();
-      fetchAuthMe();
+      fetchAuthMe().then(function () {
+        if (bootQrToken) {
+          openQrConfirmSheet(bootQrToken);
+        }
+      });
     })();
   </script>
 </body>
