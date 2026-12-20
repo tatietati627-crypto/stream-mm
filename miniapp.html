@@ -4822,6 +4822,8 @@
         authLoaded: false,
         authConfigured: false,
         resendEnabled: false,
+        requireAuthToWatch: false,
+        requiresAuth: false,
         turnstileEnabled: false,
         turnstileSiteKey: "",
         supportUsername: "",
@@ -4880,11 +4882,15 @@
         return null;
       }
 
+      const KID_CARTOON_WORDS_RE = /(мульт|анимац|animation|animated|cartoon|смешарик|лунтик|фиксик|барбоскин|три кота|маша и медведь|щенячий патруль|синий трактор|том и джерри|губка боб|шрек|тачки|история игрушек|холодное сердце|зверополис|головоломка|монстры на каникулах|корпорация монстров|кунг-фу панда|гадкий я|миньоны|ледниковый период|как приручить дракона|рапунцель|моана|тайна коко|валл-и|суперсемейка|пиксар|pixar|дисней|disney|dreamworks|союзмульт|три богатыр|царевн|сказочный патруль|ми-ми-мишки|буба|малышарики)/i;
+      const KID_HARD_BLOCK_RE = /(^|[^а-яёa-z0-9])(18\+|16\+|r18|nc-17|tv-ma|ужас\w*|хоррор\w*|horror|криминал\w*|crime|триллер\w*|thriller|эротик\w*|порно\w*|хентай\w*|hentai|эччи|ecchi|слэшер\w*|нуар|артхаус\w*|маньяк\w*|зомби|астрал\w*|закляти\w*|экзорци\w*|наркот\w*|мафи\w*|насили\w*|расчлен\w*|кровав\w*|кровь|убийств\w*|стриптиз\w*|секс\w*|для взрослых)(?=$|[^а-яёa-z0-9])/i;
+
       function isItemAllowedForProfile(item, profile) {
         if (!item) return false;
         if (!profile || !profile.is_kid) return true;
         const maxAge = Number(profile.age_limit);
         const limit = (maxAge === 0 || maxAge === 6) ? maxAge : 12;
+
         const itemAge = parseAgeLimitValue(item.age_rating);
         if (itemAge !== null && itemAge > limit) return false;
 
@@ -4898,21 +4904,53 @@
           });
         };
 
-        const hardMature = ["ужасы", "криминал", "для взрослых", "эротика", "триллер"];
-        if (hasGenre(hardMature)) return false;
+        // Never allow horror, crime, thriller, erotica, war, arthouse, or 16+/18+ signals in ANY child profile
+        const hardBlockedGenres = [
+          "ужасы", "хоррор", "horror", "криминал", "crime",
+          "триллер", "thriller", "для взрослых", "эротика", "erotica",
+          "эччи", "ecchi", "хентай", "hentai", "слэшер", "нуар",
+          "артхаус", "военный", "18+", "16+"
+        ];
+        if (hasGenre(hardBlockedGenres)) return false;
+
+        const combinedText = [
+          item.title || "",
+          item.original_title || "",
+          item.type || "",
+          item.tagline || "",
+          item.description || "",
+          genresLow.join(" ")
+        ].join(" ");
+        if (KID_HARD_BLOCK_RE.test(combinedText)) return false;
+
+        const isCartoon = hasGenre(["мультфильм", "анимация", "animation", "cartoon"]) || KID_CARTOON_WORDS_RE.test(combinedText);
+        const isFamilyOrKids = hasGenre(["детский", "семейный", "сказка", "family", "kids"]);
 
         if (limit <= 0) {
-          return itemAge === 0 || hasGenre(["мультфильм", "детский", "семейный", "сказка"]);
+          // 0+: strictly cartoons & preschool kids/family titles (no adult dramas, action, detectives, etc.)
+          if (hasGenre(["боевик", "детектив", "драма", "мелодрама", "вестерн", "мистика", "документальный", "биография"])) {
+            return false;
+          }
+          return (isCartoon || isFamilyOrKids || itemAge === 0);
         }
+
         if (limit <= 6) {
-          const teenMature = ["боевик", "военный", "детектив", "вестерн", "драма", "мелодрама"];
-          if (hasGenre(teenMature)) return false;
-          if (itemAge !== null && itemAge <= 6) return true;
-          return hasGenre(["мультфильм", "детский", "семейный", "сказка", "приключения", "фэнтези", "комедия"]);
+          // 6+: cartoons, animated series, family & safe kids movies (strictly block mature or untagged adult movies)
+          if (hasGenre(["боевик", "военный", "детектив", "вестерн", "драма", "мелодрама", "мистика", "документальный", "биография", "история"])) {
+            return false;
+          }
+          if (isCartoon || isFamilyOrKids) return true;
+          return itemAge !== null && itemAge <= 6;
         }
-        // limit === 12
-        if (hasGenre(["военный", "18+"])) return false;
-        return true;
+
+        // 12+: cartoons, family, plus age-verified <=12 or explicitly safe comedy/adventure/fantasy (never unrated dramas/action/unknowns)
+        if (hasGenre(["военный", "мистика", "нуар"])) return false;
+        if (isCartoon || isFamilyOrKids) return true;
+        if (itemAge !== null && itemAge <= 12) return true;
+        if (hasGenre(["приключения", "фэнтези", "комедия"]) && !hasGenre(["драма", "мелодрама", "детектив", "боевик"])) {
+          return true;
+        }
+        return false;
       }
 
       function getProfileCatalogItems() {
@@ -5107,13 +5145,20 @@
         const row = document.getElementById("filterRow");
         if (!row) return;
         const pool = getProfileCatalogItems();
-        const isKid = Boolean(getActiveProfile());
+        const isKid = isKidModeActive();
         const cats = isKid
-          ? BASE_CATEGORIES.filter(function (c) { return c.key === "all" || c.key === "Мультфильм" || c.key === "Фильм" || c.key === "Сериал" || c.key === "Аниме"; })
+          ? [
+              { key: "all", label: "Все" },
+              { key: "Мультфильм", label: "Мультфильмы" },
+              { key: "Семейный", label: "Семейное" },
+              { key: "Фильм", label: "Фильмы" },
+              { key: "Сериал", label: "Сериалы" },
+            ]
           : BASE_CATEGORIES.slice();
         if (pool.length) {
           getTopGenres(pool, 6).forEach(function (gName) {
-            cats.push({ key: gName, label: gName });
+            const exists = cats.some(function (c) { return c.key.toLowerCase() === gName.toLowerCase(); });
+            if (!exists) cats.push({ key: gName, label: gName });
           });
         }
         row.innerHTML = "";
@@ -5322,6 +5367,31 @@
           shelves.push({ title: "Продолжить просмотр", items: continueList.slice(0, 14), targetTab: "library", targetLibFilter: "history" });
         }
 
+        const isKid = isKidModeActive();
+        const typeOrder = isKid
+          ? [
+              { key: "Мультфильм", title: "Мультфильмы" },
+              { key: "Семейный", title: "Для всей семьи" },
+              { key: "Фильм", title: "Детские и добрые фильмы" },
+              { key: "Сериал", title: "Мультсериалы и шоу" },
+              { key: "Аниме", title: "Анимация и аниме" },
+            ]
+          : [
+              { key: "Фильм", title: "Фильмы" },
+              { key: "Сериал", title: "Сериалы" },
+              { key: "Мультфильм", title: "Мультфильмы" },
+              { key: "Аниме", title: "Аниме" },
+            ];
+
+        if (isKid) {
+          typeOrder.forEach(function (cfg) {
+            const matched = allItems.filter(function (it) { return matchesCategory(it, cfg.key); });
+            if (matched.length >= 2) {
+              shelves.push({ title: cfg.title, items: matched.slice(0, 14), targetCategory: cfg.key });
+            }
+          });
+        }
+
         const highRated = allItems
           .filter(function (it) { return itemBestRating(it) >= 7.0; })
           .sort(function (a, b) { return itemBestRating(b) - itemBestRating(a); });
@@ -5333,19 +5403,17 @@
           shelves.push({ title: "Новое в библиотеке", items: allItems.slice(0, 14), targetSort: "recent" });
         }
 
-        [
-          { key: "Фильм", title: "Фильмы" },
-          { key: "Сериал", title: "Сериалы" },
-          { key: "Мультфильм", title: "Мультфильмы" },
-          { key: "Аниме", title: "Аниме" },
-        ].forEach(function (cfg) {
-          const matched = allItems.filter(function (it) { return matchesCategory(it, cfg.key); });
-          if (matched.length >= 2) {
-            shelves.push({ title: cfg.title, items: matched.slice(0, 14), targetCategory: cfg.key });
-          }
-        });
+        if (!isKid) {
+          typeOrder.forEach(function (cfg) {
+            const matched = allItems.filter(function (it) { return matchesCategory(it, cfg.key); });
+            if (matched.length >= 2) {
+              shelves.push({ title: cfg.title, items: matched.slice(0, 14), targetCategory: cfg.key });
+            }
+          });
+        }
 
         getTopGenres(allItems, 4).forEach(function (genreName) {
+          if (isKid && genreName.toLowerCase() === "семейный") return;
           const matched = allItems.filter(function (it) { return matchesCategory(it, genreName); });
           if (matched.length >= 2) {
             shelves.push({ title: genreName, items: matched.slice(0, 14), targetCategory: genreName });
@@ -5476,7 +5544,7 @@
         const bottomNav = document.getElementById("bottomNav");
         const topCount = document.getElementById("topCount");
 
-        if (!state.requiresVerification) {
+        if (!state.requiresVerification && !state.requiresAuth) {
           if (gateTurnstileCtrl) {
             gateTurnstileCtrl.destroy();
             gateTurnstileCtrl = null;
@@ -5499,10 +5567,87 @@
         catalogView.classList.add("hidden");
         const pvHide = document.getElementById("profileView");
         if (pvHide) pvHide.classList.remove("active");
+        const lvHide = document.getElementById("libraryView");
+        if (lvHide) lvHide.classList.remove("active");
         detailView.classList.remove("active");
         bottomNav.style.display = "none";
-        topCount.textContent = "Проверка";
         verifyGate.style.display = "block";
+
+        if (state.requiresAuth) {
+          topCount.textContent = "Вход";
+          if (gateTurnstileCtrl) {
+            gateTurnstileCtrl.destroy();
+            gateTurnstileCtrl = null;
+          }
+          verifyGate.dataset.mode = "auth";
+          verifyGate.innerHTML = "";
+
+          const wrap = document.createElement("div");
+          wrap.className = "verify-clean";
+
+          const logoImg = document.createElement("img");
+          logoImg.className = "verify-clean-logo";
+          logoImg.src = isDarkThemeActive() ? LOGO_DARK_BG : LOGO_LIGHT_BG;
+          logoImg.alt = "Kino+";
+          logoImg.referrerPolicy = "no-referrer";
+          wrap.appendChild(logoImg);
+
+          const titleEl = document.createElement("h2");
+          titleEl.className = "verify-clean-title";
+          titleEl.textContent = "Войдите для просмотра";
+          wrap.appendChild(titleEl);
+
+          const subEl = document.createElement("p");
+          subEl.className = "verify-clean-sub";
+          subEl.textContent = "Без регистрации просмотр недоступен. Войдите через Email, Telegram или по QR-коду с телевизора.";
+          wrap.appendChild(subEl);
+
+          const actions = document.createElement("div");
+          actions.className = "verify-clean-actions";
+
+          const emailBtn = document.createElement("button");
+          emailBtn.type = "button";
+          emailBtn.className = "auth-primary-btn";
+          emailBtn.textContent = "Войти / Регистрация по Email";
+          emailBtn.addEventListener("click", function () {
+            haptic("light");
+            openEmailAuthSheet("login");
+          });
+          actions.appendChild(emailBtn);
+
+          const tgBtn = document.createElement("button");
+          tgBtn.type = "button";
+          tgBtn.className = "auth-secondary-btn tg-btn";
+          tgBtn.textContent = "Войти через Telegram";
+          tgBtn.addEventListener("click", function () {
+            haptic("light");
+            openTelegramAuthSheet("login");
+          });
+          actions.appendChild(tgBtn);
+
+          const qrBtn = document.createElement("button");
+          qrBtn.type = "button";
+          qrBtn.className = "auth-secondary-btn";
+          qrBtn.textContent = "Вход по QR для TV";
+          qrBtn.addEventListener("click", function () {
+            haptic("light");
+            openQrAuthSheet();
+          });
+          actions.appendChild(qrBtn);
+
+          const qrTip = document.createElement("p");
+          qrTip.className = "auth-sheet-desc";
+          qrTip.style.margin = "2px 0 0";
+          qrTip.style.fontSize = "12px";
+          qrTip.textContent = "На телевизоре проще войти по QR-коду с телефона, чем вводить данные с пульта.";
+          actions.appendChild(qrTip);
+
+          wrap.appendChild(actions);
+          verifyGate.appendChild(wrap);
+          return true;
+        }
+
+        topCount.textContent = "Проверка";
 
         // Avoid re-rendering and resetting an already-mounted Turnstile challenge
         if (state.turnstileEnabled && state.turnstileSiteKey && verifyGate.dataset.mode === "turnstile" && gateTurnstileCtrl) {
@@ -5724,8 +5869,15 @@
         // Home discovery view: Spotlight + Netflix-style Horizontal Category Carousels + Full Grid
         let gridItems = filtered;
         if (state.tab === "catalog" && !hasActiveFilter && filtered.length > 0) {
-          const heroItem = filtered[0];
-          gridItems = filtered.slice(1);
+          let heroIdx = 0;
+          if (isKidModeActive()) {
+            const cartoonIdx = filtered.findIndex(function (it) {
+              return matchesCategory(it, "Мультфильм") || matchesCategory(it, "Семейный");
+            });
+            if (cartoonIdx !== -1) heroIdx = cartoonIdx;
+          }
+          const heroItem = filtered[heroIdx];
+          gridItems = filtered.slice(0, heroIdx).concat(filtered.slice(heroIdx + 1));
 
           const fCard = document.createElement("div");
           fCard.className = "featured-hero";
@@ -5968,6 +6120,11 @@
       }
 
       function openDetail(item, opts) {
+        if (state.requiresAuth || (state.requireAuthToWatch && !state.user)) {
+          showToast("Войдите или зарегистрируйтесь для просмотра");
+          renderCatalog();
+          return;
+        }
         if (!isItemAllowedForProfile(item, getActiveProfile())) {
           showToast("Скрыто ограничениями детского профиля");
           return;
@@ -6074,6 +6231,15 @@
             if (!item.original_title && data.original_title) item.original_title = data.original_title;
             if (!item.year && data.year) item.year = data.year;
             saveJson(LS_CATALOG, state.items);
+            const curProf = getActiveProfile();
+            if (curProf && curProf.is_kid && !isItemAllowedForProfile(item, curProf)) {
+              if (state.selectedItem && state.selectedItem.bot_id === item.bot_id) {
+                closeDetail(true);
+              }
+              renderCatalog();
+              showToast("Скрыто ограничениями детского профиля");
+              return;
+            }
           }
           if (state.selectedItem && state.selectedItem.bot_id === item.bot_id) {
             renderDetail(false);
@@ -7219,7 +7385,7 @@
       }
 
       function handleDeepLinkIfNeeded() {
-        if (state.deepLinkHandled || state.requiresVerification || !state.items.length) return;
+        if (state.deepLinkHandled || state.requiresVerification || state.requiresAuth || !state.items.length) return;
         const urlParams = new URLSearchParams(window.location.search);
         let pathId = "";
         const filmPathMatch = window.location.pathname.match(/^\/film\/([^/?#]+)/);
@@ -7309,6 +7475,23 @@
             throw new Error("HTTP " + resp.status);
           }
           const data = await resp.json();
+          if (data.requires_auth) {
+            state.requiresAuth = true;
+            state.requireAuthToWatch = true;
+            state.requiresVerification = false;
+            state.items = [];
+            try { localStorage.removeItem(LS_CATALOG); } catch (e) {}
+            if (typeof data.turnstile_enabled === "boolean") state.turnstileEnabled = data.turnstile_enabled;
+            if (typeof data.turnstile_site_key === "string") state.turnstileSiteKey = data.turnstile_site_key;
+            state.botUsername = data.bot_username || "";
+            state.miniappShortName = data.miniapp_short_name || "films";
+            renderCatalog();
+            return;
+          }
+          state.requiresAuth = false;
+          if (typeof data.require_auth_to_watch === "boolean") {
+            state.requireAuthToWatch = data.require_auth_to_watch;
+          }
           if (data.requires_verification) {
             state.requiresVerification = true;
             state.turnstileEnabled = Boolean(data.turnstile_enabled);
@@ -8097,6 +8280,11 @@
         }
 
         syncTopKidBadge();
+        const hadAuthLock = Boolean(state.requiresAuth);
+        state.requiresAuth = false;
+        if (hadAuthLock) {
+          fetchCatalog();
+        }
         if (mergeLocal) {
           syncLibraryWithServer(false);
         }
@@ -8154,6 +8342,9 @@
           if (res.ok && res.data) {
             state.authConfigured = Boolean(res.data.configured);
             state.resendEnabled = Boolean(res.data.resend_enabled);
+            if (typeof res.data.require_auth_to_watch === "boolean") {
+              state.requireAuthToWatch = res.data.require_auth_to_watch;
+            }
             if (typeof res.data.turnstile_enabled === "boolean") {
               state.turnstileEnabled = res.data.turnstile_enabled;
             }
@@ -8168,6 +8359,11 @@
               applyServerUser(res.data.user, true);
             } else {
               state.user = null;
+              if (state.requireAuthToWatch) {
+                state.requiresAuth = true;
+                state.items = [];
+                try { localStorage.removeItem(LS_CATALOG); } catch (e) {}
+              }
               syncTopKidBadge();
             }
           }
@@ -10792,6 +10988,11 @@
                   state.user = null;
                   state.childProfiles = [];
                   try { localStorage.removeItem(LS_LOCAL_PROFILES); } catch (e) {}
+                  if (state.requireAuthToWatch) {
+                    state.requiresAuth = true;
+                    state.items = [];
+                    try { localStorage.removeItem(LS_CATALOG); } catch (e) {}
+                  }
                   loadProfileLocalState("adult");
                   showToast("Вы вышли из аккаунта");
                 };

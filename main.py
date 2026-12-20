@@ -117,6 +117,7 @@ WEBHOOK_INCLUDE_UNBOUND = os.getenv("WEBHOOK_INCLUDE_UNBOUND", "false").strip().
 MINIAPP_SHORT_NAME = os.getenv("MINIAPP_SHORT_NAME", "films").strip().strip("/")
 BOT_CAPTCHA_ENABLED = os.getenv("BOT_CAPTCHA_ENABLED", "true").strip().lower() not in ("0", "false", "no")
 TV_BYPASS_CAPTCHA = os.getenv("TV_BYPASS_CAPTCHA", "true").strip().lower() not in ("0", "false", "no")
+REQUIRE_AUTH_TO_WATCH = os.getenv("REQUIRE_AUTH_TO_WATCH", "false").strip().lower() in ("1", "true", "yes", "on")
 APP_SETTINGS_FILE = "app_settings.json"
 _APP_SETTINGS_MARKER = "APP_SETTINGS"
 _APP_SETTINGS_META: dict[str, Any] = {}
@@ -3315,6 +3316,42 @@ def _build_video_buttons(
         buttons.append([Button.inline("✏️ Редактировать / Удалить", f"edit:open:{storage}:{msg_id}".encode("utf-8"))])
     return buttons
 
+async def _ensure_bot_watch_allowed(chat_id: int, *, edit_event=None) -> bool:
+    """When REQUIRE_AUTH_TO_WATCH is enabled, ensure recipient Telegram user is registered in Kino+."""
+    if not REQUIRE_AUTH_TO_WATCH:
+        return True
+    try:
+        cid = int(chat_id)
+    except Exception:
+        return True
+    if cid <= 0 or cid == ADMIN_ID:
+        return True
+    if auth_manager.is_configured:
+        try:
+            reg_user = await auth_manager.get_user_by_telegram_id(cid)
+            if reg_user:
+                return True
+        except Exception as e:
+            logger.warning(f"Auth check for TG user {cid} failed: {e}")
+            return False
+    msg_html = (
+        "🔐 <b>Доступ только для зарегистрированных пользователей</b>\n\n"
+        "Без регистрации просмотр фильмов и сериалов отключён.\n"
+        "Откройте кинотеатр и войдите в 1 клик (или по Email) — после этого видео сразу откроется."
+    )
+    btns = [
+        [_build_webapp_button("🎬 Войти и смотреть", FQDN)],
+        [Button.inline("🔑 Получить код входа", b"auth:code")],
+    ]
+    if edit_event:
+        try:
+            await edit_event.answer("🔐 Сначала зарегистрируйтесь в Kino+!", alert=True)
+        except Exception:
+            pass
+    await bot.send_message(cid, msg_html, parse_mode="html", buttons=btns, link_preview=False)
+    return False
+
+
 async def send_video_to_chat(
     chat_id: int,
     storage: str,
@@ -3323,6 +3360,8 @@ async def send_video_to_chat(
     kp_id: int | None = None,
     edit_event=None,
 ) -> bool:
+    if not await _ensure_bot_watch_allowed(chat_id, edit_event=edit_event):
+        return False
     s_key = make_storage_key(storage, msg_id)
     if s_key in DISABLED_IDS:
         if edit_event:
@@ -3457,6 +3496,8 @@ def _mark_inline_delivered(user_id: int, target_key: str) -> bool:
     return True
 
 async def _deliver_kp_on_demand_to_chat(chat_id: int, kp_id: int) -> None:
+    if not await _ensure_bot_watch_allowed(chat_id):
+        return
     existing = _lookup_cached_kp_target(kp_id)
     if existing:
         s_key = make_storage_key(*existing)
@@ -3502,6 +3543,8 @@ async def _deliver_kp_on_demand_to_chat(chat_id: int, kp_id: int) -> None:
         )
 
 async def _deliver_imdb_on_demand_to_chat(chat_id: int, imdb_id: str) -> None:
+    if not await _ensure_bot_watch_allowed(chat_id):
+        return
     clean_imdb = parse_imdb_id(imdb_id)
     if not clean_imdb:
         return
@@ -3710,7 +3753,7 @@ def _is_turnstile_active(request: Any = None) -> bool:
 
 
 def _load_app_settings_local() -> None:
-    global BOT_CAPTCHA_ENABLED, TV_BYPASS_CAPTCHA
+    global BOT_CAPTCHA_ENABLED, TV_BYPASS_CAPTCHA, REQUIRE_AUTH_TO_WATCH
     try:
         if os.path.exists(APP_SETTINGS_FILE):
             with open(APP_SETTINGS_FILE, "r", encoding="utf-8") as f:
@@ -3720,6 +3763,8 @@ def _load_app_settings_local() -> None:
                     BOT_CAPTCHA_ENABLED = data["bot_captcha_enabled"]
                 if isinstance(data.get("tv_bypass_captcha"), bool):
                     TV_BYPASS_CAPTCHA = data["tv_bypass_captcha"]
+                if isinstance(data.get("require_auth_to_watch"), bool):
+                    REQUIRE_AUTH_TO_WATCH = data["require_auth_to_watch"]
                 for k in ("meta_msg_id", "meta_storage", "meta_topic_id", "updated_ts"):
                     if k in data:
                         _APP_SETTINGS_META[k] = data[k]
@@ -3732,6 +3777,7 @@ def _save_app_settings_local() -> None:
         payload = {
             "bot_captcha_enabled": bool(BOT_CAPTCHA_ENABLED),
             "tv_bypass_captcha": bool(TV_BYPASS_CAPTCHA),
+            "require_auth_to_watch": bool(REQUIRE_AUTH_TO_WATCH),
             "meta_msg_id": _APP_SETTINGS_META.get("meta_msg_id"),
             "meta_storage": _APP_SETTINGS_META.get("meta_storage"),
             "meta_topic_id": _APP_SETTINGS_META.get("meta_topic_id"),
@@ -3751,12 +3797,13 @@ def _format_app_settings_tg_msg() -> str:
         f"⚙️ <b>{_APP_SETTINGS_MARKER}</b>",
         f"🛡 <b>Проверка на бота:</b> <code>{'on' if BOT_CAPTCHA_ENABLED else 'off'}</code>",
         f"📺 <b>Обход для ТВ:</b> <code>{'on' if TV_BYPASS_CAPTCHA else 'off'}</code>",
+        f"🔐 <b>Только по регистрации:</b> <code>{'on' if REQUIRE_AUTH_TO_WATCH else 'off'}</code>",
         f"🕒 <b>TS:</b> <code>{int(_APP_SETTINGS_META.get('updated_ts') or time.time())}</code>",
     ])
 
 
 def _maybe_recover_app_settings_from_msg(storage: str, msg: Any) -> bool:
-    global BOT_CAPTCHA_ENABLED, TV_BYPASS_CAPTCHA
+    global BOT_CAPTCHA_ENABLED, TV_BYPASS_CAPTCHA, REQUIRE_AUTH_TO_WATCH
     raw_txt = (getattr(msg, "raw_text", None) or "").strip()
     if not raw_txt or _APP_SETTINGS_MARKER not in raw_txt:
         return False
@@ -3767,13 +3814,16 @@ def _maybe_recover_app_settings_from_msg(storage: str, msg: Any) -> bool:
     prev_ts = float(_APP_SETTINGS_META.get("updated_ts") or 0.0)
     cap_m = re.search(r"Проверка на бота:\s*(on|off|true|false|1|0)", raw_txt, re.IGNORECASE)
     tv_m = re.search(r"Обход для ТВ:\s*(on|off|true|false|1|0)", raw_txt, re.IGNORECASE)
-    if not cap_m and not tv_m:
+    auth_m = re.search(r"Только по регистрации:\s*(on|off|true|false|1|0)", raw_txt, re.IGNORECASE)
+    if not cap_m and not tv_m and not auth_m:
         return False
     if rec_ts >= prev_ts:
         if cap_m:
             BOT_CAPTCHA_ENABLED = cap_m.group(1).lower() in ("on", "true", "1")
         if tv_m:
             TV_BYPASS_CAPTCHA = tv_m.group(1).lower() in ("on", "true", "1")
+        if auth_m:
+            REQUIRE_AUTH_TO_WATCH = auth_m.group(1).lower() in ("on", "true", "1")
         _APP_SETTINGS_META["meta_msg_id"] = int(msg.id)
         _APP_SETTINGS_META["meta_storage"] = storage
         _APP_SETTINGS_META["updated_ts"] = rec_ts
@@ -3838,14 +3888,18 @@ def _format_verify_panel_ui(status_note: str = "") -> tuple[str, list[list]]:
         lines.append("")
     cap_state = "🟢 <b>Включена</b>" if BOT_CAPTCHA_ENABLED else "🔴 <b>Отключена (доступ открыт всем)</b>"
     tv_state = "🟢 <b>Включён (ТВ без проверки)</b>" if TV_BYPASS_CAPTCHA else "🔴 <b>Выключен</b>"
+    auth_wall_state = "🔐 <b>Включён (без регистрации ничего нельзя смотреть)</b>" if REQUIRE_AUTH_TO_WATCH else "🔓 <b>Выключен (можно смотреть без аккаунта)</b>"
     ts_state = "настроен" if TURNSTILE_ENABLED else "не задан"
     lines.extend([
-        "🛡 <b>Управление проверкой на бота</b>\n",
-        f"• Общая проверка: {cap_state}",
-        f"• Обход для телевизоров (Smart TV): {tv_state}",
+        "🛡 <b>Управление доступом и защитой</b>\n",
+        f"• Проверка на бота: {cap_state}",
+        f"• Обход капчи для Smart TV: {tv_state}",
+        f"• Закрытый доступ (только с регистрацией): {auth_wall_state}",
         f"• Cloudflare Turnstile: <code>{ts_state}</code>",
         f"• Подтверждённых пользователей: <code>{len(VERIFIED_USERS)}</code>",
     ])
+    if REQUIRE_AUTH_TO_WATCH and not auth_manager.is_configured:
+        lines.append("\n⚠️ <i>Supabase не подключён — задайте SUPABASE_URL и SUPABASE_SERVICE_ROLE_KEY, чтобы пользователи могли входить.</i>")
     toggle_btn = (
         Button.inline("🔴 Отключить проверку на бота", b"verifycfg:off")
         if BOT_CAPTCHA_ENABLED
@@ -3856,7 +3910,13 @@ def _format_verify_panel_ui(status_note: str = "") -> tuple[str, list[list]]:
         if TV_BYPASS_CAPTCHA
         else Button.inline("📺 Для ТВ: проверять (ВЫКЛ)", b"verifycfg:tv_toggle")
     )
+    auth_btn = (
+        Button.inline("🔓 Разрешить просмотр без регистрации", b"verifycfg:auth_toggle")
+        if REQUIRE_AUTH_TO_WATCH
+        else Button.inline("🔐 Запретить просмотр без регистрации", b"verifycfg:auth_toggle")
+    )
     buttons = [
+        [auth_btn],
         [toggle_btn],
         [tv_btn],
         [
@@ -4800,7 +4860,8 @@ async def handle_start(event):
         "Я очищу название, присвою ID и выдам короткую ссылку для плеера.\n\n"
         "🛠 **Команды управления:**\n"
         "• `/app` — открыть встроенный Telegram Mini App кинотеатр\n"
-        "• `/verify` — панель управления проверкой на бота (отключить/включить, обход для Smart TV)\n"
+        "• `/verify` — панель доступа: запретить просмотр без регистрации, капча и обход для Smart TV\n"
+        "• `/auth_only` — быстро включить/выключить режим «без регистрации ничего нельзя смотреть»\n"
         "• `/verify_toggle` — быстро включить/выключить проверку на бота\n"
         "• `/verify_test` — протестировать проверку на бота на своём аккаунте\n"
         "• `/verify_reset [user_id | all]` — сбросить прохождение проверки пользователю\n"
@@ -4982,7 +5043,7 @@ async def handle_app_command(event):
 
 
 async def _handle_verifycfg_callback(event, data: str) -> None:
-    global BOT_CAPTCHA_ENABLED, TV_BYPASS_CAPTCHA
+    global BOT_CAPTCHA_ENABLED, TV_BYPASS_CAPTCHA, REQUIRE_AUTH_TO_WATCH
     if data == "verifycfg:close":
         await event.answer("Закрыто")
         try:
@@ -5032,13 +5093,49 @@ async def _handle_verifycfg_callback(event, data: str) -> None:
         await event.edit(txt, parse_mode="html", buttons=btns)
         return
 
+    if data == "verifycfg:auth_toggle":
+        REQUIRE_AUTH_TO_WATCH = not REQUIRE_AUTH_TO_WATCH
+        ok, info = await _persist_app_settings_to_telegram()
+        await event.answer("Только по регистрации (ВКЛ)" if REQUIRE_AUTH_TO_WATCH else "Свободный просмотр (ВКЛ)")
+        note = (
+            ("🔐 <b>Режим «без регистрации ничего нельзя смотреть» ВКЛЮЧЁН</b>" if REQUIRE_AUTH_TO_WATCH else "🔓 <b>Просмотр без регистрации снова РАЗРЕШЁН</b>")
+            + "\n"
+            + (f"💾 {html.escape(info)}" if ok else f"⚠️ В Telegram не сохранено: <code>{html.escape(info[:180])}</code>")
+        )
+        txt, btns = _format_verify_panel_ui(note)
+        await event.edit(txt, parse_mode="html", buttons=btns)
+        return
+
 
 @bot.on(events.NewMessage(pattern=r"^/verify(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_verify_panel(event):
-    """Show interactive control panel to turn bot verification ON/OFF and manage Smart TV bypass."""
+    """Show interactive control panel to turn bot verification ON/OFF, auth wall, and Smart TV bypass."""
     if not is_owner(event):
         return
     txt, btns = _format_verify_panel_ui()
+    await event.respond(txt, parse_mode="html", buttons=btns)
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:auth_only|reg_only|lock_watch)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_auth_only_toggle(event):
+    """Toggle strict registration wall on/off (blocks browsing & streaming without an account)."""
+    if not is_owner(event):
+        return
+    global REQUIRE_AUTH_TO_WATCH
+    arg = re.sub(r"^/(?:auth_only|reg_only|lock_watch)(?:@[A-Za-z0-9_]+)?", "", (event.raw_text or "").strip(), count=1).strip().lower()
+    if arg in ("on", "1", "true", "вкл"):
+        REQUIRE_AUTH_TO_WATCH = True
+    elif arg in ("off", "0", "false", "выкл"):
+        REQUIRE_AUTH_TO_WATCH = False
+    else:
+        REQUIRE_AUTH_TO_WATCH = not REQUIRE_AUTH_TO_WATCH
+    ok, info = await _persist_app_settings_to_telegram()
+    note = (
+        ("🔐 <b>Режим «без регистрации ничего нельзя смотреть» ВКЛЮЧЁН</b>" if REQUIRE_AUTH_TO_WATCH else "🔓 <b>Просмотр без регистрации РАЗРЕШЁН</b>")
+        + "\n"
+        + (f"💾 {html.escape(info)}" if ok else f"⚠️ В Telegram не сохранено: <code>{html.escape(info[:180])}</code>")
+    )
+    txt, btns = _format_verify_panel_ui(note)
     await event.respond(txt, parse_mode="html", buttons=btns)
 
 
@@ -9984,6 +10081,15 @@ async def handle_stream(request):
         "Vary": "Range, Origin",
     }
 
+    if REQUIRE_AUTH_TO_WATCH:
+        reg_user, _, _ = await _get_authenticated_user(request)
+        if not reg_user:
+            return web.Response(
+                status=401,
+                headers={**common_cors, "Cache-Control": "no-store"},
+                text="Authentication required to stream video",
+            )
+
     try:
         storage, msg_id, _ = await resolve_stream_target(request.match_info["message_id"], request)
     except LookupError as nf:
@@ -10245,6 +10351,23 @@ def _build_watch_extras_html(meta: dict) -> str:
 
 async def handle_watch(request):
     """Lightweight HTML5 player page for Telegram Inline / browser viewing."""
+    if REQUIRE_AUTH_TO_WATCH:
+        reg_user, _, _ = await _get_authenticated_user(request)
+        if not reg_user:
+            gate_html = (
+                "<!doctype html><html lang='ru'><head><meta charset='utf-8'/>"
+                "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
+                "<title>Вход в Kino+</title>"
+                "<style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0a0b0e;color:#f5f5f7;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:24px;text-align:center}"
+                ".card{max-width:380px;background:#151821;border:1px solid rgba(255,255,255,.09);border-radius:22px;padding:28px 22px}"
+                "h2{margin:0 0 10px;font-size:21px}p{margin:0 0 20px;color:#9ea4b3;font-size:14px;line-height:1.45}"
+                "a{display:inline-block;padding:12px 22px;border-radius:999px;background:#f5f5f7;color:#0a0b0e;font-weight:700;text-decoration:none;font-size:14px}</style>"
+                "</head><body><div class='card'><h2>Доступ только по регистрации</h2>"
+                "<p>Чтобы смотреть фильмы и сериалы в Kino+, войдите или зарегистрируйтесь.</p>"
+                "<a href='/'>Войти в Kino+</a></div></body></html>"
+            )
+            return web.Response(status=401, content_type="text/html", charset="utf-8", text=gate_html, headers={"Cache-Control": "no-store"})
+
     try:
         storage, msg_id, kp_id = await resolve_stream_target(request.match_info["message_id"], request)
     except LookupError:
@@ -10794,7 +10917,27 @@ def _authenticate_miniapp_request(request) -> tuple[int | None, web.Response | N
 
 
 async def handle_miniapp_catalog(request):
-    """Return live catalog JSON for the Telegram Mini App (instant cached + gzipped + bot verification check)."""
+    """Return live catalog JSON for the Telegram Mini App (instant cached + gzipped + auth/bot gates)."""
+    if REQUIRE_AUTH_TO_WATCH:
+        reg_user, _, _ = await _get_authenticated_user(request)
+        if not reg_user:
+            turnstile_active = _is_turnstile_active(request)
+            return web.json_response(
+                {
+                    "requires_auth": True,
+                    "require_auth_to_watch": True,
+                    "requires_verification": False,
+                    "turnstile_enabled": turnstile_active,
+                    "turnstile_site_key": TURNSTILE_SITE_KEY if turnstile_active else "",
+                    "bot_username": BOT_USERNAME,
+                    "miniapp_short_name": MINIAPP_SHORT_NAME,
+                    "configured": auth_manager.is_configured,
+                    "items": [],
+                    "total": 0,
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+
     _, early_resp = _authenticate_miniapp_request(request)
     if early_resp is not None:
         return early_resp
@@ -10817,12 +10960,14 @@ async def handle_miniapp_catalog(request):
         bool(intro_payload),
     )
     turnstile_active = _is_turnstile_active(request)
-    cache_key = ("v9", _catalog_version, _title_extras_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME, intro_sig, TURNSTILE_SITE_KEY if turnstile_active else "")
+    cache_key = ("v10", _catalog_version, _title_extras_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME, intro_sig, TURNSTILE_SITE_KEY if turnstile_active else "", bool(REQUIRE_AUTH_TO_WATCH))
     if not search_q and not type_filter:
         if _MINIAPP_CATALOG_CACHE["key"] != cache_key or not _MINIAPP_CATALOG_CACHE["raw"]:
             all_items = _build_site_catalog_items(include_unbound=True)
             payload_bytes = json.dumps(
                 {
+                    "requires_auth": False,
+                    "require_auth_to_watch": bool(REQUIRE_AUTH_TO_WATCH),
                     "requires_verification": False,
                     "turnstile_enabled": turnstile_active,
                     "turnstile_site_key": TURNSTILE_SITE_KEY if turnstile_active else "",
@@ -10912,6 +11057,10 @@ async def handle_miniapp_catalog(request):
 
 async def handle_miniapp_tmdb(request):
     """On-demand TMDB + OMDb metadata, ratings & cast lookup for a Mini App item."""
+    if REQUIRE_AUTH_TO_WATCH:
+        reg_user, _, _ = await _get_authenticated_user(request)
+        if not reg_user:
+            return _no_store_json({"error": "Требуется вход в аккаунт"}, 401)
     _, early_resp = _authenticate_miniapp_request(request)
     if early_resp is not None:
         return early_resp
@@ -11219,6 +11368,7 @@ async def handle_auth_me(request):
     return _no_store_json({
         "configured": auth_manager.is_configured,
         "resend_enabled": auth_manager.resend_configured,
+        "require_auth_to_watch": bool(REQUIRE_AUTH_TO_WATCH),
         "turnstile_enabled": turnstile_active,
         "turnstile_site_key": TURNSTILE_SITE_KEY if turnstile_active else "",
         "support_username": SUPPORT_USERNAME,
