@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
   <title>Kino+</title>
   <meta name="theme-color" content="#000000" id="themeColorMeta" />
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
@@ -78,10 +78,14 @@
       overflow-x: hidden;
     }
 
-    button, input, select {
+    button, input, select, textarea {
       font: inherit;
       color: inherit;
       touch-action: manipulation;
+    }
+
+    input, textarea {
+      font-size: 16px;
     }
 
     a {
@@ -149,6 +153,7 @@
       flex-direction: column;
       padding-top: calc(53px + var(--safe-top));
       padding-bottom: calc(96px + var(--safe-bottom));
+      overflow-x: clip;
     }
 
     /* Fixed Top App Bar (always follows user, compact height, prominent logo) */
@@ -307,7 +312,7 @@
       background: transparent;
       outline: none;
       color: var(--tg-theme-text-color);
-      font-size: 15px;
+      font-size: 16px;
       min-height: 42px;
     }
 
@@ -346,7 +351,7 @@
       overflow-x: auto;
       scrollbar-width: none;
       padding-bottom: 4px;
-      margin-bottom: 14px;
+      margin-bottom: 20px;
       -webkit-overflow-scrolling: touch;
     }
 
@@ -379,30 +384,28 @@
       border-color: var(--tg-theme-button-color);
     }
 
-    /* Featured Recommendation Hero — Clean frameless cinematic banner (no card box) */
+    /* Featured Recommendation Hero — Full-bleed edge-to-edge seamless banner */
+    #featuredSlot:empty {
+      display: none;
+    }
+
     .featured-hero {
       position: relative;
       display: flex;
       flex-direction: column;
       justify-content: flex-end;
-      width: 100%;
-      aspect-ratio: 4 / 5;
-      max-height: 440px;
-      margin: 0 0 24px;
-      padding: 20px 18px 20px;
+      width: 100vw;
+      margin: -14px calc(50% - 50vw) 18px;
+      padding: 40px 0 26px;
+      height: clamp(360px, 56vh, 470px);
       border: none;
-      border-radius: 24px;
-      background: #0d0d10;
+      border-radius: 0;
+      background: #000000;
       box-shadow: none;
       overflow: hidden;
       cursor: pointer;
       text-align: left;
-      transition: transform 200ms var(--ease-out);
       animation: cardReveal 320ms var(--ease-out) both;
-    }
-
-    .featured-hero:active {
-      transform: scale(0.985);
     }
 
     .featured-hero-img {
@@ -425,17 +428,35 @@
       inset: 0;
       background: linear-gradient(
         180deg,
-        rgba(0, 0, 0, 0.04) 0%,
-        rgba(0, 0, 0, 0.14) 42%,
-        rgba(0, 0, 0, 0.78) 76%,
-        rgba(0, 0, 0, 0.94) 100%
+        rgba(0, 0, 0, 0.22) 0%,
+        rgba(0, 0, 0, 0.06) 30%,
+        rgba(0, 0, 0, 0.62) 64%,
+        rgba(0, 0, 0, 0.9) 86%,
+        #000000 100%
       );
       pointer-events: none;
     }
 
-    .featured-info {
+    :root[data-theme="light"] .featured-hero-scrim {
+      background: linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.14) 0%,
+        rgba(0, 0, 0, 0.06) 32%,
+        rgba(0, 0, 0, 0.64) 68%,
+        rgba(0, 0, 0, 0.9) 100%
+      );
+    }
+
+    .featured-hero-content {
       position: relative;
       z-index: 2;
+      width: 100%;
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 0 16px;
+    }
+
+    .featured-info {
       display: flex;
       flex-direction: column;
       gap: 6px;
@@ -458,6 +479,7 @@
       letter-spacing: -0.025em;
       color: #ffffff;
       margin: 0;
+      text-wrap: balance;
       display: -webkit-box;
       -webkit-line-clamp: 2;
       -webkit-box-orient: vertical;
@@ -496,6 +518,7 @@
       color: #ffffff;
       font-size: 14px;
       font-weight: 700;
+      white-space: nowrap;
       cursor: pointer;
       transition: transform 140ms var(--ease-out), opacity 160ms var(--ease-out);
     }
@@ -519,6 +542,7 @@
       color: #ffffff;
       font-size: 14px;
       font-weight: 600;
+      white-space: nowrap;
       cursor: pointer;
       transition: transform 140ms var(--ease-out), background-color 160ms var(--ease-out);
     }
@@ -530,26 +554,41 @@
 
     @media (min-width: 720px) {
       .featured-hero {
-        aspect-ratio: 21 / 9;
-        min-height: 330px;
-        max-height: 440px;
-        padding: 28px 30px 28px;
+        height: clamp(400px, 56vh, 540px);
+        margin-bottom: 22px;
+        padding: 48px 0 36px;
       }
       .featured-hero-scrim {
         background: linear-gradient(
           90deg,
-          rgba(0, 0, 0, 0.86) 0%,
+          rgba(0, 0, 0, 0.88) 0%,
           rgba(0, 0, 0, 0.56) 44%,
           rgba(0, 0, 0, 0.08) 100%
         ),
         linear-gradient(
           180deg,
-          rgba(0, 0, 0, 0.02) 0%,
-          rgba(0, 0, 0, 0.65) 100%
+          rgba(0, 0, 0, 0.2) 0%,
+          rgba(0, 0, 0, 0.04) 24%,
+          rgba(0, 0, 0, 0.58) 76%,
+          #000000 100%
+        );
+      }
+      :root[data-theme="light"] .featured-hero-scrim {
+        background: linear-gradient(
+          90deg,
+          rgba(0, 0, 0, 0.84) 0%,
+          rgba(0, 0, 0, 0.52) 44%,
+          rgba(0, 0, 0, 0.08) 100%
+        ),
+        linear-gradient(
+          180deg,
+          rgba(0, 0, 0, 0.14) 0%,
+          rgba(0, 0, 0, 0.04) 28%,
+          rgba(0, 0, 0, 0.68) 100%
         );
       }
       .featured-title {
-        font-size: 34px;
+        font-size: 36px;
       }
     }
 
@@ -1594,6 +1633,73 @@
       line-height: 1.58;
       color: var(--tg-theme-hint-color);
       margin: 0;
+    }
+
+    .extra-links-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      animation: cardReveal 360ms var(--ease-out) 80ms both;
+    }
+
+    .extra-link-card {
+      flex: 1 1 200px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      min-height: 46px;
+      padding: 10px 15px;
+      border-radius: 18px;
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      color: var(--tg-theme-text-color);
+      font-size: 13.5px;
+      font-weight: 600;
+      text-align: left;
+      text-decoration: none;
+      cursor: pointer;
+      min-width: 0;
+      transition: transform 140ms var(--ease-out), border-color 160ms var(--ease-out);
+    }
+
+    button.extra-link-card:active,
+    a.extra-link-card:active {
+      transform: scale(0.98);
+    }
+
+    div.extra-link-card {
+      cursor: default;
+    }
+
+    .extra-link-copy {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      gap: 1px;
+    }
+
+    .extra-link-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--tg-theme-hint-color);
+      line-height: 1.2;
+    }
+
+    .extra-link-text {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--tg-theme-text-color);
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .extra-link-arrow {
+      color: var(--tg-theme-link-color);
+      font-size: 14px;
+      flex-shrink: 0;
     }
 
     /* Cast / Actors Strip */
@@ -2876,7 +2982,7 @@
       background: var(--tg-theme-bg-color);
       color: var(--tg-theme-text-color);
       padding: 12px 14px;
-      font-size: 15px;
+      font-size: 16px;
       font-family: inherit;
       line-height: 1.48;
       resize: vertical;
@@ -3007,6 +3113,8 @@
 
       <!-- Catalog / Continue / Favorites View -->
       <section class="catalog-view" id="catalogView">
+        <div id="featuredSlot"></div>
+
         <div class="search-box" id="searchBox">
           <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="8"></circle>
@@ -3029,7 +3137,6 @@
 
         <div class="filter-row" id="filterRow" role="tablist" aria-label="Категории"></div>
 
-        <div id="featuredSlot"></div>
         <div id="netflixShelves" class="netflix-shelves"></div>
 
         <div class="section-head" id="sectionHead">
@@ -3129,6 +3236,8 @@
             <div class="detail-genres-line" id="detailGenresLine" style="display:none;"></div>
             <p class="detail-desc" id="detailDesc"></p>
           </div>
+
+          <div class="extra-links-bar" id="extraLinksBar" style="display:none;"></div>
 
           <!-- Full-Width Seasons & Episodes Strip -->
           <div class="episodes-panel" id="episodesPanel" style="display:none;">
@@ -4322,7 +4431,10 @@
           actions.appendChild(moreBtn);
           info.appendChild(actions);
 
-          fCard.appendChild(info);
+          const infoWrap = document.createElement("div");
+          infoWrap.className = "featured-hero-content";
+          infoWrap.appendChild(info);
+          fCard.appendChild(infoWrap);
           fCard.addEventListener("click", function () {
             openDetail(heroItem);
           });
@@ -5072,6 +5184,85 @@
 
         const hasNext = Boolean(getNextEpisodeCoords());
         nextEpBtn.style.display = hasNext ? "inline-flex" : "none";
+
+        const extraLinksBar = document.getElementById("extraLinksBar");
+        if (extraLinksBar) {
+          extraLinksBar.innerHTML = "";
+          const activeCollab = (curEp && curEp.collab) || item.collab || null;
+          const activeDisc = (curEp && curEp.discussion) || item.discussion || null;
+          const safeUrl = function (raw) {
+            const s = String(raw || "").trim();
+            if (!s) return "";
+            try {
+              const u = new URL(s);
+              return (u.protocol === "https:" || u.protocol === "http:") ? u.href : "";
+            } catch (_) {
+              return "";
+            }
+          };
+
+          if (activeCollab && activeCollab.text) {
+            const cUrl = safeUrl(activeCollab.url);
+            const el = document.createElement(cUrl ? "button" : "div");
+            if (cUrl) el.type = "button";
+            el.className = "extra-link-card";
+            const copy = document.createElement("div");
+            copy.className = "extra-link-copy";
+            const lbl = document.createElement("span");
+            lbl.className = "extra-link-label";
+            lbl.textContent = "Сотрудничество";
+            const txt = document.createElement("span");
+            txt.className = "extra-link-text";
+            txt.textContent = String(activeCollab.text);
+            copy.appendChild(lbl);
+            copy.appendChild(txt);
+            el.appendChild(copy);
+            if (cUrl) {
+              const arr = document.createElement("span");
+              arr.className = "extra-link-arrow";
+              arr.setAttribute("aria-hidden", "true");
+              arr.textContent = "›";
+              el.appendChild(arr);
+              el.addEventListener("click", function () {
+                haptic("light");
+                openExternalUrl(cUrl);
+              });
+            }
+            extraLinksBar.appendChild(el);
+          }
+
+          if (activeDisc && activeDisc.url) {
+            const dUrl = safeUrl(activeDisc.url);
+            if (dUrl) {
+              const el = document.createElement("button");
+              el.type = "button";
+              el.className = "extra-link-card";
+              const copy = document.createElement("div");
+              copy.className = "extra-link-copy";
+              const lbl = document.createElement("span");
+              lbl.className = "extra-link-label";
+              lbl.textContent = "Telegram";
+              const txt = document.createElement("span");
+              txt.className = "extra-link-text";
+              txt.textContent = String(activeDisc.label || "Обсуждение");
+              copy.appendChild(lbl);
+              copy.appendChild(txt);
+              el.appendChild(copy);
+              const arr = document.createElement("span");
+              arr.className = "extra-link-arrow";
+              arr.setAttribute("aria-hidden", "true");
+              arr.textContent = "›";
+              el.appendChild(arr);
+              el.addEventListener("click", function () {
+                haptic("light");
+                openExternalUrl(dUrl);
+              });
+              extraLinksBar.appendChild(el);
+            }
+          }
+
+          extraLinksBar.style.display = extraLinksBar.children.length ? "flex" : "none";
+        }
 
         const playBtn = document.getElementById("playNowBtn");
         const prog = state.progressMap[item.bot_id];

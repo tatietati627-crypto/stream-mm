@@ -29,7 +29,16 @@ from aiohttp import web
 from dotenv import load_dotenv
 from telethon import TelegramClient, events, Button
 from telethon.sessions import MemorySession, StringSession
-from telethon.errors import FloodWaitError, ApiIdInvalidError, TokenInvalidError, MessageNotModifiedError
+from telethon.errors import (
+    ApiIdInvalidError,
+    ChannelPrivateError,
+    ChatAdminRequiredError,
+    ChatWriteForbiddenError,
+    FloodWaitError,
+    MessageNotModifiedError,
+    TokenInvalidError,
+    UserNotParticipantError,
+)
 from telethon.tl.types import (
     DocumentAttributeFilename,
     DocumentAttributeVideo,
@@ -46,6 +55,7 @@ from grabber import (
     GrabberManager,
     _detect_category,
     _extract_document_filename,
+    _has_video_media,
     _normalize_key,
     _parse_se_from_text,
 )
@@ -345,7 +355,7 @@ def extract_clean_title(message, fallback_filename: str) -> str:
         stripped = line.strip()
         if not stripped:
             continue
-        if stripped.startswith((DISABLED_MARKER, "🆔", "🔗", "🎞", "🖼", "📂")):
+        if stripped.startswith((DISABLED_MARKER, "🆔", "🔗", "🎞", "🖼", "📂", "🤝", "💬")):
             continue
         if stripped.lower().startswith("uploaded by user"):
             continue
@@ -535,6 +545,167 @@ BOT_SELF_ID: int | None = None
 INLINE_SELECTION_CACHE: dict[tuple[int, str], dict] = {}
 DELIVERED_INLINE_CACHE: dict[tuple[int, str], float] = {}
 POSTER_TEXT_RE = re.compile(r"🖼\s*Постер:\s*(https?://\S+)", re.IGNORECASE)
+COLLAB_TEXT_RE = re.compile(r"🤝\s*Сотрудничество:\s*(.+)", re.IGNORECASE)
+DISCUSSION_TEXT_RE = re.compile(r"💬\s*Обсуждение:\s*(.+)", re.IGNORECASE)
+
+TITLE_EXTRAS_FILE = "title_extras.json"
+_title_extras_version: int = 0
+
+
+def _normalize_tg_or_http_url(raw: str) -> str:
+    val = (raw or "").strip()
+    if not val:
+        return ""
+    if re.fullmatch(r"@[A-Za-z0-9_]{3,64}", val):
+        return f"https://t.me/{val[1:]}"
+    if re.match(r"^(?:t\.me|telegram\.me)/\S+$", val, re.IGNORECASE):
+        val = f"https://{val}"
+    try:
+        parsed = urlparse(val)
+    except Exception:
+        return ""
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return ""
+    return val
+
+
+def _parse_collab_value(raw: str) -> tuple[str, str]:
+    val = (raw or "").strip()
+    if not val:
+        return "", ""
+    if "|" in val:
+        left, right = val.split("|", 1)
+        left_s = left.strip()
+        right_url = _normalize_tg_or_http_url(right.strip())
+        if right_url:
+            return (left_s or "Сотрудничество"), right_url
+        left_url = _normalize_tg_or_http_url(left_s)
+        if left_url:
+            return (right.strip() or "Сотрудничество"), left_url
+        return val, ""
+    # Check trailing url or @username inside caption value
+    url_m = re.search(r"((?:https?://|t\.me/|telegram\.me/)\S+|@[A-Za-z0-9_]{3,64})\s*$", val, re.IGNORECASE)
+    if url_m:
+        cand_url = _normalize_tg_or_http_url(url_m.group(1))
+        if cand_url:
+            label = val[: url_m.start()].strip(" |-—–·•()")
+            return (label or "Сотрудничество"), cand_url
+    return val, ""
+
+
+def _parse_discussion_value(raw: str) -> tuple[str, str]:
+    val = (raw or "").strip()
+    if not val:
+        return "", ""
+    if "|" in val:
+        left, right = val.split("|", 1)
+        url_r = _normalize_tg_or_http_url(right.strip())
+        if url_r:
+            return (left.strip() or "Обсуждение"), url_r
+        url_l = _normalize_tg_or_http_url(left.strip())
+        if url_l:
+            return (right.strip() or "Обсуждение"), url_l
+        return "", ""
+    norm = _normalize_tg_or_http_url(val)
+    if norm:
+        return "Обсуждение", norm
+    url_m = re.search(r"((?:https?://|t\.me/|telegram\.me/)\S+|@[A-Za-z0-9_]{3,64})\s*$", val, re.IGNORECASE)
+    if url_m:
+        cand_url = _normalize_tg_or_http_url(url_m.group(1))
+        if cand_url:
+            label = val[: url_m.start()].strip(" |-—–·•()")
+            return (label or "Обсуждение"), cand_url
+    return "", ""
+
+
+def _format_collab_caption_value(text: str = "", url: str = "") -> str:
+    t = (text or "").strip()
+    u = _normalize_tg_or_http_url(url)
+    if t and u:
+        return f"{t} | {u}"
+    if t:
+        return t
+    return u
+
+
+def _format_discussion_caption_value(label: str = "", url: str = "") -> str:
+    u = _normalize_tg_or_http_url(url)
+    if not u:
+        return ""
+    lbl = (label or "").strip()
+    if lbl and lbl != "Обсуждение":
+        return f"{lbl} | {u}"
+    return u
+
+
+def load_title_extras() -> dict[str, dict[str, Any]]:
+    try:
+        if os.path.exists(TITLE_EXTRAS_FILE):
+            with open(TITLE_EXTRAS_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                return {str(k): dict(v) for k, v in raw.items() if isinstance(v, dict)}
+    except Exception as e:
+        logger.warning(f"Failed to load {TITLE_EXTRAS_FILE}: {e}")
+    return {}
+
+
+def save_title_extras(data: dict[str, dict[str, Any]]) -> None:
+    global _title_extras_version
+    _title_extras_version += 1
+    try:
+        cleaned = {k: v for k, v in sorted(data.items()) if isinstance(v, dict) and v}
+        with open(TITLE_EXTRAS_FILE, "w", encoding="utf-8") as f:
+            json.dump(cleaned, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        logger.warning(f"Failed to save {TITLE_EXTRAS_FILE}: {e}")
+
+
+TITLE_EXTRAS: dict[str, dict[str, Any]] = load_title_extras()
+
+
+def _get_group_key_for_entry(entry: dict[str, Any], s_key: str = "") -> str:
+    raw_kp = entry.get("kp_id")
+    kp_val = int(raw_kp) if (raw_kp and str(raw_kp).isdigit()) else None
+    imdb_val = parse_imdb_id(entry.get("imdb_id"))
+    if kp_val is not None:
+        return f"kp:{kp_val}"
+    if imdb_val is not None:
+        return f"imdb:{imdb_val}"
+    raw_base = _series_base_title(str(entry.get("title") or ""))
+    clean_q, _ = _prepare_enrich_query(raw_base)
+    if clean_q:
+        return f"title:{_normalize_key(clean_q)}"
+    if s_key:
+        return f"skey:{s_key}"
+    st = "forum" if entry.get("storage") == "forum" else "bin"
+    mid = int(entry.get("id") or 0)
+    return f"skey:{make_storage_key(st, mid)}"
+
+
+def _build_collab_obj(text: str = "", url: str = "") -> dict[str, str] | None:
+    t = (text or "").strip()
+    u = _normalize_tg_or_http_url(url)
+    if not t and not u:
+        return None
+    return {"text": t or "Сотрудничество", "url": u or ""}
+
+
+def _build_discussion_obj(label: str = "", url: str = "") -> dict[str, str] | None:
+    u = _normalize_tg_or_http_url(url)
+    if not u:
+        return None
+    return {"label": (label or "").strip() or "Обсуждение", "url": u}
+
+
+def _resolve_entry_extras(entry: dict[str, Any], s_key: str = "") -> tuple[dict[str, str] | None, dict[str, str] | None]:
+    g_key = _get_group_key_for_entry(entry, s_key)
+    t_ext = TITLE_EXTRAS.get(g_key) or {}
+    ep_collab = _build_collab_obj(str(entry.get("collab_text") or ""), str(entry.get("collab_url") or ""))
+    title_collab = _build_collab_obj(str(t_ext.get("collab_text") or ""), str(t_ext.get("collab_url") or ""))
+    ep_disc = _build_discussion_obj(str(entry.get("discussion_label") or ""), str(entry.get("discussion_url") or ""))
+    title_disc = _build_discussion_obj(str(t_ext.get("discussion_label") or ""), str(t_ext.get("discussion_url") or ""))
+    return (ep_collab or title_collab), (ep_disc or title_disc)
 
 
 def _invalidate_storage_msg_cache(storage: str, msg_id: int) -> None:
@@ -1065,6 +1236,9 @@ def upsert_catalog_entry(
     resolved_poster = (poster_url or prev.get("poster") or "").strip()
     if resolved_poster:
         entry["poster"] = resolved_poster
+    for keep_key in ("custom_title", "collab_text", "collab_url", "discussion_label", "discussion_url"):
+        if prev.get(keep_key):
+            entry[keep_key] = prev[keep_key]
     entry["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     CATALOG[s_key] = entry
     save_catalog(CATALOG)
@@ -1300,6 +1474,7 @@ def _build_site_catalog_items(
         fallback_raw_title = ""
         first_code = ""
         first_size = ""
+        custom_title_val = ""
         for st_i, mid_i, _, e in entries:
             u_at = str(e.get("updated_at") or "")
             if u_at > latest_updated:
@@ -1308,6 +1483,8 @@ def _build_site_catalog_items(
                 poster_val = str(e["poster"]).strip()
             if not fallback_raw_title and e.get("title"):
                 fallback_raw_title = str(e["title"]).strip()
+            if not custom_title_val and e.get("custom_title") and e.get("title"):
+                custom_title_val = _series_base_title(str(e["title"]).strip()) or str(e["title"]).strip()
             if not first_code:
                 first_code = str(e.get("code") or build_code_id(st_i, mid_i))
             if not first_size and e.get("size"):
@@ -1327,8 +1504,17 @@ def _build_site_catalog_items(
             (kp_meta.year if kp_meta and kp_meta.year else None)
             or exp_year
         )
+        t_ext_key = (
+            f"kp:{kp_val}"
+            if kp_val is not None
+            else (f"imdb:{entry_imdb}" if entry_imdb is not None else _get_group_key_for_entry(entries[0][3], make_storage_key(entries[0][0], entries[0][1])))
+        )
+        t_ext = TITLE_EXTRAS.get(t_ext_key) or {}
+        if not custom_title_val and t_ext.get("custom_title"):
+            custom_title_val = str(t_ext["custom_title"]).strip()
         source_title = (
-            (kp_meta.title if kp_meta and kp_meta.title else "")
+            custom_title_val
+            or (kp_meta.title if kp_meta and kp_meta.title else "")
             or (str(exp_rec.get("title") or "") if exp_rec else "")
             or fallback_raw_title
             or bot_id
@@ -1351,6 +1537,8 @@ def _build_site_catalog_items(
                 ep_num = 1
                 while ep_num in bucket:
                     ep_num += 1
+            ep_collab = _build_collab_obj(str(e.get("collab_text") or ""), str(e.get("collab_url") or ""))
+            ep_disc = _build_discussion_obj(str(e.get("discussion_label") or ""), str(e.get("discussion_url") or ""))
             bucket[ep_num] = {
                 "number": int(ep_num),
                 "stream_id": stream_tok,
@@ -1358,6 +1546,8 @@ def _build_site_catalog_items(
                 "size": str(e.get("size") or "").strip() or None,
                 "url": f"{FQDN}{build_stream_path(st, mid)}",
                 "title": None,
+                "collab": ep_collab,
+                "discussion": ep_disc,
             }
 
         seasons_list = [
@@ -1461,6 +1651,8 @@ def _build_site_catalog_items(
         runtime_val = tmdb_fields.get("runtime") or omdb_fields.get("runtime")
         countries_val = tmdb_fields.get("countries") or omdb_fields.get("countries") or []
 
+        title_collab = _build_collab_obj(str(t_ext.get("collab_text") or ""), str(t_ext.get("collab_url") or ""))
+        title_disc = _build_discussion_obj(str(t_ext.get("discussion_label") or ""), str(t_ext.get("discussion_url") or ""))
         items.append(
             {
                 "bot_id": bot_id,
@@ -1490,6 +1682,8 @@ def _build_site_catalog_items(
                 "description": desc_val,
                 "genres": genres_val,
                 "cast": cast_val,
+                "collab": title_collab,
+                "discussion": title_disc,
                 "updated_at": updated_at,
                 "seasons": seasons_list,
             }
@@ -1744,6 +1938,19 @@ def _build_catalog_entry_from_msg(msg, file_name: str, file_size: int, storage: 
         entry["imdb_id"] = imdb_id
     if poster_url:
         entry["poster"] = poster_url
+    collab_match = COLLAB_TEXT_RE.search(raw_txt)
+    if collab_match:
+        c_text, c_url = _parse_collab_value(collab_match.group(1))
+        if c_text:
+            entry["collab_text"] = c_text
+        if c_url:
+            entry["collab_url"] = c_url
+    disc_match = DISCUSSION_TEXT_RE.search(raw_txt)
+    if disc_match:
+        d_label, d_url = _parse_discussion_value(disc_match.group(1))
+        if d_url:
+            entry["discussion_url"] = d_url
+            entry["discussion_label"] = d_label or "Обсуждение"
     return entry
 
 async def verify_catalog_ids_in_channel(storage_keys: list[str]) -> tuple[set[str], set[str]]:
@@ -2534,6 +2741,9 @@ def _enrich_item_meta(item: dict) -> dict:
         or (tmdb_cached.poster_url if tmdb_cached else "")
         or (omdb_cached.poster_url if omdb_cached else "")
     )
+    s_key = make_storage_key(storage, msg_id)
+    resolved_collab, resolved_discussion = _resolve_entry_extras(item, s_key)
+    resolved_series_title = item.get("title", "") if item.get("custom_title") else series_title
     return {
         **item,
         "storage": storage,
@@ -2556,7 +2766,9 @@ def _enrich_item_meta(item: dict) -> dict:
         "rating_kp": rating_kp,
         "year": year or (tmdb_cached.year if tmdb_cached else None) or (omdb_cached.year if omdb_cached else None),
         "seasons": seasons,
-        "series_title": series_title,
+        "series_title": resolved_series_title,
+        "collab": resolved_collab,
+        "discussion": resolved_discussion,
     }
 
 def _get_series_episodes(kp_id: int) -> list[tuple[int, int, str, int]]:
@@ -2587,7 +2799,14 @@ def _get_series_episodes(kp_id: int) -> list[tuple[int, int, str, int]]:
     episodes_list.sort(key=lambda t: (t[0], t[1], 0 if t[2] == "bin" else 1, t[3]))
     return episodes_list
 
-def _build_video_buttons(storage: str, msg_id: int, kp_id: int | None, item_meta: dict) -> list[list]:
+def _build_video_buttons(
+    storage: str,
+    msg_id: int,
+    kp_id: int | None,
+    item_meta: dict,
+    *,
+    is_admin: bool = False,
+) -> list[list]:
     buttons: list[list] = []
     if kp_id:
         ep_list = _get_series_episodes(kp_id)
@@ -2628,6 +2847,21 @@ def _build_video_buttons(storage: str, msg_id: int, kp_id: int | None, item_meta
         }
     )
     buttons.append([Button.url("🎬 Смотреть онлайн", watch_url)])
+    extra_row = []
+    disc = item_meta.get("discussion")
+    if isinstance(disc, dict) and disc.get("url"):
+        disc_url = _normalize_tg_or_http_url(str(disc["url"]))
+        if disc_url:
+            extra_row.append(Button.url(f"💬 {str(disc.get('label') or 'Обсуждение')[:24]}", disc_url))
+    collab = item_meta.get("collab")
+    if isinstance(collab, dict) and collab.get("url"):
+        collab_url = _normalize_tg_or_http_url(str(collab["url"]))
+        if collab_url:
+            extra_row.append(Button.url(f"🤝 {str(collab.get('text') or 'Партнёр')[:22]}", collab_url))
+    if extra_row:
+        buttons.append(extra_row)
+    if is_admin:
+        buttons.append([Button.inline("✏️ Редактировать / Удалить", f"edit:open:{storage}:{msg_id}".encode("utf-8"))])
     return buttons
 
 async def send_video_to_chat(
@@ -2709,12 +2943,21 @@ async def send_video_to_chat(
     if cast_names:
         lines.append(f"👥 <b>В ролях:</b> {html.escape(', '.join(cast_names))}")
 
+    collab = meta.get("collab")
+    if isinstance(collab, dict) and collab.get("text"):
+        c_txt = html.escape(str(collab["text"]))
+        c_url = _normalize_tg_or_http_url(str(collab.get("url") or ""))
+        if c_url:
+            lines.append(f'🤝 <b>Сотрудничество:</b> <a href="{html.escape(c_url)}">{c_txt}</a>')
+        else:
+            lines.append(f"🤝 <b>Сотрудничество:</b> {c_txt}")
+
     if BRAND_FOOTER:
         lines.append("")
         lines.append(html.escape(BRAND_FOOTER))
 
     caption = "\n".join(lines)
-    buttons = _build_video_buttons(storage, msg_id, resolved_kp, meta)
+    buttons = _build_video_buttons(storage, msg_id, resolved_kp, meta, is_admin=(chat_id == ADMIN_ID))
 
     if edit_event is not None:
         try:
@@ -3716,6 +3959,20 @@ async def handle_callbacks(event):
         )
         return
 
+    if data.startswith("chgrab:"):
+        if event.sender_id != ADMIN_ID:
+            await event.answer("Доступно только владельцу.", alert=True)
+            return
+        await _handle_chgrab_callback(event, data)
+        return
+
+    if data.startswith("edit:"):
+        if event.sender_id != ADMIN_ID:
+            await event.answer("Доступно только владельцу.", alert=True)
+            return
+        await _handle_edit_callback(event, data)
+        return
+
 @bot.on(events.NewMessage(pattern=r"^/start(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_start(event):
     """Welcome handler + anti-bot verification + deep-link video delivery."""
@@ -3778,6 +4035,8 @@ async def handle_start(event):
         "• `/grab_top [kp|tmdb|both] [категория] [число]` — авто-импорт до 500+ популярных тайтлов (по умолчанию берёт источник из `/source`)\n"
         "• `/grab_inline` + список — классический импорт только через inline-режим\n"
         "• `/grab_all <запрос>` — импорт до 10 подходящих фильмов по запросу\n"
+        "• `/grab_ladybug` — скачать все 7 сезонов «Леди Баг и Супер-Кот» из каналов (даже если уже есть)\n"
+        "• `/grab_channels` — загрузить сезоны сериала из списка Telegram-каналов (по одному каналу на сезон)\n"
         "• `/grab_status` — текущий статус массового импорта\n"
         "• `/resume` — продолжить импорт после прохождения проверки на бота\n"
         "• `/export` — скачать один общий `.json` (`src/catalog`) + `.txt` по выгруженным фильмам\n"
@@ -3793,6 +4052,8 @@ async def handle_start(event):
         "• `/omdb_enrich` — догрузить рейтинги IMDb, Rotten Tomatoes, возрастной рейтинг и актёров через OMDb API\n"
         "• `/set_kp <id> <kpID> [all]` — вручную привязать видео (или все серии с тем же названием) к KP ID\n"
         "• `/fix_seasons [название или kpID]` — исправить номера сезонов и серий у уже загруженных видео\n"
+        "• `/edit [название | ID | kpID | ссылка]` — изменить название, постер, KP/IMDb, сотрудничество или ТГК обсуждение\n"
+        "• `/del [название | ID | kpID | ссылка]` — удалить фильм или сериал (или отдельную серию) из канала и каталога\n"
         "• `/regrab <название или kpID>` — удалить старые серии из хранилищ и перезагрузить сериал заново\n"
         "• `/sync_site [dry]` — принудительно отправить весь каталог (с KP/TMDB/IMDb ID) на сайт по Webhook\n"
         "• `/intro` — загрузить, включить/выключить или удалить интро-заставку перед фильмами\n"
@@ -4279,6 +4540,10 @@ def _build_bin_caption(
     kp_id: int | None = None,
     imdb_id: str | None = None,
     poster_url: str = "",
+    collab_text: str = "",
+    collab_url: str = "",
+    discussion_label: str = "",
+    discussion_url: str = "",
     disabled: bool = False,
 ) -> str:
     clean_imdb = parse_imdb_id(imdb_id)
@@ -4297,8 +4562,1042 @@ def _build_bin_caption(
         lines.append(f"🎬 <b>IMDb:</b> <code>{html.escape(clean_imdb)}</code>")
     if poster_url:
         lines.append(f"🖼 <b>Постер:</b> <code>{html.escape(poster_url)}</code>")
+    collab_val = _format_collab_caption_value(collab_text, collab_url)
+    if collab_val:
+        lines.append(f"🤝 <b>Сотрудничество:</b> {html.escape(collab_val)}")
+    disc_val = _format_discussion_caption_value(discussion_label, discussion_url)
+    if disc_val:
+        lines.append(f"💬 <b>Обсуждение:</b> {html.escape(disc_val)}")
     lines.append(f"🔗 <code>{html.escape(stream_url)}</code>")
     return "\n".join(lines)
+
+
+# ------------------------------------------------------------------------------
+# Interactive Admin Editor & Deleter (/edit, /del, collaboration & TGK links)
+# ------------------------------------------------------------------------------
+EDIT_PENDING: dict[int, dict[str, Any]] = {}
+_EDIT_FIELD_PROMPTS: dict[str, str] = {
+    "title": (
+        "✏️ <b>Новое название</b>\n\n"
+        "Отправьте новое название текстом.\n"
+        "<i>Если включён режим «Весь тайтл», номера сезонов и серий сохранятся автоматически (например: Тьма (2017) — 3 сезон 1 серия).</i>"
+    ),
+    "poster": (
+        "🖼 <b>Новый постер</b>\n\n"
+        "Отправьте:\n"
+        "• прямую ссылку <code>https://...</code> на картинку\n"
+        "• или просто <b>фото</b> прямо в этот чат (если настроен <code>IMGBB_API_KEY</code>)\n"
+        "• или <code>-</code> чтобы убрать свой постер"
+    ),
+    "kp": (
+        "🎞 <b>KP ID</b>\n\n"
+        "Отправьте новый ID Кинопоиска (например: <code>kp1032606</code> или <code>1032606</code>).\n"
+        "Отправьте <code>-</code> чтобы отвязать KP ID."
+    ),
+    "imdb": (
+        "🎬 <b>IMDb ID</b>\n\n"
+        "Отправьте новый ID IMDb (например: <code>tt5753856</code>).\n"
+        "Отправьте <code>-</code> чтобы отвязать IMDb ID."
+    ),
+    "collab": (
+        "🤝 <b>Сотрудничество</b>\n\n"
+        "Отправьте информацию о сотрудничестве в любом удобном виде:\n"
+        "• просто текст: <code>При поддержке КиноКлуба</code>\n"
+        "• текст и ссылка: <code>Студия X | @studio_x</code>\n"
+        "• или <code>Студия X | https://t.me/studio_x</code>\n"
+        "• отправьте <code>-</code> чтобы убрать"
+    ),
+    "discussion": (
+        "💬 <b>ТГК / Чат обсуждения</b>\n\n"
+        "Отправьте ссылку на канал или чат обсуждения:\n"
+        "• <code>@my_channel</code> или <code>https://t.me/my_channel</code>\n"
+        "• с названием кнопки: <code>Обсудить серию | @my_channel</code>\n"
+        "• отправьте <code>-</code> чтобы убрать"
+    ),
+}
+
+
+def _replace_base_title_keep_episode(old_title: str, new_base: str) -> str:
+    old = (old_title or "").strip()
+    nb = (new_base or "").strip()
+    if not nb:
+        return old
+    m = re.search(
+        r"(\s*[—–\-|]\s*\d+\s*сезон.*|\s*[—–\-|]\s*\d+\s*сери[яий].*|\s+\d{1,2}\s*сезон\s*(?:[|,\-–—]\s*)?\d{1,4}\s*сери[яий].*)$",
+        old,
+        flags=re.IGNORECASE,
+    )
+    if m:
+        suffix = m.group(1).strip()
+        if not suffix.startswith(("—", "–", "-", "|")):
+            return f"{nb} — {suffix}"
+        clean_suf = re.sub(r"^[—–\-|]\s*", "", suffix).strip()
+        return f"{nb} — {clean_suf}"
+    return nb
+
+
+def _find_group_entries_for_target(storage: str, msg_id: int) -> tuple[str, list[tuple[str, int, dict]]]:
+    s_key = make_storage_key(storage, msg_id)
+    base_entry = CATALOG.get(s_key)
+    if not base_entry:
+        return f"skey:{s_key}", [(storage, int(msg_id), {"id": int(msg_id), "storage": storage, "code": build_code_id(storage, msg_id), "title": ""})]
+    g_key = _get_group_key_for_entry(base_entry, s_key)
+    matches: list[tuple[str, int, dict]] = []
+    for k, e in CATALOG.items():
+        if _get_group_key_for_entry(e, k) == g_key:
+            st, mid = parse_storage_key(k)
+            matches.append((st, mid, e))
+    matches.sort(key=lambda t: (0 if t[0] == "bin" else 1, t[1]))
+    if not matches:
+        matches.append((storage, int(msg_id), base_entry))
+    return g_key, matches
+
+
+def _search_catalog_entries_for_admin(query_text: str) -> list[tuple[str, int, dict]]:
+    q = (query_text or "").strip()
+    if not q:
+        return []
+    # Check direct URL or token
+    url_match = re.search(r"/(?:stream|watch)/([^\s/?#]+)", q)
+    token = url_match.group(1) if url_match else q.split()[0]
+    kp_q = parse_kp_token(token)
+    if kp_q is not None:
+        res = []
+        for k, e in CATALOG.items():
+            if e.get("kp_id") and int(e["kp_id"]) == kp_q:
+                st, mid = parse_storage_key(k)
+                res.append((st, mid, e))
+        res.sort(key=lambda t: (0 if t[0] == "bin" else 1, t[1]))
+        if res:
+            return res
+    imdb_q = parse_imdb_id(token)
+    if imdb_q is not None:
+        res = []
+        for k, e in CATALOG.items():
+            if parse_imdb_id(e.get("imdb_id")) == imdb_q:
+                st, mid = parse_storage_key(k)
+                res.append((st, mid, e))
+        res.sort(key=lambda t: (0 if t[0] == "bin" else 1, t[1]))
+        if res:
+            return res
+    if len(q.split()) == 1:
+        try:
+            st, mid = parse_storage_token(token)
+            sk = make_storage_key(st, mid)
+            if sk in CATALOG:
+                return [(st, mid, CATALOG[sk])]
+            return [(st, mid, {"id": mid, "storage": st, "code": build_code_id(st, mid), "title": ""})]
+        except ValueError:
+            pass
+
+    low_tokens = q.lower().split()
+    scored: list[tuple[str, int, dict]] = []
+    for k, e in CATALOG.items():
+        st, mid = parse_storage_key(k)
+        kid = e.get("kp_id")
+        iid = e.get("imdb_id") or ""
+        hay = f"{e.get('code', '')} {mid} kp{kid if kid else ''} {iid} {e.get('title', '')}".lower()
+        if all(tok in hay for tok in low_tokens):
+            scored.append((st, mid, e))
+    scored.sort(key=lambda t: (0 if t[0] == "bin" else 1, t[1]), reverse=True)
+    return scored
+
+
+async def _edit_single_storage_entry(
+    storage: str,
+    msg_id: int,
+    *,
+    title: str | None = None,
+    custom_title_flag: bool | None = None,
+    poster: str | None = None,
+    clear_poster: bool = False,
+    kp_id: int | None = None,
+    clear_kp: bool = False,
+    imdb_id: str | None = None,
+    clear_imdb: bool = False,
+    collab_text: str | None = None,
+    collab_url: str | None = None,
+    clear_collab: bool = False,
+    discussion_label: str | None = None,
+    discussion_url: str | None = None,
+    clear_discussion: bool = False,
+) -> tuple[bool, str]:
+    if storage == "forum" and not FORUM_GROUP:
+        return False, "forum_not_configured"
+    target_chat = get_chat_for_storage(storage)
+    s_key = make_storage_key(storage, msg_id)
+
+    msg = None
+    for _ in range(2):
+        try:
+            msg = await bot.get_messages(target_chat, ids=msg_id)
+            break
+        except FloodWaitError as e:
+            await asyncio.sleep(e.seconds + 1)
+        except Exception as e:
+            logger.warning(f"Failed fetching {s_key} for /edit: {e}")
+            return False, str(e)
+
+    if not msg:
+        return False, "not_found"
+
+    raw_text = msg.raw_text or ""
+    file_name, file_size, _ = get_file_info(msg)
+    prev = dict(CATALOG.get(s_key) or {})
+
+    cur_title = prev.get("title") or extract_clean_title(msg, file_name)
+    new_title_val = title.strip() if title is not None else cur_title
+
+    existing_kp_m = KP_TEXT_RE.search(raw_text)
+    cur_kp = prev.get("kp_id") or (int(existing_kp_m.group(1)) if existing_kp_m else None)
+    if clear_kp:
+        new_kp_val = None
+    elif kp_id is not None:
+        new_kp_val = int(kp_id)
+    else:
+        new_kp_val = int(cur_kp) if cur_kp and str(cur_kp).isdigit() else None
+
+    existing_imdb_m = IMDB_TEXT_RE.search(raw_text)
+    cur_imdb = parse_imdb_id(prev.get("imdb_id")) or (parse_imdb_id(existing_imdb_m.group(1)) if existing_imdb_m else None)
+    if clear_imdb:
+        new_imdb_val = None
+    elif imdb_id is not None:
+        new_imdb_val = parse_imdb_id(imdb_id)
+    else:
+        new_imdb_val = cur_imdb
+
+    existing_poster_m = POSTER_TEXT_RE.search(raw_text)
+    cur_poster = str(prev.get("poster") or "").strip() or (existing_poster_m.group(1).strip() if existing_poster_m else "")
+    if clear_poster:
+        new_poster_val = ""
+    elif poster is not None:
+        new_poster_val = poster.strip()
+    else:
+        new_poster_val = cur_poster
+
+    if clear_collab:
+        new_c_text, new_c_url = "", ""
+    elif collab_text is not None or collab_url is not None:
+        new_c_text = (collab_text or "").strip()
+        new_c_url = _normalize_tg_or_http_url(collab_url or "")
+    else:
+        new_c_text = str(prev.get("collab_text") or "")
+        new_c_url = str(prev.get("collab_url") or "")
+
+    if clear_discussion:
+        new_d_label, new_d_url = "", ""
+    elif discussion_url is not None or discussion_label is not None:
+        new_d_url = _normalize_tg_or_http_url(discussion_url or "")
+        new_d_label = (discussion_label or "Обсуждение").strip() if new_d_url else ""
+    else:
+        new_d_label = str(prev.get("discussion_label") or "")
+        new_d_url = str(prev.get("discussion_url") or "")
+
+    is_disabled = (DISABLED_MARKER in raw_text) or (s_key in DISABLED_IDS)
+    new_caption = _build_bin_caption(
+        msg_id,
+        new_title_val,
+        storage=storage,
+        kp_id=new_kp_val,
+        imdb_id=new_imdb_val,
+        poster_url=new_poster_val,
+        collab_text=new_c_text,
+        collab_url=new_c_url,
+        discussion_label=new_d_label,
+        discussion_url=new_d_url,
+        disabled=is_disabled,
+    )
+
+    while True:
+        try:
+            await bot.edit_message(
+                target_chat,
+                msg_id,
+                new_caption,
+                parse_mode="html",
+                link_preview=False,
+            )
+            break
+        except MessageNotModifiedError:
+            break
+        except FloodWaitError as e:
+            await asyncio.sleep(e.seconds + 1)
+        except Exception as e:
+            logger.warning(f"Failed editing caption {s_key}: {e}")
+            return False, str(e)
+
+    entry = dict(prev)
+    entry["id"] = int(msg_id)
+    entry["storage"] = storage
+    entry["code"] = build_code_id(storage, msg_id)
+    entry["title"] = new_title_val
+    if file_size and not entry.get("size"):
+        entry["size"] = human_readable_size(file_size)
+    if custom_title_flag is True:
+        entry["custom_title"] = True
+    if new_kp_val:
+        entry["kp_id"] = int(new_kp_val)
+    else:
+        entry.pop("kp_id", None)
+    if new_imdb_val:
+        entry["imdb_id"] = new_imdb_val
+    else:
+        entry.pop("imdb_id", None)
+    if new_poster_val:
+        entry["poster"] = new_poster_val
+    else:
+        entry.pop("poster", None)
+    if new_c_text or new_c_url:
+        entry["collab_text"] = new_c_text
+        if new_c_url:
+            entry["collab_url"] = new_c_url
+        else:
+            entry.pop("collab_url", None)
+    else:
+        entry.pop("collab_text", None)
+        entry.pop("collab_url", None)
+    if new_d_url:
+        entry["discussion_url"] = new_d_url
+        entry["discussion_label"] = new_d_label or "Обсуждение"
+    else:
+        entry.pop("discussion_url", None)
+        entry.pop("discussion_label", None)
+
+    entry["updated_at"] = _utc_now_iso()
+    CATALOG[s_key] = entry
+    _invalidate_storage_msg_cache(storage, msg_id)
+
+    # Sync poster/kp/imdb into grabber export records if this file is exported
+    export_changed = False
+    for rec in grabber.export_records:
+        matched_rec = False
+        for s in rec.get("seasons") or []:
+            for ep in s.get("episodes") or []:
+                if grabber._extract_storage_key_from_url(str(ep.get("url") or "")) == s_key:
+                    matched_rec = True
+                    break
+            if matched_rec:
+                break
+        if matched_rec:
+            if clear_poster:
+                if rec.pop("poster", None) is not None:
+                    export_changed = True
+            elif poster is not None and new_poster_val:
+                rec["poster"] = new_poster_val
+                export_changed = True
+            if kp_id is not None and new_kp_val:
+                rec["kp_id"] = int(new_kp_val)
+                export_changed = True
+            elif clear_kp:
+                if rec.pop("kp_id", None) is not None:
+                    export_changed = True
+            if imdb_id is not None and new_imdb_val:
+                rec["imdb_id"] = new_imdb_val
+                export_changed = True
+            elif clear_imdb:
+                if rec.pop("imdb_id", None) is not None:
+                    export_changed = True
+    if export_changed:
+        grabber._save_export_records()
+
+    return True, new_title_val
+
+
+async def _delete_storage_entries(targets: list[tuple[str, int]]) -> tuple[int, int]:
+    by_storage: dict[str, list[int]] = {"bin": [], "forum": []}
+    dead_keys: set[str] = set()
+    webhook_items: list[tuple[int | None, str, str]] = []
+
+    for st, mid in targets:
+        s_key = make_storage_key(st, mid)
+        by_storage[st].append(int(mid))
+        dead_keys.add(s_key)
+        entry = CATALOG.get(s_key) or {}
+        kp_val = int(entry["kp_id"]) if (entry.get("kp_id") and str(entry["kp_id"]).isdigit()) else None
+        webhook_items.append((kp_val, build_code_id(st, mid), build_stream_token(st, mid)))
+
+    deleted_tg = 0
+    for st, ids in by_storage.items():
+        if not ids:
+            continue
+        if st == "forum" and not FORUM_GROUP:
+            continue
+        target_chat = get_chat_for_storage(st)
+        uniq_ids = sorted(set(ids))
+        for i in range(0, len(uniq_ids), 100):
+            chunk = uniq_ids[i : i + 100]
+            try:
+                await bot.delete_messages(target_chat, chunk)
+                deleted_tg += len(chunk)
+            except FloodWaitError as fw:
+                await asyncio.sleep(fw.seconds + 1)
+                try:
+                    await bot.delete_messages(target_chat, chunk)
+                    deleted_tg += len(chunk)
+                except Exception as e2:
+                    logger.warning(f"Failed deleting {st} chunk after floodwait: {e2}")
+            except Exception as e:
+                logger.warning(f"Failed deleting {st} messages {chunk[:5]}: {e}")
+
+    removed_cat = 0
+    disabled_changed = False
+    for s_key in dead_keys:
+        if CATALOG.pop(s_key, None) is not None:
+            removed_cat += 1
+        st, mid = parse_storage_key(s_key)
+        _invalidate_storage_msg_cache(st, mid)
+        if s_key in DISABLED_IDS:
+            DISABLED_IDS.discard(s_key)
+            disabled_changed = True
+
+    save_catalog(CATALOG)
+    if disabled_changed:
+        save_disabled_ids(DISABLED_IDS)
+    grabber.prune_dead_msg_ids(dead_keys)
+    rebuild_kp_stream_index()
+
+    if SITE_WEBHOOK_URL:
+        by_kp: dict[tuple[int | None, str], list[str]] = {}
+        for kp_v, code_v, tok_v in webhook_items:
+            key = (kp_v, f"kp_{kp_v}" if kp_v else code_v)
+            by_kp.setdefault(key, []).append(tok_v)
+        for (kp_v, b_id), toks in by_kp.items():
+            _schedule_site_webhook(
+                _post_site_webhook_payload(
+                    {
+                        "event": "episode.deleted",
+                        "bot_id": b_id,
+                        "kp_id": kp_v,
+                        "stream_ids": toks,
+                    }
+                )
+            )
+    return deleted_tg, removed_cat
+
+
+def _format_edit_card_html_and_buttons(storage: str, msg_id: int, scope: str = "single") -> tuple[str, list[list]]:
+    s_key = make_storage_key(storage, msg_id)
+    entry = CATALOG.get(s_key) or {"id": msg_id, "storage": storage, "code": build_code_id(storage, msg_id), "title": ""}
+    g_key, group_entries = _find_group_entries_for_target(storage, msg_id)
+    group_count = len(group_entries)
+    if group_count <= 1:
+        scope = "single"
+    t_ext = TITLE_EXTRAS.get(g_key) or {}
+
+    code_id = str(entry.get("code") or build_code_id(storage, msg_id))
+    title_val = str(entry.get("title") or "—")
+    kp_val = entry.get("kp_id")
+    imdb_val = parse_imdb_id(entry.get("imdb_id"))
+    poster_val = str(entry.get("poster") or "").strip()
+    stream_url = f"{FQDN}{build_stream_path(storage, msg_id)}"
+
+    ep_c = _build_collab_obj(str(entry.get("collab_text") or ""), str(entry.get("collab_url") or ""))
+    ti_c = _build_collab_obj(str(t_ext.get("collab_text") or ""), str(t_ext.get("collab_url") or ""))
+    ep_d = _build_discussion_obj(str(entry.get("discussion_label") or ""), str(entry.get("discussion_url") or ""))
+    ti_d = _build_discussion_obj(str(t_ext.get("discussion_label") or ""), str(t_ext.get("discussion_url") or ""))
+
+    lines = [
+        f"🎬 <b>{html.escape(title_val)}</b>",
+        "",
+        f"🆔 <code>{html.escape(code_id)}</code>",
+        f"🎞 <b>KP:</b> <code>kp{int(kp_val)}</code>" if kp_val else "🎞 <b>KP:</b> <i>не задан</i>",
+    ]
+    if imdb_val:
+        lines.append(f"🎬 <b>IMDb:</b> <code>{html.escape(imdb_val)}</code>")
+    lines.append(
+        f"🖼 <b>Постер:</b> <code>{html.escape(poster_val)}</code>" if poster_val else "🖼 <b>Постер:</b> <i>не задан</i>"
+    )
+    if ep_c:
+        c_str = _format_collab_caption_value(ep_c["text"], ep_c["url"])
+        lines.append(f"🤝 <b>Сотрудничество (серия):</b> {html.escape(c_str)}")
+    elif ti_c:
+        c_str = _format_collab_caption_value(ti_c["text"], ti_c["url"])
+        lines.append(f"🤝 <b>Сотрудничество (весь тайтл):</b> {html.escape(c_str)}")
+    else:
+        lines.append("🤝 <b>Сотрудничество:</b> <i>не задано</i>")
+
+    if ep_d:
+        d_str = _format_discussion_caption_value(ep_d["label"], ep_d["url"])
+        lines.append(f"💬 <b>Обсуждение (серия):</b> {html.escape(d_str)}")
+    elif ti_d:
+        d_str = _format_discussion_caption_value(ti_d["label"], ti_d["url"])
+        lines.append(f"💬 <b>Обсуждение (весь тайтл):</b> {html.escape(d_str)}")
+    else:
+        lines.append("💬 <b>Обсуждение:</b> <i>не задано</i>")
+
+    lines.append(f"🔗 <code>{html.escape(stream_url)}</code>")
+
+    if group_count > 1:
+        scope_label = f"Весь тайтл ({group_count} сер.)" if scope == "all" else "Только эта серия"
+        lines.append("")
+        lines.append(f"📌 <b>Режим изменения:</b> {scope_label}")
+
+    sc = "all" if scope == "all" else "single"
+    buttons: list[list] = [
+        [
+            Button.inline("✏️ Название", f"edit:field:{storage}:{msg_id}:{sc}:title".encode("utf-8")),
+            Button.inline("🖼 Постер", f"edit:field:{storage}:{msg_id}:{sc}:poster".encode("utf-8")),
+        ],
+        [
+            Button.inline("🎞 KP ID", f"edit:field:{storage}:{msg_id}:{sc}:kp".encode("utf-8")),
+            Button.inline("🎬 IMDb ID", f"edit:field:{storage}:{msg_id}:{sc}:imdb".encode("utf-8")),
+        ],
+        [
+            Button.inline("🤝 Сотрудничество", f"edit:field:{storage}:{msg_id}:{sc}:collab".encode("utf-8")),
+            Button.inline("💬 ТГК обсуждение", f"edit:field:{storage}:{msg_id}:{sc}:discussion".encode("utf-8")),
+        ],
+    ]
+    if group_count > 1:
+        next_sc = "single" if sc == "all" else "all"
+        toggle_txt = f"🌐 Область: весь тайтл ({group_count})" if sc == "all" else "🎯 Область: только эта серия"
+        buttons.append([Button.inline(toggle_txt, f"edit:scope:{storage}:{msg_id}:{next_sc}".encode("utf-8"))])
+
+    del_lbl = f"🗑 Удалить всё ({group_count})" if (group_count > 1 and sc == "all") else "🗑 Удалить"
+    buttons.append(
+        [
+            Button.inline(del_lbl, f"edit:delconfirm:{storage}:{msg_id}:{sc}".encode("utf-8")),
+            Button.inline("✖️ Закрыть", b"edit:close"),
+        ]
+    )
+    return "\n".join(lines), buttons
+
+
+async def _send_edit_picker(chat_id: int, matches: list[tuple[str, int, dict]], *, delete_mode: bool = False) -> None:
+    if not matches:
+        await bot.send_message(
+            chat_id,
+            "😔 Ничего не найдено. Отправьте текущее название, ID (<code>br2454</code>), <code>kp1032606</code> или ссылку на стрим.",
+            parse_mode="html",
+        )
+        return
+    if len(matches) == 1:
+        st, mid, _ = matches[0]
+        if delete_mode:
+            entry = CATALOG.get(make_storage_key(st, mid)) or {}
+            title = str(entry.get("title") or build_code_id(st, mid))
+            await bot.send_message(
+                chat_id,
+                f"🗑 <b>Удалить навсегда?</b>\n\n"
+                f"🎬 {html.escape(title)}\n"
+                f"🆔 <code>{html.escape(build_code_id(st, mid))}</code>\n\n"
+                f"Видео будет удалено из канала/группы, каталога и экспорта.",
+                parse_mode="html",
+                buttons=[
+                    [
+                        Button.inline("✅ Да, удалить", f"edit:delyes:{st}:{mid}:single".encode("utf-8")),
+                        Button.inline("↩️ Отмена", b"edit:close"),
+                    ]
+                ],
+            )
+        else:
+            txt, btns = _format_edit_card_html_and_buttons(st, mid, scope="single")
+            await bot.send_message(chat_id, txt, parse_mode="html", link_preview=False, buttons=btns)
+        return
+
+    buttons: list[list] = []
+    # Check if all results belong to a single series/movie group
+    g_keys = {_get_group_key_for_entry(e, make_storage_key(st, mid)) for st, mid, e in matches}
+    if len(g_keys) == 1:
+        first_st, first_mid, first_e = matches[0]
+        base_t = _series_base_title(str(first_e.get("title") or "")) or str(first_e.get("title") or "")
+        if delete_mode:
+            buttons.append([Button.inline(f"🗑 Весь тайтл ({len(matches)} сер.) — {base_t[:26]}", f"edit:delconfirm:{first_st}:{first_mid}:all".encode("utf-8"))])
+        else:
+            buttons.append([Button.inline(f"🌐 Весь тайтл ({len(matches)} сер.) — {base_t[:26]}", f"edit:scope:{first_st}:{first_mid}:all".encode("utf-8"))])
+
+    for st, mid, e in matches[:12]:
+        code = str(e.get("code") or build_code_id(st, mid))
+        t = str(e.get("title") or code)[:38]
+        cb_action = "delconfirm" if delete_mode else "open"
+        cb = f"edit:{cb_action}:{st}:{mid}:single".encode("utf-8") if delete_mode else f"edit:open:{st}:{mid}".encode("utf-8")
+        buttons.append([Button.inline(f"🎬 {t} · {code}", cb)])
+    buttons.append([Button.inline("✖️ Закрыть", b"edit:close")])
+
+    header = "🗑 <b>Выберите видео для удаления:</b>" if delete_mode else "✏️ <b>Выберите видео для редактирования:</b>"
+    extra_note = f"\n<i>Показаны первые 12 из {len(matches)} совпадений.</i>" if len(matches) > 12 else ""
+    await bot.send_message(
+        chat_id,
+        f"{header}{extra_note}",
+        parse_mode="html",
+        buttons=buttons,
+    )
+
+
+async def _handle_edit_callback(event, data: str) -> None:
+    uid = int(event.sender_id)
+    if data == "edit:close":
+        EDIT_PENDING.pop(uid, None)
+        await event.answer("Закрыто")
+        try:
+            await event.delete()
+        except Exception:
+            try:
+                await event.edit("Закрыто.", buttons=None)
+            except Exception:
+                pass
+        return
+
+    if data == "edit:cancel":
+        pending = EDIT_PENDING.pop(uid, None)
+        await event.answer("Отменено")
+        if pending and pending.get("storage") and pending.get("msg_id"):
+            txt, btns = _format_edit_card_html_and_buttons(
+                pending["storage"],
+                int(pending["msg_id"]),
+                scope=str(pending.get("scope") or "single"),
+            )
+            await event.edit(txt, parse_mode="html", link_preview=False, buttons=btns)
+        else:
+            await event.edit("Отменено.", buttons=None)
+        return
+
+    open_m = re.match(r"^edit:(open|scope):(bin|forum):(\d+)(?::(single|all))?$", data)
+    if open_m:
+        EDIT_PENDING.pop(uid, None)
+        st = open_m.group(2)
+        mid = int(open_m.group(3))
+        scope = open_m.group(4) or "single"
+        await event.answer()
+        txt, btns = _format_edit_card_html_and_buttons(st, mid, scope=scope)
+        await event.edit(txt, parse_mode="html", link_preview=False, buttons=btns)
+        return
+
+    field_m = re.match(r"^edit:field:(bin|forum):(\d+):(single|all):(title|poster|kp|imdb|collab|discussion)$", data)
+    if field_m:
+        st = field_m.group(1)
+        mid = int(field_m.group(2))
+        scope = field_m.group(3)
+        field = field_m.group(4)
+        EDIT_PENDING[uid] = {
+            "storage": st,
+            "msg_id": mid,
+            "scope": scope,
+            "field": field,
+            "ts": time.monotonic(),
+        }
+        await event.answer()
+        prompt = _EDIT_FIELD_PROMPTS.get(field, "Отправьте новое значение:")
+        scope_note = "\n\n🌐 <i>Будет применено ко всему тайтлу.</i>" if scope == "all" else "\n\n🎯 <i>Будет применено только к этому видео/серии.</i>"
+        await event.edit(
+            prompt + scope_note,
+            parse_mode="html",
+            buttons=[[Button.inline("↩️ Отмена", b"edit:cancel")]],
+        )
+        return
+
+    delc_m = re.match(r"^edit:delconfirm:(bin|forum):(\d+):(single|all)$", data)
+    if delc_m:
+        EDIT_PENDING.pop(uid, None)
+        st = delc_m.group(1)
+        mid = int(delc_m.group(2))
+        scope = delc_m.group(3)
+        g_key, group_entries = _find_group_entries_for_target(st, mid)
+        entry = CATALOG.get(make_storage_key(st, mid)) or {}
+        if scope == "all" and len(group_entries) > 1:
+            base_t = _series_base_title(str(entry.get("title") or "")) or str(entry.get("title") or g_key)
+            txt = (
+                f"🗑 <b>Удалить ВСЕ {len(group_entries)} серий?</b>\n\n"
+                f"🎬 {html.escape(base_t)}\n\n"
+                f"Все сообщения будут удалены из канала/группы, каталога и экспорта."
+            )
+            yes_lbl = f"✅ Да, удалить все {len(group_entries)}"
+        else:
+            scope = "single"
+            title = str(entry.get("title") or build_code_id(st, mid))
+            txt = (
+                f"🗑 <b>Удалить навсегда?</b>\n\n"
+                f"🎬 {html.escape(title)}\n"
+                f"🆔 <code>{html.escape(build_code_id(st, mid))}</code>\n\n"
+                f"Видео будет удалено из канала/группы, каталога и экспорта."
+            )
+            yes_lbl = "✅ Да, удалить"
+        await event.answer()
+        await event.edit(
+            txt,
+            parse_mode="html",
+            buttons=[
+                [
+                    Button.inline(yes_lbl, f"edit:delyes:{st}:{mid}:{scope}".encode("utf-8")),
+                    Button.inline("↩️ Назад", f"edit:open:{st}:{mid}:{scope}".encode("utf-8")),
+                ]
+            ],
+        )
+        return
+
+    dely_m = re.match(r"^edit:delyes:(bin|forum):(\d+):(single|all)$", data)
+    if dely_m:
+        EDIT_PENDING.pop(uid, None)
+        st = dely_m.group(1)
+        mid = int(dely_m.group(2))
+        scope = dely_m.group(3)
+        if scope == "all":
+            g_key, group_entries = _find_group_entries_for_target(st, mid)
+            targets = [(gs, gm) for gs, gm, _ in group_entries]
+            if g_key in TITLE_EXTRAS:
+                TITLE_EXTRAS.pop(g_key, None)
+                save_title_extras(TITLE_EXTRAS)
+        else:
+            targets = [(st, mid)]
+        await event.answer("Удаляю...")
+        del_tg, rem_cat = await _delete_storage_entries(targets)
+        await event.edit(
+            f"✅ <b>Удалено!</b>\n\n"
+            f"• Из канала/группы: <code>{del_tg}</code>\n"
+            f"• Из каталога: <code>{rem_cat}</code>",
+            parse_mode="html",
+            buttons=None,
+        )
+        return
+
+
+async def _handle_edit_pending_input(event, pending: dict[str, Any]) -> bool:
+    uid = int(event.sender_id)
+    field = str(pending.get("field") or "")
+    message = event.message
+    raw_text = (message.raw_text or "").strip() if message else ""
+
+    if raw_text.lower() in ("отмена", "cancel", "стоп", "stop"):
+        EDIT_PENDING.pop(uid, None)
+        if pending.get("storage") and pending.get("msg_id"):
+            txt, btns = _format_edit_card_html_and_buttons(
+                pending["storage"],
+                int(pending["msg_id"]),
+                scope=str(pending.get("scope") or "single"),
+            )
+            await event.respond(txt, parse_mode="html", link_preview=False, buttons=btns)
+        else:
+            await event.respond("Отменено.")
+        return True
+
+    if field in ("find", "find_del"):
+        if not raw_text:
+            await event.respond("Отправьте название фильма, ID (<code>br2454</code>) или ссылку.", parse_mode="html")
+            return True
+        EDIT_PENDING.pop(uid, None)
+        matches = _search_catalog_entries_for_admin(raw_text)
+        await _send_edit_picker(event.chat_id, matches, delete_mode=(field == "find_del"))
+        return True
+
+    st = str(pending.get("storage") or "bin")
+    mid = int(pending.get("msg_id") or 0)
+    scope = str(pending.get("scope") or "single")
+    g_key, group_entries = _find_group_entries_for_target(st, mid)
+    targets = [(gs, gm) for gs, gm, _ in group_entries] if (scope == "all" and len(group_entries) > 1) else [(st, mid)]
+
+    # Poster photo upload support
+    if field == "poster" and message and message.media:
+        is_photo = bool(getattr(message, "photo", None)) or (
+            getattr(message, "document", None)
+            and str(getattr(message.document, "mime_type", "") or "").startswith("image/")
+        )
+        if not is_photo:
+            await event.respond(
+                "⚠️ Отправьте <b>изображение</b> (фото) или прямую ссылку <code>https://...</code> на постер.",
+                parse_mode="html",
+                buttons=[[Button.inline("↩️ Отмена", b"edit:cancel")]],
+            )
+            return True
+        if not IMGBB_API_KEY:
+            await event.respond(
+                "⚠️ Чтобы загружать постеры картинкой прямо в бота, задайте <code>IMGBB_API_KEY</code>.\n"
+                "Сейчас можно отправить прямую ссылку <code>https://...</code> на картинку.",
+                parse_mode="html",
+                buttons=[[Button.inline("↩️ Отмена", b"edit:cancel")]],
+            )
+            return True
+        wait_m = await event.respond("⏳ <i>Загружаю постер...</i>", parse_mode="html")
+        img_bytes = await bot.download_media(message, file=bytes)
+        poster_url = await grabber._upload_to_imgbb(img_bytes, None)
+        if not poster_url:
+            await wait_m.edit(
+                "❌ Не удалось загрузить картинку. Попробуйте отправить прямую ссылку <code>https://...</code>.",
+                parse_mode="html",
+                buttons=[[Button.inline("↩️ Отмена", b"edit:cancel")]],
+            )
+            return True
+        EDIT_PENDING.pop(uid, None)
+        updated = 0
+        for t_st, t_mid in targets:
+            ok, _ = await _edit_single_storage_entry(t_st, t_mid, poster=poster_url)
+            if ok:
+                updated += 1
+            if len(targets) > 1:
+                await asyncio.sleep(0.15)
+        save_catalog(CATALOG)
+        txt, btns = _format_edit_card_html_and_buttons(st, mid, scope=scope)
+        await wait_m.edit(
+            f"✅ <b>Постер обновлён!</b> (постов: <code>{updated}</code>)\n\n" + txt,
+            parse_mode="html",
+            link_preview=False,
+            buttons=btns,
+        )
+        return True
+
+    if not raw_text:
+        return True
+
+    is_clear = raw_text.lower() in ("-", "удалить", "убрать", "очистить", "none", "clear")
+    updated = 0
+    note = ""
+
+    if field == "title":
+        if is_clear:
+            await event.respond("⚠️ Название не может быть пустым.", buttons=[[Button.inline("↩️ Отмена", b"edit:cancel")]])
+            return True
+        EDIT_PENDING.pop(uid, None)
+        for t_st, t_mid in targets:
+            cur_t = str((CATALOG.get(make_storage_key(t_st, t_mid)) or {}).get("title") or "")
+            final_t = _replace_base_title_keep_episode(cur_t, raw_text) if scope == "all" else raw_text
+            ok, _ = await _edit_single_storage_entry(t_st, t_mid, title=final_t, custom_title_flag=True)
+            if ok:
+                updated += 1
+            if len(targets) > 1:
+                await asyncio.sleep(0.15)
+        if scope == "all":
+            TITLE_EXTRAS.setdefault(g_key, {})["custom_title"] = raw_text
+            save_title_extras(TITLE_EXTRAS)
+        note = "Название обновлено"
+
+    elif field == "poster":
+        if is_clear:
+            EDIT_PENDING.pop(uid, None)
+            for t_st, t_mid in targets:
+                ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_poster=True)
+                if ok:
+                    updated += 1
+                if len(targets) > 1:
+                    await asyncio.sleep(0.15)
+            note = "Постер убран"
+        else:
+            norm_url = _normalize_tg_or_http_url(raw_text)
+            if not norm_url:
+                await event.respond(
+                    "⚠️ Неверная ссылка. Отправьте URL начинающийся с <code>https://</code> или <code>http://</code>.",
+                    parse_mode="html",
+                    buttons=[[Button.inline("↩️ Отмена", b"edit:cancel")]],
+                )
+                return True
+            EDIT_PENDING.pop(uid, None)
+            for t_st, t_mid in targets:
+                ok, _ = await _edit_single_storage_entry(t_st, t_mid, poster=norm_url)
+                if ok:
+                    updated += 1
+                if len(targets) > 1:
+                    await asyncio.sleep(0.15)
+            note = "Постер обновлён"
+
+    elif field == "kp":
+        if is_clear:
+            EDIT_PENDING.pop(uid, None)
+            for t_st, t_mid in targets:
+                ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_kp=True)
+                if ok:
+                    updated += 1
+                if len(targets) > 1:
+                    await asyncio.sleep(0.15)
+            note = "KP ID отвязан"
+        else:
+            kp_val = parse_kp_id(raw_text)
+            if not kp_val:
+                await event.respond(
+                    "⚠️ Укажите KP ID числом, например <code>kp1032606</code> или <code>1032606</code>.",
+                    parse_mode="html",
+                    buttons=[[Button.inline("↩️ Отмена", b"edit:cancel")]],
+                )
+                return True
+            EDIT_PENDING.pop(uid, None)
+            for t_st, t_mid in targets:
+                ok, _ = await _edit_single_storage_entry(t_st, t_mid, kp_id=kp_val)
+                if ok:
+                    updated += 1
+                if len(targets) > 1:
+                    await asyncio.sleep(0.15)
+            note = f"KP ID обновлён на kp{kp_val}"
+
+    elif field == "imdb":
+        if is_clear:
+            EDIT_PENDING.pop(uid, None)
+            for t_st, t_mid in targets:
+                ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_imdb=True)
+                if ok:
+                    updated += 1
+                if len(targets) > 1:
+                    await asyncio.sleep(0.15)
+            note = "IMDb ID отвязан"
+        else:
+            imdb_val = parse_imdb_id(raw_text)
+            if not imdb_val:
+                await event.respond(
+                    "⚠️ Укажите корректный IMDb ID, например <code>tt5753856</code>.",
+                    parse_mode="html",
+                    buttons=[[Button.inline("↩️ Отмена", b"edit:cancel")]],
+                )
+                return True
+            EDIT_PENDING.pop(uid, None)
+            for t_st, t_mid in targets:
+                ok, _ = await _edit_single_storage_entry(t_st, t_mid, imdb_id=imdb_val)
+                if ok:
+                    updated += 1
+                if len(targets) > 1:
+                    await asyncio.sleep(0.15)
+            note = f"IMDb ID обновлён на {imdb_val}"
+
+    elif field == "collab":
+        EDIT_PENDING.pop(uid, None)
+        if is_clear:
+            if scope == "all":
+                ext = TITLE_EXTRAS.get(g_key) or {}
+                ext.pop("collab_text", None)
+                ext.pop("collab_url", None)
+                if ext:
+                    TITLE_EXTRAS[g_key] = ext
+                else:
+                    TITLE_EXTRAS.pop(g_key, None)
+                save_title_extras(TITLE_EXTRAS)
+            for t_st, t_mid in targets:
+                ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_collab=True)
+                if ok:
+                    updated += 1
+                if len(targets) > 1:
+                    await asyncio.sleep(0.15)
+            note = "Сотрудничество удалено"
+        else:
+            c_text, c_url = _parse_collab_value(raw_text)
+            if scope == "all":
+                ext = TITLE_EXTRAS.setdefault(g_key, {})
+                ext["collab_text"] = c_text
+                if c_url:
+                    ext["collab_url"] = c_url
+                else:
+                    ext.pop("collab_url", None)
+                save_title_extras(TITLE_EXTRAS)
+            for t_st, t_mid in targets:
+                ok, _ = await _edit_single_storage_entry(t_st, t_mid, collab_text=c_text, collab_url=c_url)
+                if ok:
+                    updated += 1
+                if len(targets) > 1:
+                    await asyncio.sleep(0.15)
+            note = "Сотрудничество обновлено"
+
+    elif field == "discussion":
+        if is_clear:
+            EDIT_PENDING.pop(uid, None)
+            if scope == "all":
+                ext = TITLE_EXTRAS.get(g_key) or {}
+                ext.pop("discussion_label", None)
+                ext.pop("discussion_url", None)
+                if ext:
+                    TITLE_EXTRAS[g_key] = ext
+                else:
+                    TITLE_EXTRAS.pop(g_key, None)
+                save_title_extras(TITLE_EXTRAS)
+            for t_st, t_mid in targets:
+                ok, _ = await _edit_single_storage_entry(t_st, t_mid, clear_discussion=True)
+                if ok:
+                    updated += 1
+                if len(targets) > 1:
+                    await asyncio.sleep(0.15)
+            note = "Ссылка на обсуждение удалена"
+        else:
+            d_label, d_url = _parse_discussion_value(raw_text)
+            if not d_url:
+                await event.respond(
+                    "⚠️ Не удалось распознать ссылку. Примеры:\n"
+                    "• <code>@my_channel</code>\n"
+                    "• <code>https://t.me/my_channel</code>\n"
+                    "• <code>Обсуждение | @my_channel</code>",
+                    parse_mode="html",
+                    buttons=[[Button.inline("↩️ Отмена", b"edit:cancel")]],
+                )
+                return True
+            EDIT_PENDING.pop(uid, None)
+            if scope == "all":
+                ext = TITLE_EXTRAS.setdefault(g_key, {})
+                ext["discussion_label"] = d_label or "Обсуждение"
+                ext["discussion_url"] = d_url
+                save_title_extras(TITLE_EXTRAS)
+            for t_st, t_mid in targets:
+                ok, _ = await _edit_single_storage_entry(
+                    t_st, t_mid, discussion_label=d_label or "Обсуждение", discussion_url=d_url
+                )
+                if ok:
+                    updated += 1
+                if len(targets) > 1:
+                    await asyncio.sleep(0.15)
+            note = "ТГК / обсуждение обновлено"
+
+    save_catalog(CATALOG)
+    rebuild_kp_stream_index()
+    txt, btns = _format_edit_card_html_and_buttons(st, mid, scope=scope)
+    await event.respond(
+        f"✅ <b>{html.escape(note)}!</b> (обновлено постов: <code>{updated}</code>)\n\n" + txt,
+        parse_mode="html",
+        link_preview=False,
+        buttons=btns,
+    )
+    return True
+
+
+@bot.on(events.NewMessage(pattern=r"^/edit(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_edit_command(event):
+    """Open interactive editor for any movie/series/episode by title, ID, kpID, URL, or reply."""
+    if not is_owner(event):
+        return
+    raw = (event.raw_text or "").strip()
+    arg = re.sub(r"^/edit(?:@[A-Za-z0-9_]+)?", "", raw, count=1).strip()
+
+    if not arg and event.is_reply:
+        target = await resolve_command_target(event)
+        if target:
+            st, mid = target
+            txt, btns = _format_edit_card_html_and_buttons(st, mid, scope="single")
+            await event.respond(txt, parse_mode="html", link_preview=False, buttons=btns)
+            return
+
+    if not arg:
+        EDIT_PENDING[int(event.sender_id)] = {"field": "find", "ts": time.monotonic()}
+        await event.respond(
+            "✏️ <b>Редактирование фильма / сериала</b>\n\n"
+            "Отправьте текущее <b>название</b>, ID (например <code>br2454</code>), "
+            "<code>kp1032606</code> или ссылку на стрим.\n\n"
+            "<i>Для отмены напишите «отмена».</i>",
+            parse_mode="html",
+            buttons=[[Button.inline("✖️ Закрыть", b"edit:close")]],
+        )
+        return
+
+    matches = _search_catalog_entries_for_admin(arg)
+    await _send_edit_picker(event.chat_id, matches, delete_mode=False)
+
+
+@bot.on(events.NewMessage(pattern=r"^/del(?:ete)?(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_delete_command(event):
+    """Delete a movie/series or specific episode from storage channel/group, catalog, and exports."""
+    if not is_owner(event):
+        return
+    raw = (event.raw_text or "").strip()
+    arg = re.sub(r"^/del(?:ete)?(?:@[A-Za-z0-9_]+)?", "", raw, count=1).strip()
+
+    if not arg and event.is_reply:
+        target = await resolve_command_target(event)
+        if target:
+            await _send_edit_picker(event.chat_id, [(target[0], target[1], CATALOG.get(make_storage_key(target[0], target[1])) or {})], delete_mode=True)
+            return
+
+    if not arg:
+        EDIT_PENDING[int(event.sender_id)] = {"field": "find_del", "ts": time.monotonic()}
+        await event.respond(
+            "🗑 <b>Удаление фильма / сериала</b>\n\n"
+            "Отправьте <b>название</b>, ID (например <code>br2454</code>), "
+            "<code>kp1032606</code> или ссылку на стрим.\n\n"
+            "<i>Для отмены напишите «отмена».</i>",
+            parse_mode="html",
+            buttons=[[Button.inline("✖️ Закрыть", b"edit:close")]],
+        )
+        return
+
+    matches = _search_catalog_entries_for_admin(arg)
+    await _send_edit_picker(event.chat_id, matches, delete_mode=True)
 
 
 async def fix_seasons_in_channel(filter_text: str = "") -> dict:
@@ -4698,6 +5997,9 @@ async def _apply_kp_to_target(
     existing_poster_m = POSTER_TEXT_RE.search(raw_text)
     existing_poster = existing_poster_m.group(1).strip() if existing_poster_m else ""
     poster_url = (kp_meta.poster_url if kp_meta and kp_meta.poster_url else "") or existing_poster
+    prev_cat = CATALOG.get(s_key) or {}
+    existing_imdb_m = IMDB_TEXT_RE.search(raw_text)
+    imdb_val = parse_imdb_id(prev_cat.get("imdb_id")) or (parse_imdb_id(existing_imdb_m.group(1)) if existing_imdb_m else None)
     is_disabled = (DISABLED_MARKER in raw_text) or (s_key in DISABLED_IDS)
 
     new_caption = _build_bin_caption(
@@ -4705,7 +6007,12 @@ async def _apply_kp_to_target(
         current_title,
         storage=storage,
         kp_id=kp_id,
+        imdb_id=imdb_val,
         poster_url=poster_url,
+        collab_text=str(prev_cat.get("collab_text") or ""),
+        collab_url=str(prev_cat.get("collab_url") or ""),
+        discussion_label=str(prev_cat.get("discussion_label") or ""),
+        discussion_url=str(prev_cat.get("discussion_url") or ""),
         disabled=is_disabled,
     )
 
@@ -5781,6 +7088,822 @@ async def handle_grab_top(event):
     await event.respond(response_text, parse_mode="html")
 
 
+# ------------------------------------------------------------------------------
+# Channel-Seasons Bulk Importer (/grab_ladybug, /grab_channels)
+# ------------------------------------------------------------------------------
+_CHANNEL_SEASON_PRESETS: dict[str, dict[str, Any]] = {
+    "ladybug": {
+        "title": "Леди Баг и Супер-Кот (2015)",
+        "category": "Мультфильм",
+        "channels": [
+            (1, "https://t.me/oneseason1"),
+            (2, "https://t.me/twoseason2"),
+            (3, "https://t.me/threeseason3m"),
+            (4, "https://t.me/fourseasonn4"),
+            (5, "https://t.me/fiveseaso5"),
+            (6, "https://t.me/sixseason6"),
+            (7, "https://t.me/sevenseason7"),
+        ],
+    },
+}
+
+_CH_GRAB_DRAFT: dict[int, dict[str, Any]] = {}
+_CH_GRAB_STATE: dict[str, Any] = {
+    "running": False,
+    "stop": False,
+    "task": None,
+    "title": "",
+    "season": 0,
+    "total_seasons": 0,
+    "uploaded": 0,
+    "errors": 0,
+}
+
+_CH_GRAB_FIELD_PROMPTS: dict[str, str] = {
+    "collab": (
+        "🤝 <b>Сотрудничество для всех серий</b>\n\n"
+        "Отправьте текст или <code>Текст | @канал</code> / <code>Текст | https://...</code>.\n"
+        "Отправьте <code>-</code> чтобы очистить, или <code>отмена</code>."
+    ),
+    "discussion": (
+        "💬 <b>ТГК обсуждение для всех серий</b>\n\n"
+        "Отправьте ссылку/юзернейм (например <code>@my_chat</code> или <code>https://t.me/...</code>) "
+        "либо <code>Название | @my_chat</code>.\n"
+        "Отправьте <code>-</code> чтобы очистить, или <code>отмена</code>."
+    ),
+    "kp": (
+        "🎞 <b>Kinopoisk ID</b>\n\n"
+        "Отправьте число или <code>kp12345</code> (или оставьте пустым для автопоиска).\n"
+        "Отправьте <code>-</code> чтобы очистить, или <code>отмена</code>."
+    ),
+    "poster": (
+        "🖼 <b>Постер для всех серий</b>\n\n"
+        "Отправьте прямую ссылку <code>https://...</code> или <b>загрузите фото</b>.\n"
+        "Отправьте <code>-</code> чтобы очистить, или <code>отмена</code>."
+    ),
+}
+
+
+def _normalize_tg_channel_ref(raw: str) -> str:
+    val = (raw or "").strip()
+    if not val:
+        return ""
+    if val.startswith("@"):
+        uname = val[1:].split("/", 1)[0].split("?", 1)[0].strip()
+        if re.fullmatch(r"[A-Za-z0-9_]{4,64}", uname):
+            return f"https://t.me/{uname}"
+        return ""
+    m = re.match(r"^(?:https?://)?(?:t\.me|telegram\.me)/([A-Za-z0-9_]{4,64})(?:[/?#].*)?$", val, re.IGNORECASE)
+    if m:
+        return f"https://t.me/{m.group(1)}"
+    if re.fullmatch(r"[A-Za-z0-9_]{4,64}", val):
+        return f"https://t.me/{val}"
+    return ""
+
+
+def _extract_channel_episode_number(
+    msg: Any,
+    *,
+    fallback_ep: int,
+    seen_eps: set[int],
+) -> int:
+    raw_text = (getattr(msg, "raw_text", None) or getattr(msg, "text", None) or "").strip()
+    fname = _extract_document_filename(msg)
+
+    parsed_ep: int | None = None
+    _, e_txt = _parse_se_from_text(raw_text, allow_nxnn=False)
+    if e_txt is not None:
+        parsed_ep = e_txt
+    if parsed_ep is None and fname:
+        _, e_fn = _parse_se_from_text(fname, allow_nxnn=True)
+        if e_fn is not None:
+            parsed_ep = e_fn
+
+    if parsed_ep is None:
+        for candidate in (raw_text, fname):
+            if not candidate:
+                continue
+            cleaned = re.sub(r"[_]+", " ", candidate)
+            for pat in (
+                r"\b(?:сери[яий]|эпизод|episode|ep)\s*[:.#№\-—]?\s*(\d{1,3})\b",
+                r"\b(\d{1,3})\s*(?:сери[яий]|эпизод|часть)\b",
+                r"(?:^|\s)[#№]\s*(\d{1,3})(?:\b|$)",
+            ):
+                m = re.search(pat, cleaned, re.IGNORECASE)
+                if m:
+                    parsed_ep = int(m.group(1))
+                    break
+            if parsed_ep is not None:
+                break
+
+    if parsed_ep is not None and 1 <= parsed_ep <= 999 and parsed_ep not in seen_eps:
+        seen_eps.add(parsed_ep)
+        return parsed_ep
+
+    ep = max(1, int(fallback_ep))
+    while ep in seen_eps:
+        ep += 1
+    seen_eps.add(ep)
+    return ep
+
+
+def _parse_grab_channels_args(body: str) -> tuple[dict[str, Any] | None, str | None]:
+    text = (body or "").strip()
+    low = text.lower()
+    if not text or low in ("ladybug", "леди баг", "ледибаг", "леди баг и супер-кот", "now", "start"):
+        preset = _CHANNEL_SEASON_PRESETS["ladybug"]
+        return {
+            "title": preset["title"],
+            "category": preset["category"],
+            "channels": list(preset["channels"]),
+            "kp_id": None,
+            "imdb_id": "",
+            "poster_url": "",
+            "collab_text": "",
+            "collab_url": "",
+            "discussion_label": "",
+            "discussion_url": "",
+            "auto_start": low in ("now", "start"),
+            "awaiting": None,
+        }, None
+
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    first_low = lines[0].lower()
+    if first_low in ("ladybug", "леди баг", "ледибаг") or first_low.startswith(("ladybug ", "леди баг ")):
+        preset = _CHANNEL_SEASON_PRESETS["ladybug"]
+        draft: dict[str, Any] = {
+            "title": preset["title"],
+            "category": preset["category"],
+            "channels": list(preset["channels"]),
+            "kp_id": None,
+            "imdb_id": "",
+            "poster_url": "",
+            "collab_text": "",
+            "collab_url": "",
+            "discussion_label": "",
+            "discussion_url": "",
+            "auto_start": "now" in first_low.split() or "start" in first_low.split(),
+            "awaiting": None,
+        }
+        rest = lines[1:]
+    else:
+        draft = {
+            "title": "",
+            "category": "Сериал",
+            "channels": [],
+            "kp_id": None,
+            "imdb_id": "",
+            "poster_url": "",
+            "collab_text": "",
+            "collab_url": "",
+            "discussion_label": "",
+            "discussion_url": "",
+            "auto_start": False,
+            "awaiting": None,
+        }
+        rest = lines
+
+    channels_out: list[tuple[int, str]] = []
+    for ln in rest:
+        opt_m = re.match(r"^(kp|imdb|poster|постер|category|категория|collab|сотрудничество|discussion|обсуждение|тгк)\s*:\s*(.+)$", ln, re.IGNORECASE)
+        if opt_m:
+            k = opt_m.group(1).lower()
+            v = opt_m.group(2).strip()
+            if k == "kp":
+                draft["kp_id"] = parse_kp_id(v)
+            elif k == "imdb":
+                draft["imdb_id"] = parse_imdb_id(v) or ""
+            elif k in ("poster", "постер"):
+                draft["poster_url"] = _normalize_tg_or_http_url(v)
+            elif k in ("category", "категория"):
+                v_low = v.lower()
+                if "мульт" in v_low:
+                    draft["category"] = "Мультфильм"
+                elif "аниме" in v_low:
+                    draft["category"] = "Аниме"
+                elif "фильм" in v_low:
+                    draft["category"] = "Фильм"
+                else:
+                    draft["category"] = "Сериал"
+            elif k in ("collab", "сотрудничество"):
+                ct, cu = _parse_collab_value(v)
+                draft["collab_text"], draft["collab_url"] = ct, cu
+            elif k in ("discussion", "обсуждение", "тгк"):
+                dl, du = _parse_discussion_value(v)
+                draft["discussion_label"], draft["discussion_url"] = dl, du
+            continue
+
+        ch_m = re.match(r"^(\d{1,2})(?:\s*сезон)?\s*[:\-—=]\s*(\S+)$", ln, re.IGNORECASE)
+        if ch_m:
+            s_num = int(ch_m.group(1))
+            ch_url = _normalize_tg_channel_ref(ch_m.group(2))
+            if not ch_url:
+                return None, f"Некорректная ссылка на канал для {s_num} сезона: <code>{html.escape(ch_m.group(2))}</code>"
+            channels_out.append((s_num, ch_url))
+            continue
+
+        bare_ch = _normalize_tg_channel_ref(ln) if (ln.startswith(("http", "t.me/", "telegram.me/", "@")) and " " not in ln) else ""
+        if bare_ch:
+            next_s = (channels_out[-1][0] + 1) if channels_out else 1
+            channels_out.append((next_s, bare_ch))
+            continue
+
+        if not draft["title"]:
+            draft["title"] = ln
+
+    if channels_out:
+        draft["channels"] = channels_out
+    if not draft["title"]:
+        return None, "Укажите название сериала в первой строке после <code>/grab_channels</code>."
+    if not draft["channels"]:
+        return None, "Не указано ни одного Telegram-канала. Пример: <code>1: https://t.me/oneseason1</code>"
+    return draft, None
+
+
+def _format_chgrab_draft_ui(draft: dict[str, Any]) -> tuple[str, list[list[Any]]]:
+    title = str(draft.get("title") or "Без названия")
+    cat = str(draft.get("category") or "Сериал")
+    topic = CATEGORY_TO_TOPIC.get(cat, "Сериалы")
+    channels = draft.get("channels") or []
+    ch_lines = [f"• <b>{int(s)} сезон:</b> <code>{html.escape(u)}</code>" for s, u in channels]
+    kp_str = f"<code>kp{int(draft['kp_id'])}</code>" if draft.get("kp_id") else "<i>автопоиск / нет</i>"
+    poster_str = f"<code>{html.escape(str(draft.get('poster_url') or ''))[:60]}</code>" if draft.get("poster_url") else "<i>авто / нет</i>"
+    collab_val = _format_collab_caption_value(str(draft.get("collab_text") or ""), str(draft.get("collab_url") or ""))
+    collab_str = html.escape(collab_val) if collab_val else "<i>не указано</i>"
+    disc_val = _format_discussion_caption_value(str(draft.get("discussion_label") or ""), str(draft.get("discussion_url") or ""))
+    disc_str = html.escape(disc_val) if disc_val else "<i>не указано</i>"
+    where = f"FORUM_GROUP → «{topic}»" if FORUM_GROUP else "BIN_CHANNEL"
+
+    text = (
+        f"📥 <b>Импорт сезонов из каналов</b>\n\n"
+        f"🎬 <b>Название:</b> {html.escape(title)}\n"
+        f"📁 <b>Раздел:</b> {html.escape(where)}\n"
+        f"♻️ <b>Дубликаты:</b> качать всё заново (даже если серии уже есть)\n"
+        f"🎞 <b>KP:</b> {kp_str}\n"
+        f"🖼 <b>Постер:</b> {poster_str}\n"
+        f"🤝 <b>Сотрудничество:</b> {collab_str}\n"
+        f"💬 <b>Обсуждение (ТГК):</b> {disc_str}\n\n"
+        f"<b>Каналы ({len(channels)}):</b>\n" + "\n".join(ch_lines) + "\n\n"
+        f"<i>Перед стартом можно сразу указать сотрудничество, ТГК обсуждение, KP ID или постер — они пропишутся на все серии и весь тайтл.</i>"
+    )
+    buttons = [
+        [Button.inline("▶️ Начать загрузку всех сезонов", b"chgrab:start")],
+        [
+            Button.inline("🤝 Сотрудничество", b"chgrab:set:collab"),
+            Button.inline("💬 ТГК обсуждение", b"chgrab:set:discussion"),
+        ],
+        [
+            Button.inline("🎞 KP ID", b"chgrab:set:kp"),
+            Button.inline("🖼 Постер", b"chgrab:set:poster"),
+        ],
+        [Button.inline("✖️ Отмена", b"chgrab:cancel")],
+    ]
+    return text, buttons
+
+
+async def _upload_channel_video_to_storage(
+    msg: Any,
+    display_title: str,
+    *,
+    target_storage: str,
+    target_chat: int,
+    topic_name: str,
+    topic_id: int | None,
+) -> tuple[Any, int | None]:
+    assert user_client is not None
+
+    async def _send_with_flood(fn):
+        for attempt in range(4):
+            try:
+                return await fn()
+            except FloodWaitError as fw:
+                wait_s = min(int(getattr(fw, "seconds", 5)) + 1, 180)
+                logger.warning(f"chgrab FloodWait {wait_s}s on attempt {attempt + 1}")
+                await asyncio.sleep(wait_s)
+        return await fn()
+
+    cur_tid = topic_id
+    try:
+        try:
+            kwargs: dict[str, Any] = {"file": msg.media, "caption": f"🎬 {display_title}"}
+            if cur_tid:
+                kwargs["reply_to"] = cur_tid
+            sent = await _send_with_flood(lambda: user_client.send_file(target_chat, **kwargs))
+            return sent, cur_tid
+        except Exception as send_err:
+            if target_storage == "forum" and cur_tid and any(
+                tok in str(send_err).upper() for tok in ("TOPIC", "REPLY", "MESSAGE_ID_INVALID")
+            ):
+                invalidate_forum_topic(topic_name)
+                cur_tid = await ensure_forum_topic(topic_name)
+                kwargs = {"file": msg.media, "caption": f"🎬 {display_title}"}
+                if cur_tid:
+                    kwargs["reply_to"] = cur_tid
+                sent = await _send_with_flood(lambda: user_client.send_file(target_chat, **kwargs))
+                return sent, cur_tid
+            raise
+    except (
+        ChatWriteForbiddenError,
+        ChannelPrivateError,
+        ChatAdminRequiredError,
+        UserNotParticipantError,
+    ) as perm_err:
+        logger.info(f"chgrab: user_client cannot post to {target_storage} ({perm_err}); relaying via bot")
+        sent = await grabber._relay_to_bin_via_bot(
+            msg,
+            display_title,
+            target_chat=target_chat,
+            topic_name=topic_name if target_storage == "forum" else None,
+            topic_id=cur_tid,
+        )
+        return sent, cur_tid
+
+
+async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> None:
+    _CH_GRAB_STATE.update({
+        "running": True,
+        "stop": False,
+        "title": str(cfg.get("title") or ""),
+        "season": 0,
+        "total_seasons": len(cfg.get("channels") or []),
+        "uploaded": 0,
+        "errors": 0,
+    })
+
+    stop_btn = [[Button.inline("⏹ Остановить", b"chgrab:stop")]]
+    status_msg = await bot.send_message(
+        owner_chat_id,
+        f"⏳ <b>Запуск загрузки сезонов:</b> {html.escape(str(cfg.get('title') or ''))}\n"
+        f"<i>Проверяю user-сессию и хранилище...</i>",
+        parse_mode="html",
+        buttons=stop_btn,
+    )
+
+    try:
+        if not user_client:
+            await status_msg.edit(
+                "❌ <b>Не задан <code>USER_SESSION_STRING</code>.</b>\n\n"
+                "Бот не может читать историю чужих Telegram-каналов напрямую — для этого нужна подключённая "
+                "user-сессия на сервере Railway (<code>USER_SESSION_STRING</code>).",
+                parse_mode="html",
+            )
+            return
+        if not user_client.is_connected():
+            await asyncio.wait_for(user_client.connect(), timeout=20.0)
+        if not await asyncio.wait_for(user_client.is_user_authorized(), timeout=15.0):
+            await status_msg.edit(
+                "❌ <b><code>USER_SESSION_STRING</code> не авторизована.</b>\n"
+                "Проверьте сессию на сервере и повторите <code>/grab_ladybug</code>.",
+                parse_mode="html",
+            )
+            return
+
+        base_title = str(cfg.get("title") or "Без названия").strip()
+        category = str(cfg.get("category") or "Сериал")
+        topic_name = CATEGORY_TO_TOPIC.get(category, "Сериалы")
+        target_storage = "forum" if FORUM_GROUP else "bin"
+        target_chat = FORUM_GROUP if FORUM_GROUP else BIN_CHANNEL
+        topic_id = await ensure_forum_topic(topic_name) if target_storage == "forum" else None
+
+        kp_id: int | None = int(cfg["kp_id"]) if cfg.get("kp_id") else None
+        imdb_id = parse_imdb_id(cfg.get("imdb_id"))
+        poster_url = _normalize_tg_or_http_url(str(cfg.get("poster_url") or ""))
+        collab_text = str(cfg.get("collab_text") or "").strip()
+        collab_url = _normalize_tg_or_http_url(str(cfg.get("collab_url") or ""))
+        disc_label = str(cfg.get("discussion_label") or "").strip()
+        disc_url = _normalize_tg_or_http_url(str(cfg.get("discussion_url") or ""))
+
+        if (kp_id is None or not poster_url) and kinopoisk_client.is_configured():
+            try:
+                if kp_id is not None:
+                    kp_meta = await kinopoisk_client.get_by_id(kp_id)
+                else:
+                    clean_q, yr = _prepare_enrich_query(base_title)
+                    hits = await kinopoisk_client.search_by_keyword(clean_q or base_title, year=yr)
+                    kp_meta = hits[0] if hits else None
+                    if kp_meta and getattr(kp_meta, "kp_id", None):
+                        kp_id = int(kp_meta.kp_id)
+                if kp_meta:
+                    if not poster_url and getattr(kp_meta, "poster_url", None):
+                        poster_url = _normalize_tg_or_http_url(str(kp_meta.poster_url))
+                    if not imdb_id and getattr(kp_meta, "imdb_id", None):
+                        imdb_id = parse_imdb_id(kp_meta.imdb_id)
+            except Exception as kp_err:
+                logger.warning(f"chgrab KP lookup skipped for {base_title}: {kp_err}")
+
+        # Persist title-level extras so newly imported and future episodes share them
+        if collab_text or collab_url or disc_label or disc_url:
+            g_key = _get_group_key_for_entry({
+                "title": base_title,
+                "kp_id": kp_id,
+                "imdb_id": imdb_id,
+                "storage": target_storage,
+                "id": 0,
+            })
+            t_ext = dict(TITLE_EXTRAS.get(g_key) or {})
+            if collab_text or collab_url:
+                t_ext["collab_text"] = collab_text
+                t_ext["collab_url"] = collab_url
+            if disc_label or disc_url:
+                t_ext["discussion_label"] = disc_label or "Обсуждение"
+                t_ext["discussion_url"] = disc_url
+            TITLE_EXTRAS[g_key] = t_ext
+            save_title_extras(TITLE_EXTRAS)
+
+        channels: list[tuple[int, str]] = list(cfg.get("channels") or [])
+        season_stats: list[str] = []
+        season_errors: list[str] = []
+        first_uploaded: tuple[str, int] | None = None
+        total_uploaded = 0
+        total_errors = 0
+
+        for idx, (season_num, ch_url) in enumerate(channels, start=1):
+            if _CH_GRAB_STATE["stop"]:
+                break
+            _CH_GRAB_STATE["season"] = season_num
+            try:
+                await status_msg.edit(
+                    f"📥 <b>{html.escape(base_title)}</b>\n"
+                    f"📺 Сезон <b>{season_num}</b> ({idx}/{len(channels)}): <code>{html.escape(ch_url)}</code>\n"
+                    f"⏳ Читаю сообщения канала...\n"
+                    f"✅ Загружено: <code>{total_uploaded}</code> | ⚠️ Ошибок: <code>{total_errors}</code>",
+                    parse_mode="html",
+                    buttons=stop_btn,
+                )
+            except MessageNotModifiedError:
+                pass
+
+            try:
+                entity = await user_client.get_entity(ch_url)
+            except Exception as ent_err:
+                err_txt = f"Сезон {season_num} ({ch_url}): {ent_err}"
+                logger.warning(f"chgrab entity error: {err_txt}")
+                season_errors.append(err_txt)
+                total_errors += 1
+                _CH_GRAB_STATE["errors"] = total_errors
+                continue
+
+            video_msgs: list[Any] = []
+            try:
+                async for m in user_client.iter_messages(entity, reverse=True):
+                    if _CH_GRAB_STATE["stop"]:
+                        break
+                    if _has_video_media(m):
+                        video_msgs.append(m)
+            except FloodWaitError as fw:
+                await asyncio.sleep(min(int(getattr(fw, "seconds", 5)) + 1, 120))
+            except Exception as iter_err:
+                err_txt = f"Сезон {season_num} (чтение): {iter_err}"
+                logger.warning(f"chgrab iter error: {err_txt}")
+                season_errors.append(err_txt)
+                total_errors += 1
+                _CH_GRAB_STATE["errors"] = total_errors
+                continue
+
+            if not video_msgs:
+                season_stats.append(f"• {season_num} сезон: <code>0</code> видео")
+                continue
+
+            seen_eps: set[int] = set()
+            s_uploaded = 0
+            for v_idx, v_msg in enumerate(video_msgs, start=1):
+                if _CH_GRAB_STATE["stop"]:
+                    break
+                ep_num = _extract_channel_episode_number(v_msg, fallback_ep=v_idx, seen_eps=seen_eps)
+                display_title = f"{base_title} — {season_num} сезон {ep_num} серия"
+                try:
+                    bin_msg, topic_id = await _upload_channel_video_to_storage(
+                        v_msg,
+                        display_title,
+                        target_storage=target_storage,
+                        target_chat=target_chat,
+                        topic_name=topic_name,
+                        topic_id=topic_id,
+                    )
+                    new_mid = int(bin_msg.id)
+                    _, file_size, _ = get_file_info(bin_msg)
+                    s_key = make_storage_key(target_storage, new_mid)
+                    entry: dict[str, Any] = {
+                        "id": new_mid,
+                        "storage": target_storage,
+                        "code": build_code_id(target_storage, new_mid),
+                        "title": display_title,
+                        "size": human_readable_size(file_size),
+                        "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                    }
+                    if kp_id:
+                        entry["kp_id"] = int(kp_id)
+                        KP_STREAM_INDEX.setdefault(int(kp_id), s_key)
+                    if imdb_id:
+                        entry["imdb_id"] = imdb_id
+                        IMDB_STREAM_INDEX.setdefault(imdb_id, s_key)
+                    if poster_url:
+                        entry["poster"] = poster_url
+                    if collab_text:
+                        entry["collab_text"] = collab_text
+                    if collab_url:
+                        entry["collab_url"] = collab_url
+                    if disc_label:
+                        entry["discussion_label"] = disc_label
+                    if disc_url:
+                        entry["discussion_url"] = disc_url
+                    CATALOG[s_key] = entry
+
+                    cap = _build_bin_caption(
+                        new_mid,
+                        display_title,
+                        storage=target_storage,
+                        kp_id=kp_id,
+                        imdb_id=imdb_id,
+                        poster_url=poster_url,
+                        collab_text=collab_text,
+                        collab_url=collab_url,
+                        discussion_label=disc_label,
+                        discussion_url=disc_url,
+                    )
+                    try:
+                        await bot.edit_message(target_chat, new_mid, cap, parse_mode="html", link_preview=False)
+                    except Exception:
+                        try:
+                            await bin_msg.edit(cap, parse_mode="html", link_preview=False)
+                        except Exception as ed_err:
+                            logger.warning(f"chgrab caption edit failed for {s_key}: {ed_err}")
+
+                    if first_uploaded is None:
+                        first_uploaded = (target_storage, new_mid)
+                    s_uploaded += 1
+                    total_uploaded += 1
+                    _CH_GRAB_STATE["uploaded"] = total_uploaded
+
+                    if total_uploaded % 5 == 0:
+                        save_catalog(CATALOG)
+                    if s_uploaded == 1 or s_uploaded % 3 == 0 or v_idx == len(video_msgs):
+                        try:
+                            await status_msg.edit(
+                                f"📥 <b>{html.escape(base_title)}</b>\n"
+                                f"📺 Сезон <b>{season_num}</b> ({idx}/{len(channels)}): серия <code>{ep_num}</code> ({v_idx}/{len(video_msgs)})\n"
+                                f"✅ Загружено: <code>{total_uploaded}</code> | ⚠️ Ошибок: <code>{total_errors}</code>",
+                                parse_mode="html",
+                                buttons=stop_btn,
+                            )
+                        except MessageNotModifiedError:
+                            pass
+                    await asyncio.sleep(0.4)
+                except Exception as up_err:
+                    total_errors += 1
+                    _CH_GRAB_STATE["errors"] = total_errors
+                    err_txt = f"{season_num}с {ep_num}с: {up_err}"
+                    logger.error(f"chgrab upload error: {err_txt}", exc_info=True)
+                    if len(season_errors) < 12:
+                        season_errors.append(err_txt)
+
+            season_stats.append(f"• {season_num} сезон: <code>{s_uploaded}/{len(video_msgs)}</code>")
+            save_catalog(CATALOG)
+
+        save_catalog(CATALOG)
+        rebuild_kp_stream_index()
+        if kp_id:
+            try:
+                await _push_site_item_for_kp(int(kp_id))
+            except Exception as push_err:
+                logger.warning(f"chgrab webhook push skipped: {push_err}")
+
+        stopped = bool(_CH_GRAB_STATE["stop"])
+        header = "🛑 <b>Загрузка остановлена.</b>" if stopped else "✅ <b>Загрузка сезонов завершена!</b>"
+        parts = [
+            f"{header}\n",
+            f"🎬 <b>{html.escape(base_title)}</b>",
+            f"✅ Всего загружено серий: <code>{total_uploaded}</code>",
+            f"⚠️ Ошибок: <code>{total_errors}</code>",
+        ]
+        if kp_id:
+            parts.append(f"🎞 <b>KP:</b> <code>kp{int(kp_id)}</code>")
+        if season_stats:
+            parts.append("\n" + "\n".join(season_stats))
+        if season_errors:
+            preview = "\n".join(f"• {html.escape(e[:140])}" for e in season_errors[:8])
+            parts.append(f"\n<b>Ошибки:</b>\n{preview}")
+
+        done_btns = None
+        if first_uploaded:
+            fst, fmid = first_uploaded
+            done_btns = [[
+                Button.inline(
+                    "✏️ Редактировать / Добавить обсуждение и сотрудничество",
+                    f"edit:scope:{fst}:{fmid}:all".encode("utf-8"),
+                )
+            ]]
+        await status_msg.edit("\n".join(parts), parse_mode="html", buttons=done_btns, link_preview=False)
+    except Exception as fatal_err:
+        logger.error(f"Fatal error in _run_channel_seasons_grab: {fatal_err}", exc_info=True)
+        await status_msg.edit(
+            f"❌ <b>Критическая ошибка загрузки сезонов:</b> <code>{html.escape(str(fatal_err))}</code>",
+            parse_mode="html",
+        )
+    finally:
+        _CH_GRAB_STATE["running"] = False
+        _CH_GRAB_STATE["stop"] = False
+        _CH_GRAB_STATE["task"] = None
+
+
+async def _handle_chgrab_callback(event, data: str) -> None:
+    uid = int(event.sender_id)
+    if data == "chgrab:cancel":
+        _CH_GRAB_DRAFT.pop(uid, None)
+        await event.answer("Отменено", alert=False)
+        try:
+            await event.edit("✖️ Загрузка сезонов отменена.", buttons=None)
+        except Exception:
+            pass
+        return
+
+    if data == "chgrab:stop":
+        if _CH_GRAB_STATE.get("running"):
+            _CH_GRAB_STATE["stop"] = True
+            await event.answer("Останавливаю после текущей серии...", alert=False)
+        else:
+            await event.answer("Активной загрузки нет.", alert=False)
+        return
+
+    if data == "chgrab:back":
+        draft = _CH_GRAB_DRAFT.get(uid)
+        if not draft:
+            await event.answer("Черновик устарел. Запустите /grab_ladybug заново.", alert=True)
+            return
+        draft["awaiting"] = None
+        txt, btns = _format_chgrab_draft_ui(draft)
+        await event.answer()
+        await event.edit(txt, parse_mode="html", buttons=btns, link_preview=False)
+        return
+
+    if data.startswith("chgrab:set:"):
+        field = data.split(":", 2)[2]
+        if field not in _CH_GRAB_FIELD_PROMPTS:
+            await event.answer("Неизвестное поле.", alert=True)
+            return
+        draft = _CH_GRAB_DRAFT.get(uid)
+        if not draft:
+            await event.answer("Черновик устарел. Запустите /grab_ladybug заново.", alert=True)
+            return
+        draft["awaiting"] = field
+        await event.answer()
+        await event.respond(
+            _CH_GRAB_FIELD_PROMPTS[field],
+            parse_mode="html",
+            buttons=[[Button.inline("↩️ Назад", b"chgrab:back")]],
+        )
+        return
+
+    if data == "chgrab:start":
+        if _CH_GRAB_STATE.get("running"):
+            await event.answer("Загрузка сезонов уже идёт. Остановить: /stop", alert=True)
+            return
+        draft = _CH_GRAB_DRAFT.pop(uid, None)
+        if not draft:
+            await event.answer("Черновик устарел. Запустите /grab_ladybug заново.", alert=True)
+            return
+        await event.answer("Запускаю загрузку!", alert=False)
+        try:
+            await event.edit(f"🚀 Запущена загрузка <b>{html.escape(str(draft.get('title') or ''))}</b>…", parse_mode="html", buttons=None)
+        except Exception:
+            pass
+        task = asyncio.create_task(_run_channel_seasons_grab(event.chat_id, draft))
+        _CH_GRAB_STATE["task"] = task
+
+
+async def _handle_chgrab_draft_input(event, draft: dict[str, Any]) -> bool:
+    field = str(draft.get("awaiting") or "")
+    if not field:
+        return False
+    raw = (event.raw_text or "").strip()
+    low = raw.lower()
+    if low in ("отмена", "cancel", "стоп", "stop"):
+        draft["awaiting"] = None
+        txt, btns = _format_chgrab_draft_ui(draft)
+        await event.respond(txt, parse_mode="html", buttons=btns, link_preview=False)
+        return True
+
+    is_clear = low in ("-", "—", "очистить", "clear", "нет", "none", "удалить")
+    if field == "poster" and not is_clear and event.message and event.message.photo:
+        if not IMGBB_API_KEY:
+            await event.respond(
+                "⚠️ Для загрузки фото постера нужен <code>IMGBB_API_KEY</code>. Отправьте прямую ссылку <code>https://...</code>.",
+                parse_mode="html",
+                buttons=[[Button.inline("↩️ Назад", b"chgrab:back")]],
+            )
+            return True
+        wait_m = await event.respond("⏳ Загружаю постер...")
+        photo_bytes = await bot.download_media(event.message, file=bytes)
+        uploaded_url = await grabber._upload_to_imgbb(photo_bytes, None) if photo_bytes else ""
+        if not uploaded_url:
+            await wait_m.edit("⚠️ Не удалось загрузить постер. Попробуйте отправить прямую ссылку.", buttons=[[Button.inline("↩️ Назад", b"chgrab:back")]])
+            return True
+        draft["poster_url"] = uploaded_url
+        draft["awaiting"] = None
+        txt, btns = _format_chgrab_draft_ui(draft)
+        await wait_m.edit(txt, parse_mode="html", buttons=btns, link_preview=False)
+        return True
+
+    if field == "collab":
+        if is_clear:
+            draft["collab_text"], draft["collab_url"] = "", ""
+        else:
+            ct, cu = _parse_collab_value(raw)
+            if not ct and not cu:
+                await event.respond("⚠️ Не распознал сотрудничество. Попробуйте <code>Текст | @канал</code>.", parse_mode="html")
+                return True
+            draft["collab_text"], draft["collab_url"] = ct, cu
+    elif field == "discussion":
+        if is_clear:
+            draft["discussion_label"], draft["discussion_url"] = "", ""
+        else:
+            dl, du = _parse_discussion_value(raw)
+            if not du:
+                await event.respond("⚠️ Нужна ссылка или @username канала/чата, например <code>@my_chat</code>.", parse_mode="html")
+                return True
+            draft["discussion_label"], draft["discussion_url"] = dl, du
+    elif field == "kp":
+        if is_clear:
+            draft["kp_id"] = None
+        else:
+            kp_val = parse_kp_id(raw)
+            if not kp_val:
+                await event.respond("⚠️ Отправьте корректный Kinopoisk ID (число или <code>kp12345</code>).", parse_mode="html")
+                return True
+            draft["kp_id"] = int(kp_val)
+    elif field == "poster":
+        if is_clear:
+            draft["poster_url"] = ""
+        else:
+            p_url = _normalize_tg_or_http_url(raw)
+            if not p_url:
+                await event.respond("⚠️ Отправьте прямую ссылку <code>https://...</code> или загрузите фото.", parse_mode="html")
+                return True
+            draft["poster_url"] = p_url
+
+    draft["awaiting"] = None
+    txt, btns = _format_chgrab_draft_ui(draft)
+    await event.respond(txt, parse_mode="html", buttons=btns, link_preview=False)
+    return True
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:grab_ladybug|grab_channels)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_grab_channels(event):
+    """Bulk import all seasons/episodes from Telegram channels (force-imports even if already present)."""
+    if not is_owner(event):
+        return
+
+    raw_text = (event.raw_text or "").strip()
+    is_ladybug_cmd = bool(re.match(r"^/grab_ladybug(?:@[A-Za-z0-9_]+)?(?:\s|$)", raw_text, re.IGNORECASE))
+    body = re.sub(r"^/(?:grab_ladybug|grab_channels)(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
+
+    if is_ladybug_cmd and not body:
+        body = "ladybug"
+    elif is_ladybug_cmd and body.lower() in ("now", "start", "!"):
+        body = "ladybug now"
+    elif is_ladybug_cmd:
+        body = "ladybug\n" + body
+
+    if not is_ladybug_cmd and not body:
+        await event.respond(
+            "📥 <b>Импорт сезонов из Telegram-каналов</b>\n\n"
+            "• <code>/grab_ladybug</code> — загрузить все 7 сезонов «Леди Баг и Супер-Кот» (принудительно, даже если уже есть)\n"
+            "• Свой сериал:\n"
+            "<code>/grab_channels Название (Год)\n"
+            "1: https://t.me/channel_s1\n"
+            "2: https://t.me/channel_s2\n"
+            "collab: Партнёр | @partner\n"
+            "discussion: Обсуждение | @chat\n"
+            "kp: 123456</code>\n\n"
+            "<i>После запуска покажу карточку, где кнопками можно задать сотрудничество, ТГК обсуждение, KP ID и постер.</i>",
+            parse_mode="html",
+        )
+        return
+
+    draft, err = _parse_grab_channels_args(body)
+    if err or not draft:
+        await event.respond(f"⚠️ {err or 'Не удалось разобрать параметры.'}", parse_mode="html")
+        return
+
+    if _CH_GRAB_STATE.get("running"):
+        await event.respond(
+            f"⚠️ Уже идёт загрузка сезонов (<b>{html.escape(str(_CH_GRAB_STATE.get('title') or ''))}</b>, "
+            f"сезон {int(_CH_GRAB_STATE.get('season') or 0)}, загружено {int(_CH_GRAB_STATE.get('uploaded') or 0)}).\n"
+            "Остановить: /stop",
+            parse_mode="html",
+        )
+        return
+
+    if draft.get("auto_start"):
+        task = asyncio.create_task(_run_channel_seasons_grab(event.chat_id, draft))
+        _CH_GRAB_STATE["task"] = task
+        return
+
+    _CH_GRAB_DRAFT[int(event.sender_id)] = draft
+    txt, btns = _format_chgrab_draft_ui(draft)
+    await event.respond(txt, parse_mode="html", buttons=btns, link_preview=False)
+
+
 @bot.on(events.NewMessage(pattern=r"^/grab_status(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_grab_status(event):
     """Show progress of the active grab queue + quick source switcher."""
@@ -5923,12 +8046,19 @@ async def handle_site_json(event):
 
 @bot.on(events.NewMessage(pattern=r"^/(?:stop_grab|stop)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_stop_grab(event):
-    """Safely interrupt the active background grab queue."""
+    """Safely interrupt the active background grab queue or channel-seasons import."""
     if not is_owner(event):
         return
 
-    response_text = await grabber.stop_grab()
-    await event.respond(response_text)
+    parts: list[str] = []
+    if _CH_GRAB_STATE.get("running"):
+        _CH_GRAB_STATE["stop"] = True
+        parts.append("🛑 Загрузка сезонов из каналов будет остановлена после текущей серии.")
+    if grabber.is_running():
+        parts.append(await grabber.stop_grab())
+    if not parts:
+        parts.append(await grabber.stop_grab())
+    await event.respond("\n".join(parts))
 
 
 @bot.on(events.NewMessage(pattern=r"^/(?:resume_grab|resume)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
@@ -6011,11 +8141,25 @@ async def handle_media(event):
                 buttons=[[Button.inline("❌ Отмена", b"intro:cancel")]],
             )
             return
+        if is_owner(event) and int(event.sender_id) in _CH_GRAB_DRAFT and _CH_GRAB_DRAFT[int(event.sender_id)].get("awaiting"):
+            if await _handle_chgrab_draft_input(event, _CH_GRAB_DRAFT[int(event.sender_id)]):
+                return
+        if is_owner(event) and int(event.sender_id) in EDIT_PENDING:
+            if await _handle_edit_pending_input(event, EDIT_PENDING[int(event.sender_id)]):
+                return
         await _run_dm_text_search(event.chat_id, query_text, is_admin=is_owner(event))
         return
 
     if not is_owner(event):
         return
+
+    if int(event.sender_id) in _CH_GRAB_DRAFT and _CH_GRAB_DRAFT[int(event.sender_id)].get("awaiting") == "poster":
+        if await _handle_chgrab_draft_input(event, _CH_GRAB_DRAFT[int(event.sender_id)]):
+            return
+
+    if int(event.sender_id) in EDIT_PENDING and EDIT_PENDING[int(event.sender_id)].get("field") == "poster":
+        if await _handle_edit_pending_input(event, EDIT_PENDING[int(event.sender_id)]):
+            return
 
     if not message.media:
         await event.respond("⚠️ Пожалуйста, отправьте видео или видеофайл.")
@@ -6513,6 +8657,26 @@ async def handle_stream(request):
 
     return response
 
+def _build_watch_extras_html(meta: dict) -> str:
+    parts: list[str] = []
+    collab = meta.get("collab")
+    if isinstance(collab, dict) and collab.get("text"):
+        c_txt = html.escape(str(collab["text"]))
+        c_url = _normalize_tg_or_http_url(str(collab.get("url") or ""))
+        if c_url:
+            parts.append(f'<a class="watch-btn" href="{html.escape(c_url)}" target="_blank" rel="noopener noreferrer">Сотрудничество: {c_txt}</a>')
+        else:
+            parts.append(f'<span class="watch-btn" style="cursor:default;">Сотрудничество: {c_txt}</span>')
+    disc = meta.get("discussion")
+    if isinstance(disc, dict) and disc.get("url"):
+        d_url = _normalize_tg_or_http_url(str(disc["url"]))
+        if d_url:
+            d_lbl = html.escape(str(disc.get("label") or "Обсуждение"))
+            parts.append(f'<a class="watch-btn" href="{html.escape(d_url)}" target="_blank" rel="noopener noreferrer">{d_lbl}</a>')
+    if not parts:
+        return ""
+    return '<div class="watch-actions" style="margin:-4px 0 14px;">' + "".join(parts) + "</div>"
+
 async def handle_watch(request):
     """Lightweight HTML5 player page for Telegram Inline / browser viewing."""
     try:
@@ -6702,6 +8866,7 @@ async def handle_watch(request):
     </div>
     <h1>{html.escape(title)}</h1>
     <div class="meta">{html.escape(meta_text)}</div>
+    {_build_watch_extras_html(meta)}
     <div class="player-box" id="watchPlayerBox">
       <video id="watchVideo" src="{html.escape(initial_video_src)}" controls playsinline webkit-playsinline x5-playsinline="true" x5-video-player-type="h5-page" x5-video-player-fullscreen="true" autoplay preload="metadata"></video>
       <div class="watch-top-ctrls">
@@ -7085,7 +9250,7 @@ async def handle_miniapp_catalog(request):
         intro_payload.get("msg_id") if intro_payload else 0,
         bool(intro_payload),
     )
-    cache_key = ("v7", _catalog_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME, intro_sig, TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "")
+    cache_key = ("v8", _catalog_version, _title_extras_version, len(CATALOG), len(DISABLED_IDS), MINIAPP_SHORT_NAME, intro_sig, TURNSTILE_SITE_KEY if TURNSTILE_ENABLED else "")
     if not search_q and not type_filter:
         if _MINIAPP_CATALOG_CACHE["key"] != cache_key or not _MINIAPP_CATALOG_CACHE["raw"]:
             all_items = _build_site_catalog_items(include_unbound=True)
