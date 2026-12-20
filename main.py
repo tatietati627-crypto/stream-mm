@@ -21,7 +21,7 @@ import re
 import secrets
 import time
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 from urllib.parse import parse_qsl, quote, urlparse
 
 import aiohttp
@@ -11287,8 +11287,7 @@ def _passes_csrf_check(request, used_cookie: bool) -> bool:
     if not origin:
         return False
     try:
-        from urllib.parse import urlparse as _urlparse
-        orig_host = (_urlparse(origin).netloc or "").lower()
+        orig_host = (urlparse(origin).netloc or "").lower()
     except Exception:
         return False
     expected_host = str(request.headers.get("X-Forwarded-Host") or request.headers.get("Host") or "").split(",", 1)[0].strip().lower()
