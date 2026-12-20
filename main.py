@@ -1144,14 +1144,32 @@ async def ensure_forum_topic(topic_name: str) -> int | None:
         return None
     normalized = CATEGORY_TO_TOPIC.get(topic_name, topic_name)
     async with _forum_topic_lock:
-        if not _forum_topics_scanned:
-            await discover_forum_topics_from_group()
+        # Fast path: verify cached topic_id first to avoid scanning thousands of group messages
         tid = FORUM_TOPICS.get(normalized)
         if tid:
             try:
-                check_msg = await bot.get_messages(FORUM_GROUP, ids=tid)
+                check_msg = await asyncio.wait_for(bot.get_messages(FORUM_GROUP, ids=tid), timeout=6.0)
                 if check_msg is not None:
                     return tid
+            except asyncio.TimeoutError:
+                logger.warning(f"ensure_forum_topic fast check timed out for '{normalized}' (tid={tid}); using cached id")
+                return tid
+            except Exception:
+                pass
+            FORUM_TOPICS.pop(normalized, None)
+        if not _forum_topics_scanned:
+            try:
+                await asyncio.wait_for(discover_forum_topics_from_group(), timeout=20.0)
+            except asyncio.TimeoutError:
+                logger.warning(f"discover_forum_topics_from_group timed out while ensuring '{normalized}'")
+        tid = FORUM_TOPICS.get(normalized)
+        if tid:
+            try:
+                check_msg = await asyncio.wait_for(bot.get_messages(FORUM_GROUP, ids=tid), timeout=6.0)
+                if check_msg is not None:
+                    return tid
+            except asyncio.TimeoutError:
+                return tid
             except Exception:
                 pass
             FORUM_TOPICS.pop(normalized, None)
@@ -7369,6 +7387,7 @@ async def _upload_channel_video_to_storage(
     target_chat: int,
     topic_name: str,
     topic_id: int | None,
+    status_cb: Any | None = None,
 ) -> tuple[Any, int | None]:
     assert user_client is not None
 
@@ -7379,6 +7398,8 @@ async def _upload_channel_video_to_storage(
             except FloodWaitError as fw:
                 wait_s = min(int(getattr(fw, "seconds", 5)) + 1, 180)
                 logger.warning(f"chgrab FloodWait {wait_s}s on attempt {attempt + 1}")
+                if status_cb is not None:
+                    await status_cb(f"⏳ Пауза Telegram (FloodWait): жду <code>{wait_s}</code> сек...")
                 await asyncio.sleep(wait_s)
         return await fn()
 
@@ -7407,8 +7428,11 @@ async def _upload_channel_video_to_storage(
         ChannelPrivateError,
         ChatAdminRequiredError,
         UserNotParticipantError,
+        ValueError,
     ) as perm_err:
-        logger.info(f"chgrab: user_client cannot post to {target_storage} ({perm_err}); relaying via bot")
+        logger.info(f"chgrab: user_client cannot post directly to {target_storage} ({perm_err}); relaying via bot")
+        if status_cb is not None:
+            await status_cb("🔁 Пересылаю серию через бота в хранилище...")
         sent = await grabber._relay_to_bin_via_bot(
             msg,
             display_title,
@@ -7431,39 +7455,83 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
     })
 
     stop_btn = [[Button.inline("⏹ Остановить", b"chgrab:stop")]]
+    base_title = str(cfg.get("title") or "Без названия").strip()
     status_msg = await bot.send_message(
         owner_chat_id,
-        f"⏳ <b>Запуск загрузки сезонов:</b> {html.escape(str(cfg.get('title') or ''))}\n"
-        f"<i>Проверяю user-сессию и хранилище...</i>",
+        f"⏳ <b>Запуск загрузки сезонов:</b> {html.escape(base_title)}\n"
+        f"<i>Шаг 1/4: проверяю user-сессию...</i>",
         parse_mode="html",
         buttons=stop_btn,
     )
 
+    async def _set_status(text_html: str, *, buttons: Any = stop_btn) -> None:
+        try:
+            await status_msg.edit(text_html, parse_mode="html", buttons=buttons, link_preview=False)
+        except MessageNotModifiedError:
+            pass
+        except Exception as st_err:
+            logger.debug(f"chgrab status edit skipped: {st_err}")
+
     try:
         if not user_client:
-            await status_msg.edit(
+            await _set_status(
                 "❌ <b>Не задан <code>USER_SESSION_STRING</code>.</b>\n\n"
                 "Бот не может читать историю чужих Telegram-каналов напрямую — для этого нужна подключённая "
                 "user-сессия на сервере Railway (<code>USER_SESSION_STRING</code>).",
-                parse_mode="html",
+                buttons=None,
             )
             return
         if not user_client.is_connected():
+            await _set_status(
+                f"⏳ <b>{html.escape(base_title)}</b>\n<i>Шаг 1/4: подключаю user-сессию...</i>"
+            )
+            try:
+                await asyncio.wait_for(user_client.connect(), timeout=20.0)
+            except Exception as conn_err:
+                await _set_status(
+                    f"❌ <b>Не удалось подключить <code>USER_SESSION_STRING</code>:</b> <code>{html.escape(str(conn_err))}</code>",
+                    buttons=None,
+                )
+                return
+        try:
+            is_auth = await asyncio.wait_for(user_client.is_user_authorized(), timeout=15.0)
+        except asyncio.TimeoutError:
+            await _set_status(
+                f"⏳ <b>{html.escape(base_title)}</b>\n<i>Связь с user-сессией зависла, переподключаю...</i>"
+            )
+            try:
+                await asyncio.wait_for(user_client.disconnect(), timeout=5.0)
+            except Exception:
+                pass
             await asyncio.wait_for(user_client.connect(), timeout=20.0)
-        if not await asyncio.wait_for(user_client.is_user_authorized(), timeout=15.0):
-            await status_msg.edit(
+            is_auth = await asyncio.wait_for(user_client.is_user_authorized(), timeout=15.0)
+
+        if not is_auth:
+            await _set_status(
                 "❌ <b><code>USER_SESSION_STRING</code> не авторизована.</b>\n"
                 "Проверьте сессию на сервере и повторите <code>/grab_ladybug</code>.",
-                parse_mode="html",
+                buttons=None,
             )
             return
 
-        base_title = str(cfg.get("title") or "Без названия").strip()
         category = str(cfg.get("category") or "Сериал")
         topic_name = CATEGORY_TO_TOPIC.get(category, "Сериалы")
         target_storage = "forum" if FORUM_GROUP else "bin"
         target_chat = FORUM_GROUP if FORUM_GROUP else BIN_CHANNEL
-        topic_id = await ensure_forum_topic(topic_name) if target_storage == "forum" else None
+        topic_id: int | None = None
+        if target_storage == "forum":
+            await _set_status(
+                f"⏳ <b>{html.escape(base_title)}</b>\n"
+                f"<i>Шаг 2/4: проверяю раздел «{html.escape(topic_name)}» в FORUM_GROUP...</i>"
+            )
+            try:
+                topic_id = await asyncio.wait_for(ensure_forum_topic(topic_name), timeout=25.0)
+            except asyncio.TimeoutError:
+                topic_id = FORUM_TOPICS.get(topic_name)
+                logger.warning(f"chgrab ensure_forum_topic timed out; fallback topic_id={topic_id}")
+            except Exception as top_err:
+                topic_id = FORUM_TOPICS.get(topic_name)
+                logger.warning(f"chgrab ensure_forum_topic error: {top_err}; fallback topic_id={topic_id}")
 
         kp_id: int | None = int(cfg["kp_id"]) if cfg.get("kp_id") else None
         imdb_id = parse_imdb_id(cfg.get("imdb_id"))
@@ -7474,13 +7542,18 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
         disc_url = _normalize_tg_or_http_url(str(cfg.get("discussion_url") or ""))
 
         if (kp_id is None or not poster_url) and kinopoisk_client.is_configured():
+            await _set_status(
+                f"⏳ <b>{html.escape(base_title)}</b>\n<i>Шаг 3/4: ищу KP ID и постер...</i>"
+            )
             try:
                 if kp_id is not None:
-                    kp_meta = await kinopoisk_client.get_by_id(kp_id)
+                    kp_meta = await asyncio.wait_for(kinopoisk_client.get_by_id(kp_id), timeout=15.0)
                 else:
                     clean_q, yr = _prepare_enrich_query(base_title)
-                    hits = await kinopoisk_client.search_by_keyword(clean_q or base_title, year=yr)
-                    kp_meta = hits[0] if hits else None
+                    kp_meta = await asyncio.wait_for(
+                        kinopoisk_client.search_by_keyword(clean_q or base_title, year=yr),
+                        timeout=15.0,
+                    )
                     if kp_meta and getattr(kp_meta, "kp_id", None):
                         kp_id = int(kp_meta.kp_id)
                 if kp_meta:
@@ -7521,22 +7594,32 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
             if _CH_GRAB_STATE["stop"]:
                 break
             _CH_GRAB_STATE["season"] = season_num
-            try:
-                await status_msg.edit(
-                    f"📥 <b>{html.escape(base_title)}</b>\n"
-                    f"📺 Сезон <b>{season_num}</b> ({idx}/{len(channels)}): <code>{html.escape(ch_url)}</code>\n"
-                    f"⏳ Читаю сообщения канала...\n"
-                    f"✅ Загружено: <code>{total_uploaded}</code> | ⚠️ Ошибок: <code>{total_errors}</code>",
-                    parse_mode="html",
-                    buttons=stop_btn,
-                )
-            except MessageNotModifiedError:
-                pass
+            await _set_status(
+                f"📥 <b>{html.escape(base_title)}</b>\n"
+                f"📺 Сезон <b>{season_num}</b> ({idx}/{len(channels)}): <code>{html.escape(ch_url)}</code>\n"
+                f"⏳ Шаг 4/4: открываю канал и читаю список серий...\n"
+                f"✅ Загружено: <code>{total_uploaded}</code> | ⚠️ Ошибок: <code>{total_errors}</code>"
+            )
 
-            try:
-                entity = await user_client.get_entity(ch_url)
-            except Exception as ent_err:
-                err_txt = f"Сезон {season_num} ({ch_url}): {ent_err}"
+            entity = None
+            ch_uname = ch_url.rstrip("/").rsplit("/", 1)[-1].lstrip("@")
+            last_ent_err: Exception | None = None
+            for cand in (ch_uname, ch_url):
+                try:
+                    entity = await asyncio.wait_for(user_client.get_entity(cand), timeout=20.0)
+                    break
+                except FloodWaitError as fw:
+                    wait_s = min(int(getattr(fw, "seconds", 5)) + 1, 120)
+                    await _set_status(
+                        f"📥 <b>{html.escape(base_title)}</b>\n"
+                        f"⏳ FloodWait при открытии <code>{html.escape(ch_url)}</code>: жду <code>{wait_s}</code> сек..."
+                    )
+                    await asyncio.sleep(wait_s)
+                    last_ent_err = fw
+                except Exception as ent_err:
+                    last_ent_err = ent_err
+            if entity is None:
+                err_txt = f"Сезон {season_num} ({ch_url}): {last_ent_err}"
                 logger.warning(f"chgrab entity error: {err_txt}")
                 season_errors.append(err_txt)
                 total_errors += 1
@@ -7544,14 +7627,24 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
                 continue
 
             video_msgs: list[Any] = []
+            scanned_msgs = 0
             try:
                 async for m in user_client.iter_messages(entity, reverse=True):
                     if _CH_GRAB_STATE["stop"]:
                         break
+                    scanned_msgs += 1
                     if _has_video_media(m):
                         video_msgs.append(m)
+                    if scanned_msgs % 40 == 0:
+                        await _set_status(
+                            f"📥 <b>{html.escape(base_title)}</b>\n"
+                            f"📺 Сезон <b>{season_num}</b> ({idx}/{len(channels)}): просмотрено <code>{scanned_msgs}</code> постов, найдено видео: <code>{len(video_msgs)}</code>\n"
+                            f"✅ Загружено: <code>{total_uploaded}</code> | ⚠️ Ошибок: <code>{total_errors}</code>"
+                        )
             except FloodWaitError as fw:
-                await asyncio.sleep(min(int(getattr(fw, "seconds", 5)) + 1, 120))
+                wait_s = min(int(getattr(fw, "seconds", 5)) + 1, 120)
+                await _set_status(f"⏳ FloodWait при чтении {season_num} сезона: жду <code>{wait_s}</code> сек...")
+                await asyncio.sleep(wait_s)
             except Exception as iter_err:
                 err_txt = f"Сезон {season_num} (чтение): {iter_err}"
                 logger.warning(f"chgrab iter error: {err_txt}")
@@ -7564,6 +7657,12 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
                 season_stats.append(f"• {season_num} сезон: <code>0</code> видео")
                 continue
 
+            await _set_status(
+                f"📥 <b>{html.escape(base_title)}</b>\n"
+                f"📺 Сезон <b>{season_num}</b> ({idx}/{len(channels)}): найдено <code>{len(video_msgs)}</code> видео, начинаю загрузку...\n"
+                f"✅ Загружено: <code>{total_uploaded}</code> | ⚠️ Ошибок: <code>{total_errors}</code>"
+            )
+
             seen_eps: set[int] = set()
             s_uploaded = 0
             for v_idx, v_msg in enumerate(video_msgs, start=1):
@@ -7572,6 +7671,14 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
                 ep_num = _extract_channel_episode_number(v_msg, fallback_ep=v_idx, seen_eps=seen_eps)
                 display_title = f"{base_title} — {season_num} сезон {ep_num} серия"
                 try:
+                    async def _up_status(note: str, _sn=season_num, _ix=idx, _en=ep_num, _vi=v_idx, _vt=len(video_msgs)) -> None:
+                        await _set_status(
+                            f"📥 <b>{html.escape(base_title)}</b>\n"
+                            f"📺 Сезон <b>{_sn}</b> ({_ix}/{len(channels)}): серия <code>{_en}</code> ({_vi}/{_vt})\n"
+                            f"{note}\n"
+                            f"✅ Загружено: <code>{total_uploaded}</code> | ⚠️ Ошибок: <code>{total_errors}</code>"
+                        )
+
                     bin_msg, topic_id = await _upload_channel_video_to_storage(
                         v_msg,
                         display_title,
@@ -7579,6 +7686,7 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
                         target_chat=target_chat,
                         topic_name=topic_name,
                         topic_id=topic_id,
+                        status_cb=_up_status,
                     )
                     new_mid = int(bin_msg.id)
                     _, file_size, _ = get_file_info(bin_msg)
@@ -7693,12 +7801,19 @@ async def _run_channel_seasons_grab(owner_chat_id: int, cfg: dict[str, Any]) -> 
                     f"edit:scope:{fst}:{fmid}:all".encode("utf-8"),
                 )
             ]]
-        await status_msg.edit("\n".join(parts), parse_mode="html", buttons=done_btns, link_preview=False)
+        await _set_status("\n".join(parts), buttons=done_btns)
+    except asyncio.CancelledError:
+        await _set_status(
+            f"🛑 <b>Загрузка отменена.</b>\n"
+            f"Загружено серий: <code>{int(_CH_GRAB_STATE.get('uploaded') or 0)}</code>",
+            buttons=None,
+        )
+        raise
     except Exception as fatal_err:
         logger.error(f"Fatal error in _run_channel_seasons_grab: {fatal_err}", exc_info=True)
-        await status_msg.edit(
+        await _set_status(
             f"❌ <b>Критическая ошибка загрузки сезонов:</b> <code>{html.escape(str(fatal_err))}</code>",
-            parse_mode="html",
+            buttons=None,
         )
     finally:
         _CH_GRAB_STATE["running"] = False
@@ -7719,8 +7834,14 @@ async def _handle_chgrab_callback(event, data: str) -> None:
 
     if data == "chgrab:stop":
         if _CH_GRAB_STATE.get("running"):
+            was_stopping = bool(_CH_GRAB_STATE.get("stop"))
             _CH_GRAB_STATE["stop"] = True
-            await event.answer("Останавливаю после текущей серии...", alert=False)
+            task = _CH_GRAB_STATE.get("task")
+            if (was_stopping or int(_CH_GRAB_STATE.get("uploaded") or 0) == 0) and task and not task.done():
+                task.cancel()
+                await event.answer("Принудительно остановлено.", alert=False)
+            else:
+                await event.answer("Останавливаю после текущей серии... (нажмите ещё раз для принудительной остановки)", alert=False)
         else:
             await event.answer("Активной загрузки нет.", alert=False)
         return
