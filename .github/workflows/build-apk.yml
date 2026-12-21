@@ -177,6 +177,7 @@ jobs:
               old_ma = ma_path.read_text(encoding="utf-8")
               pkg_match = re.search(r'^package\s+([^;]+);', old_ma, re.MULTILINE)
               pkg_name = pkg_match.group(1) if pkg_match else "plus.ikino.app"
+              has_fcm_java = "true" if Path("android/app/google-services.json").is_file() else "false"
               ma_code = f"""package {pkg_name};
 
           import android.app.NotificationChannel;
@@ -247,6 +248,11 @@ jobs:
                   @JavascriptInterface
                   public boolean isAvailable() {{
                       return true;
+                  }}
+
+                  @JavascriptInterface
+                  public boolean hasFcm() {{
+                      return {has_fcm_java};
                   }}
 
                   @JavascriptInterface

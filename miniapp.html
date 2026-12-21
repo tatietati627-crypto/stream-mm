@@ -13251,6 +13251,18 @@
           } catch (e) {}
         }
 
+        function hasFcmConfigured() {
+          try {
+            return Boolean(
+              window.KinoNative &&
+              typeof window.KinoNative.hasFcm === "function" &&
+              window.KinoNative.hasFcm() === true
+            );
+          } catch (e) {
+            return false;
+          }
+        }
+
         async function requestAndroidNotifications(showFeedback) {
           if (!isNativeAndroid) return;
           try {
@@ -13266,15 +13278,18 @@
             }
           } catch (e) {}
 
-          try {
-            const pn = capPlugins.PushNotifications;
-            if (pn && typeof pn.requestPermissions === "function") {
-              const pres = await pn.requestPermissions();
-              if (pres && pres.receive === "granted" && typeof pn.register === "function") {
-                await pn.register().catch(function () {});
+          // Only invoke Firebase PushNotifications when google-services.json is actually bundled in the APK
+          if (hasFcmConfigured()) {
+            try {
+              const pn = capPlugins.PushNotifications;
+              if (pn && typeof pn.requestPermissions === "function") {
+                const pres = await pn.requestPermissions();
+                if (pres && pres.receive === "granted" && typeof pn.register === "function") {
+                  await pn.register().catch(function () {});
+                }
               }
-            }
-          } catch (e) {}
+            } catch (e) {}
+          }
         }
 
         if (isNativeAndroid) {
@@ -13288,29 +13303,31 @@
             }
           } catch (e) {}
 
-          try {
-            const pn = capPlugins.PushNotifications;
-            if (pn && typeof pn.addListener === "function") {
-              pn.addListener("registration", function (tok) {
-                if (tok && tok.value) registerPushToken(tok.value);
-              });
-              pn.addListener("registrationError", function () {});
-              pn.addListener("pushNotificationReceived", function (notif) {
-                const data = (notif && notif.data) || {};
-                showInAppBanner({
-                  id: Number(data.id) || 0,
-                  title: (notif && notif.title) || "Kino+",
-                  body: (notif && notif.body) || "",
-                  film_id: data.film_id || "",
-                  url: data.url || "",
+          if (hasFcmConfigured()) {
+            try {
+              const pn = capPlugins.PushNotifications;
+              if (pn && typeof pn.addListener === "function") {
+                pn.addListener("registration", function (tok) {
+                  if (tok && tok.value) registerPushToken(tok.value);
                 });
-              });
-              pn.addListener("pushNotificationActionPerformed", function (ev) {
-                const data = ev && ev.notification && ev.notification.data;
-                if (data) openFilmOrUrl(data.film_id, data.url);
-              });
-            }
-          } catch (e) {}
+                pn.addListener("registrationError", function () {});
+                pn.addListener("pushNotificationReceived", function (notif) {
+                  const data = (notif && notif.data) || {};
+                  showInAppBanner({
+                    id: Number(data.id) || 0,
+                    title: (notif && notif.title) || "Kino+",
+                    body: (notif && notif.body) || "",
+                    film_id: data.film_id || "",
+                    url: data.url || "",
+                  });
+                });
+                pn.addListener("pushNotificationActionPerformed", function (ev) {
+                  const data = ev && ev.notification && ev.notification.data;
+                  if (data) openFilmOrUrl(data.film_id, data.url);
+                });
+              }
+            } catch (e) {}
+          }
 
           // Ask notification permission once shortly after first load
           setTimeout(function () { requestAndroidNotifications(false); }, 1800);
