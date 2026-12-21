@@ -364,6 +364,15 @@ jobs:
             echo "build_type=debug" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Verify APK integrity and size
+        id: apkinfo
+        run: |
+          test -s KinoPlus.apk
+          unzip -t KinoPlus.apk > /dev/null
+          SIZE_MB="$(du -m KinoPlus.apk | cut -f1)"
+          echo "KinoPlus.apk is valid (${SIZE_MB} MB)"
+          echo "size_mb=${SIZE_MB}" >> "$GITHUB_OUTPUT"
+
       - name: Upload KinoPlus.apk as Artifact
         uses: actions/upload-artifact@v4
         with:
@@ -378,6 +387,7 @@ jobs:
           name: Kino+ v${{ github.event.inputs.version_name || '1.1.0' }} (${{ steps.build.outputs.build_type }})
           body: |
             Android APK для **https://ikino.plus** (`plus.ikino.app`).
+            - Размер: **~${{ steps.apkinfo.outputs.size_mb }} МБ**
             - Иконка: `${{ github.event.inputs.icon_theme || 'dark' }}`
             - Тип сборки: `${{ steps.build.outputs.build_type }}`
           files: android-app/KinoPlus.apk
