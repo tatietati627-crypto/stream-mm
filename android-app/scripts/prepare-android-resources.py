@@ -121,10 +121,6 @@ def main() -> None:
         make_adaptive_foreground(active_icon, size, dark=use_dark).save(out_dir / "ic_launcher_foreground.png")
         make_monochrome_foreground(active_icon, size, dark=use_dark).save(out_dir / "ic_launcher_monochrome.png")
 
-    drawable_dir = ANDROID_RES / "drawable"
-    drawable_dir.mkdir(parents=True, exist_ok=True)
-    make_monochrome_foreground(active_icon, 96, dark=use_dark).save(drawable_dir / "ic_stat_kino.png")
-
     anydpi = ANDROID_RES / "mipmap-anydpi-v26"
     anydpi.mkdir(parents=True, exist_ok=True)
     adaptive_xml = (
