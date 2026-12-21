@@ -58,6 +58,7 @@ from grabber import (
     _has_video_media,
     _normalize_key,
     _parse_se_from_text,
+    _translit_to_snake,
 )
 from kinopoisk import KinopoiskClient, parse_kp_id
 from omdb import OmdbClient, parse_imdb_id
@@ -164,16 +165,12 @@ if not BIN_CHANNEL_RAW: missing_vars.append("BIN_CHANNEL")
 if not FQDN: missing_vars.append("FQDN")
 
 if missing_vars:
-    logger.warning(f"Missing environment variables ({', '.join(missing_vars)}). Running in demo/local mode.")
-    API_ID = 123456
-    API_HASH = "mockhash"
-    BOT_TOKEN = "123456:mocktoken"
-    BIN_CHANNEL = -1001234567890
-    if not FQDN:
-        FQDN = "https://example.test"
+    logger.error(f"Missing required environment variables: {', '.join(missing_vars)}")
+    logger.error("Please configure them in your Railway Environment Variables.")
+    sys.exit(1)
 
 try:
-    API_ID = int(API_ID_RAW) if API_ID_RAW is not None else 123456
+    API_ID = int(API_ID_RAW)
 except ValueError:
     logger.error(f"API_ID must be an integer, got '{API_ID_RAW}'")
     sys.exit(1)
@@ -185,7 +182,7 @@ def parse_channel_id(raw_value: str, name: str) -> int:
     return val
 
 try:
-    BIN_CHANNEL = parse_channel_id(BIN_CHANNEL_RAW, "BIN_CHANNEL") if BIN_CHANNEL_RAW is not None else -1001234567890
+    BIN_CHANNEL = parse_channel_id(BIN_CHANNEL_RAW, "BIN_CHANNEL")
 except ValueError:
     logger.error(f"BIN_CHANNEL must be an integer (e.g. -1001234567890), got '{BIN_CHANNEL_RAW}'")
     sys.exit(1)
@@ -1819,7 +1816,7 @@ def _make_seo_slug(
     code: str | None = None,
     bot_id: str = "",
 ) -> str:
-    translit = grabber._translit_to_snake(str(title or "")).replace("_", "-")
+    translit = _translit_to_snake(str(title or "")).replace("_", "-")
     translit = _SEO_SLUG_NON_ALNUM_RE.sub("-", translit).strip("-")
     base = translit[:56].strip("-") or "film"
     if year and str(year) not in base:
