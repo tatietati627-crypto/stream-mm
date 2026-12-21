@@ -1212,11 +1212,9 @@
     @keyframes detailHeroEnter {
       from {
         opacity: 0;
-        transform: translate3d(0, 26px, 0) scale(0.975);
       }
       to {
         opacity: 1;
-        transform: translate3d(0, 0, 0) scale(1);
       }
     }
 
@@ -1245,18 +1243,16 @@
     .detail-view {
       display: none;
       opacity: 1;
-      transition: opacity 280ms var(--ease-silk), transform 300ms var(--ease-silk);
-      will-change: transform, opacity;
+      transition: opacity 240ms var(--ease-silk);
     }
 
     .detail-view.active {
       display: block;
-      animation: detailHeroEnter 520ms var(--ease-silk) both;
+      animation: detailHeroEnter 320ms var(--ease-silk) both;
     }
 
     .detail-view.is-closing {
       opacity: 0;
-      transform: translate3d(0, 18px, 0) scale(0.98);
       pointer-events: none;
     }
 
@@ -1265,7 +1261,7 @@
       top: 0;
       left: 0;
       right: 0;
-      z-index: 50;
+      z-index: 60;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1274,7 +1270,12 @@
       background: transparent;
       border-bottom: 1px solid transparent;
       pointer-events: none;
-      transition: background-color 360ms var(--ease-silk), border-color 360ms var(--ease-silk), backdrop-filter 360ms var(--ease-silk), -webkit-backdrop-filter 360ms var(--ease-silk);
+      transition: background-color 280ms var(--ease-silk), border-color 280ms var(--ease-silk), backdrop-filter 280ms var(--ease-silk), -webkit-backdrop-filter 280ms var(--ease-silk), opacity 200ms var(--ease-silk);
+    }
+
+    body.player-fs-lock .detail-topbar {
+      opacity: 0;
+      pointer-events: none;
     }
 
     .detail-topbar.is-scrolled,
@@ -1588,7 +1589,7 @@
     }
 
     .detail-view.is-player-mode .player-stage.active {
-      margin-top: calc(12px);
+      margin-top: 8px;
     }
 
     /* Primary 3-Button Facts Row (Rating · KP ID · Our ID) */
@@ -1856,12 +1857,13 @@
       display: none;
       width: 100%;
       aspect-ratio: 16 / 9;
-      max-height: 70vh;
+      max-height: min(68vh, 68dvh);
       background: #000000;
-      border-radius: 24px;
+      border-radius: 20px;
       overflow: hidden;
       border: 1px solid var(--hairline);
       margin-bottom: 12px;
+      touch-action: manipulation;
     }
 
     .player-stage.active {
@@ -7725,7 +7727,7 @@
               state.selectedEpisodeIdx = idx;
               state.detailStageMode = "player";
               renderDetail(true);
-              window.scrollTo({ top: 0, behavior: "smooth" });
+              window.scrollTo({ top: 0, behavior: "instant" });
             });
             episodesGrid.appendChild(btn);
           });
@@ -8792,7 +8794,7 @@
         haptic("medium");
         state.detailStageMode = "player";
         renderDetail(true);
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        window.scrollTo({ top: 0, behavior: "instant" });
       });
 
       document.getElementById("nextEpBtn").addEventListener("click", function () {
@@ -8803,7 +8805,7 @@
         state.selectedEpisodeIdx = next.episodeIdx;
         state.detailStageMode = "player";
         renderDetail(true);
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        window.scrollTo({ top: 0, behavior: "instant" });
       });
 
       document.getElementById("trailerBtn").addEventListener("click", function () {
