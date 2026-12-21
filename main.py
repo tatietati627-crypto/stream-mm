@@ -5232,7 +5232,7 @@ async def handle_callbacks(event):
 
 @bot.on(events.NewMessage(pattern=r"^/(?:notify|broadcast|push)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_notify_command(event):
-    if not _is_admin_private(event):
+    if not is_owner(event):
         return
     raw = (event.raw_text or "").strip()
     parts = raw.split(maxsplit=1)
@@ -5313,7 +5313,7 @@ async def handle_notify_command(event):
 
 @bot.on(events.NewMessage(pattern=r"^/notify_del(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_notify_del_command(event):
-    if not _is_admin_private(event):
+    if not is_owner(event):
         return
     parts = (event.raw_text or "").strip().split(maxsplit=1)
     if len(parts) < 2 or not parts[1].strip().lstrip("#").isdigit():
