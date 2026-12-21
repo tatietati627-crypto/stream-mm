@@ -3,8 +3,22 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <title>Kino+</title>
+  <title>Kino+ — Кино и сериалы</title>
+  <meta name="description" content="Онлайн-кинотеатр Kino+: фильмы, сериалы, мультфильмы и аниме." />
   <meta name="theme-color" content="#000000" id="themeColorMeta" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Kino+" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+  <link rel="shortcut icon" href="/favicon.ico" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <meta property="og:title" content="Kino+ — Кино и сериалы" />
+  <meta property="og:description" content="Онлайн-кинотеатр Kino+: фильмы, сериалы, мультфильмы и аниме." />
+  <meta property="og:image" content="/pwa-512x512.png" />
+  <meta property="og:type" content="website" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&display=swap" rel="stylesheet" />
@@ -134,7 +148,7 @@
     @keyframes cardReveal {
       from {
         opacity: 0;
-        transform: translate3d(0, 16px, 0) scale(0.968);
+        transform: translate3d(0, 14px, 0) scale(0.972);
       }
       to {
         opacity: 1;
@@ -142,10 +156,41 @@
       }
     }
 
+    @keyframes shelfReveal {
+      from {
+        opacity: 0;
+        transform: translate3d(0, 16px, 0);
+      }
+      to {
+        opacity: 1;
+        transform: translate3d(0, 0, 0);
+      }
+    }
+
+    @keyframes heroSpotlightImg {
+      from {
+        opacity: 0.4;
+        transform: scale(1.065);
+      }
+      to {
+        opacity: 1;
+        transform: scale(1);
+      }
+    }
+
+    @keyframes shimmerSweep {
+      from {
+        transform: translate3d(-120%, 0, 0);
+      }
+      to {
+        transform: translate3d(120%, 0, 0);
+      }
+    }
+
     @keyframes playerReveal {
       from {
         opacity: 0;
-        transform: scale(0.97);
+        transform: scale(0.975);
       }
       to {
         opacity: 1;
@@ -154,8 +199,8 @@
     }
 
     @keyframes pulseFade {
-      0%, 100% { opacity: 0.42; }
-      50% { opacity: 0.88; }
+      0%, 100% { opacity: 0.48; }
+      50% { opacity: 0.86; }
     }
 
     /* Animated Hand-Drawn Kino+ Splash Screen */
@@ -491,6 +536,186 @@
       transform: scale(0.92);
     }
 
+    .pwa-install-btn {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--hairline);
+      background: var(--tg-theme-secondary-bg-color);
+      color: var(--tg-theme-text-color);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 240ms var(--ease-spring), background-color 240ms var(--ease-silk), border-color 240ms var(--ease-silk);
+    }
+
+    .pwa-install-btn.visible {
+      display: inline-flex;
+    }
+
+    .pwa-install-btn:active {
+      transform: scale(0.94);
+    }
+
+    .app-shell.has-hero-top .top-bar:not(.is-scrolled) .pwa-install-btn {
+      background: rgba(18, 20, 26, 0.48);
+      border-color: rgba(255, 255, 255, 0.24);
+      color: #ffffff;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .pwa-offline-pill {
+      position: fixed;
+      left: 50%;
+      bottom: calc(86px + var(--safe-bottom));
+      transform: translate3d(-50%, 16px, 0);
+      z-index: 95;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: var(--radius-pill);
+      background: rgba(217, 119, 6, 0.94);
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 700;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 240ms var(--ease-silk), transform 280ms var(--ease-spring);
+    }
+
+    .pwa-offline-pill.visible {
+      opacity: 1;
+      transform: translate3d(-50%, 0, 0);
+      pointer-events: auto;
+    }
+
+    .pwa-offline-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #ffffff;
+    }
+
+    .pwa-ios-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 220;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 0;
+      background: rgba(8, 10, 14, 0.56);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 380ms var(--ease-silk), visibility 380ms linear;
+    }
+
+    .pwa-ios-backdrop.visible {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+    }
+
+    .pwa-ios-card {
+      width: 100%;
+      max-width: none;
+      background: var(--tg-theme-secondary-bg-color);
+      border-top: 1px solid var(--hairline-strong);
+      border-left: none;
+      border-right: none;
+      border-bottom: none;
+      border-radius: 26px 26px 0 0;
+      padding: 12px 18px calc(24px + var(--safe-bottom));
+      box-shadow: none;
+      color: var(--tg-theme-text-color);
+      transform: translate3d(0, 100%, 0);
+      transition: transform 460ms var(--ease-silk);
+      will-change: transform;
+    }
+
+    .pwa-ios-backdrop.visible .pwa-ios-card {
+      transform: translate3d(0, 0, 0);
+    }
+
+    .pwa-ios-inner {
+      width: 100%;
+      max-width: 560px;
+      margin: 0 auto;
+    }
+
+    .pwa-ios-head {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+
+    .pwa-ios-appicon {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      border: 1px solid var(--hairline);
+      background: #000000;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+
+    .pwa-ios-title {
+      font-size: 17px;
+      font-weight: 800;
+      margin: 0 0 2px;
+    }
+
+    .pwa-ios-sub {
+      font-size: 12.5px;
+      color: var(--tg-theme-hint-color);
+      margin: 0;
+    }
+
+    .pwa-ios-steps {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin: 0 0 16px;
+      padding: 0;
+      list-style: none;
+    }
+
+    .pwa-ios-step {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: var(--surface-soft);
+      font-size: 13.5px;
+      line-height: 1.35;
+    }
+
+    .pwa-ios-step-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: var(--tg-theme-button-color);
+      color: var(--tg-theme-button-text-color);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
     .top-count {
       font-size: 13px;
       font-weight: 600;
@@ -580,6 +805,196 @@
       display: inline-flex;
     }
 
+    /* Search Discovery Panel (Recent Searches + Curated Genre Tiles) */
+    .search-discovery {
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      transform: translate3d(0, -6px, 0);
+      margin-bottom: 0;
+      pointer-events: none;
+      transition:
+        grid-template-rows 340ms var(--ease-silk),
+        opacity 240ms var(--ease-silk),
+        transform 320ms var(--ease-silk),
+        margin-bottom 320ms var(--ease-silk);
+    }
+
+    .search-discovery.open {
+      grid-template-rows: 1fr;
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+      margin-bottom: 16px;
+      pointer-events: auto;
+    }
+
+    .search-discovery-inner {
+      overflow: hidden;
+      min-height: 0;
+    }
+
+    .search-discovery-card {
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+      border-radius: 22px;
+      padding: 14px 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .search-disc-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+    }
+
+    .search-disc-title {
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      color: var(--tg-theme-text-color);
+      margin: 0;
+    }
+
+    .search-disc-action {
+      border: none;
+      background: transparent;
+      color: var(--tg-theme-link-color);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 8px;
+      min-height: 30px;
+      border-radius: var(--radius-pill);
+      transition: transform 220ms var(--ease-spring), opacity 200ms var(--ease-silk);
+    }
+
+    .search-disc-action:active {
+      transform: scale(0.94);
+    }
+
+    .search-recent-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .search-recent-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-height: 36px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--hairline);
+      background: var(--surface-soft);
+      color: var(--tg-theme-text-color);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 220ms var(--ease-spring), border-color 220ms var(--ease-silk), background-color 220ms var(--ease-silk);
+    }
+
+    .search-recent-chip:active {
+      transform: scale(0.94);
+    }
+
+    .search-recent-chip svg {
+      width: 14px;
+      height: 14px;
+      color: var(--tg-theme-hint-color);
+      flex-shrink: 0;
+    }
+
+    .genre-tiles-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    @media (min-width: 560px) {
+      .genre-tiles-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+    }
+
+    @media (min-width: 900px) {
+      .genre-tiles-grid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+    }
+
+    .genre-tile {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 6px;
+      min-height: 68px;
+      padding: 11px 13px;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      background: var(--tile-bg, linear-gradient(135deg, rgba(223, 72, 114, 0.24), rgba(20, 20, 26, 0.94)));
+      color: #ffffff;
+      text-align: left;
+      cursor: pointer;
+      overflow: hidden;
+      transition: transform 240ms var(--ease-spring), border-color 240ms var(--ease-silk), filter 240ms var(--ease-silk);
+    }
+
+    :root[data-theme="light"] .genre-tile {
+      border-color: rgba(15, 23, 42, 0.08);
+      color: #ffffff;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+    }
+
+    .genre-tile:active {
+      transform: scale(0.95);
+    }
+
+    @media (hover: hover) {
+      .genre-tile:hover {
+        transform: translate3d(0, -2px, 0);
+        border-color: rgba(255, 255, 255, 0.28);
+        filter: brightness(1.07);
+      }
+    }
+
+    .genre-tile-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      width: 100%;
+      gap: 6px;
+    }
+
+    .genre-tile-name {
+      font-size: 13.5px;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      line-height: 1.2;
+      color: #ffffff;
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+    }
+
+    .genre-tile-icon {
+      width: 20px;
+      height: 20px;
+      opacity: 0.85;
+      flex-shrink: 0;
+    }
+
+    .genre-tile-count {
+      font-size: 11px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.82);
+      font-variant-numeric: tabular-nums;
+    }
+
     /* Interactive Category & Genre Tabs */
     .filter-row {
       display: flex;
@@ -659,8 +1074,9 @@
       object-fit: cover;
       object-position: center 22%;
       pointer-events: none;
+      animation: heroSpotlightImg 820ms var(--ease-silk) both;
       transition: transform 760ms var(--ease-silk);
-      will-change: transform;
+      will-change: transform, opacity;
     }
 
     .featured-hero:hover .featured-hero-img {
@@ -852,7 +1268,8 @@
     }
 
     .shelf-block {
-      animation: cardReveal 440ms var(--ease-silk) both;
+      position: relative;
+      animation: shelfReveal 460ms var(--ease-silk) both;
     }
 
     .shelf-head {
@@ -864,9 +1281,9 @@
     }
 
     .shelf-title {
-      font-size: 16px;
+      font-size: 17px;
       font-weight: 800;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.015em;
       margin: 0;
       color: var(--tg-theme-text-color);
     }
@@ -886,11 +1303,15 @@
       border-radius: var(--radius-pill);
       white-space: nowrap;
       flex-shrink: 0;
-      transition: transform 240ms var(--ease-spring);
+      transition: transform 240ms var(--ease-spring), opacity 200ms var(--ease-silk);
     }
 
     .shelf-more-btn:active {
       transform: scale(0.95);
+    }
+
+    .shelf-scroller-wrap {
+      position: relative;
     }
 
     .shelf-scroller {
@@ -909,6 +1330,67 @@
       display: none;
     }
 
+    .shelf-arrow-btn {
+      display: none;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      .shelf-arrow-btn {
+        position: absolute;
+        top: 50%;
+        transform: translateY(calc(-50% - 16px));
+        z-index: 6;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 30px;
+        height: 82px;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 10px;
+        background: rgba(18, 18, 22, 0.72);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        color: #ffffff;
+        cursor: pointer;
+        opacity: 0;
+        pointer-events: none;
+        transition: opacity 220ms var(--ease-silk), background-color 220ms var(--ease-silk), transform 220ms var(--ease-spring);
+      }
+
+      :root[data-theme="light"] .shelf-arrow-btn {
+        background: rgba(255, 255, 255, 0.88);
+        color: #111827;
+        border-color: rgba(15, 23, 42, 0.12);
+        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12);
+      }
+
+      .shelf-arrow-btn.is-next {
+        right: 4px;
+      }
+
+      .shelf-arrow-btn.is-prev {
+        left: 4px;
+      }
+
+      .shelf-scroller-wrap:hover .shelf-arrow-btn.can-scroll,
+      .shelf-arrow-btn.can-scroll:focus-visible {
+        opacity: 1;
+        pointer-events: auto;
+      }
+
+      .shelf-arrow-btn:hover {
+        background: rgba(28, 28, 34, 0.92);
+      }
+
+      :root[data-theme="light"] .shelf-arrow-btn:hover {
+        background: #ffffff;
+      }
+
+      .shelf-arrow-btn:active {
+        transform: translateY(calc(-50% - 16px)) scale(0.92);
+      }
+    }
+
     .shelf-card {
       flex: 0 0 112px;
       width: 112px;
@@ -923,7 +1405,7 @@
       text-align: left;
       cursor: pointer;
       min-width: 0;
-      transition: transform 240ms var(--ease-spring);
+      transition: transform 260ms var(--ease-spring);
     }
 
     @media (min-width: 600px) {
@@ -946,10 +1428,209 @@
 
     @media (hover: hover) {
       .shelf-card:hover .poster-img.loaded {
-        transform: scale(1.035);
+        transform: scale(1.045);
       }
       .shelf-card:hover {
-        transform: translate3d(0, -2px, 0);
+        transform: translate3d(0, -3px, 0);
+      }
+    }
+
+    /* Netflix-style Top 10 Ranked Shelf */
+    .top10-scroller {
+      gap: 10px;
+      padding: 4px 6px 10px;
+      margin: 0 -4px;
+    }
+
+    @media (min-width: 600px) {
+      .top10-scroller {
+        gap: 14px;
+      }
+    }
+
+    .top10-card {
+      flex: 0 0 142px;
+      width: 142px;
+      scroll-snap-align: start;
+      display: block;
+      appearance: none;
+      -webkit-appearance: none;
+      background: transparent;
+      border: none;
+      padding: 0;
+      margin: 0;
+      text-align: left;
+      cursor: pointer;
+      min-width: 0;
+      transition: transform 260ms var(--ease-spring);
+    }
+
+    .top10-card.is-double {
+      flex: 0 0 156px;
+      width: 156px;
+    }
+
+    @media (min-width: 600px) {
+      .top10-card {
+        flex: 0 0 166px;
+        width: 166px;
+      }
+      .top10-card.is-double {
+        flex: 0 0 182px;
+        width: 182px;
+      }
+    }
+
+    @media (min-width: 960px) {
+      .top10-card {
+        flex: 0 0 184px;
+        width: 184px;
+      }
+      .top10-card.is-double {
+        flex: 0 0 200px;
+        width: 200px;
+      }
+    }
+
+    .top10-card:active {
+      transform: scale(0.95);
+    }
+
+    .top10-visual {
+      position: relative;
+      padding-left: 26px;
+      margin-bottom: 8px;
+    }
+
+    .top10-card.is-double .top10-visual {
+      padding-left: 38px;
+    }
+
+    @media (min-width: 600px) {
+      .top10-visual {
+        padding-left: 32px;
+      }
+      .top10-card.is-double .top10-visual {
+        padding-left: 44px;
+      }
+    }
+
+    @media (min-width: 960px) {
+      .top10-visual {
+        padding-left: 36px;
+      }
+      .top10-card.is-double .top10-visual {
+        padding-left: 50px;
+      }
+    }
+
+    .top10-poster-box {
+      margin-bottom: 0 !important;
+      position: relative;
+      z-index: 1;
+    }
+
+    .top10-rank-svg {
+      position: absolute;
+      left: -2px;
+      bottom: -4px;
+      z-index: 3;
+      width: 58px;
+      height: 82px;
+      pointer-events: none;
+      overflow: visible;
+      filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.86));
+      transition: transform 280ms var(--ease-spring);
+    }
+
+    .top10-card.is-double .top10-rank-svg {
+      width: 82px;
+      left: -4px;
+    }
+
+    @media (min-width: 600px) {
+      .top10-rank-svg {
+        width: 68px;
+        height: 94px;
+      }
+      .top10-card.is-double .top10-rank-svg {
+        width: 94px;
+      }
+    }
+
+    @media (min-width: 960px) {
+      .top10-rank-svg {
+        width: 74px;
+        height: 102px;
+      }
+      .top10-card.is-double .top10-rank-svg {
+        width: 104px;
+      }
+    }
+
+    .top10-rank-text {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, sans-serif;
+      font-size: 92px;
+      font-weight: 900;
+      fill: #09090b;
+      stroke: rgba(255, 255, 255, 0.94);
+      stroke-width: 6px;
+      stroke-linejoin: round;
+      paint-order: stroke fill;
+      letter-spacing: -0.06em;
+    }
+
+    :root[data-theme="light"] .top10-rank-svg {
+      filter: drop-shadow(0 4px 10px rgba(15, 23, 42, 0.32));
+    }
+
+    :root[data-theme="light"] .top10-rank-text {
+      fill: #111827;
+      stroke: #ffffff;
+      stroke-width: 6.5px;
+    }
+
+    .top10-title,
+    .top10-meta {
+      padding-left: 26px;
+    }
+
+    .top10-card.is-double .top10-title,
+    .top10-card.is-double .top10-meta {
+      padding-left: 38px;
+    }
+
+    @media (min-width: 600px) {
+      .top10-title,
+      .top10-meta {
+        padding-left: 32px;
+      }
+      .top10-card.is-double .top10-title,
+      .top10-card.is-double .top10-meta {
+        padding-left: 44px;
+      }
+    }
+
+    @media (min-width: 960px) {
+      .top10-title,
+      .top10-meta {
+        padding-left: 36px;
+      }
+      .top10-card.is-double .top10-title,
+      .top10-card.is-double .top10-meta {
+        padding-left: 50px;
+      }
+    }
+
+    @media (hover: hover) {
+      .top10-card:hover .poster-img.loaded {
+        transform: scale(1.045);
+      }
+      .top10-card:hover {
+        transform: translate3d(0, -3px, 0);
+      }
+      .top10-card:hover .top10-rank-svg {
+        transform: translate3d(-3px, -2px, 0) scale(1.04);
       }
     }
 
@@ -2301,6 +2982,36 @@
       padding: 14px 15px;
     }
 
+    /* Similar Titles Shelf at bottom of Detail View */
+    .similar-section {
+      margin-top: 18px;
+      padding-top: 14px;
+      border-top: 1px solid var(--hairline);
+      animation: shelfReveal 420ms var(--ease-silk) both;
+    }
+
+    .similar-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .similar-title {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: -0.015em;
+      margin: 0;
+      color: var(--tg-theme-text-color);
+    }
+
+    .similar-sub {
+      font-size: 12px;
+      color: var(--tg-theme-hint-color);
+      white-space: nowrap;
+    }
+
     .cast-head {
       display: flex;
       align-items: baseline;
@@ -2570,13 +3281,31 @@
     }
 
     .skeleton-poster {
+      position: relative;
+      overflow: hidden;
       width: 100%;
       aspect-ratio: 2 / 3;
       height: auto;
       border-radius: var(--radius-poster);
       background: var(--tg-theme-secondary-bg-color);
       border: 1px solid var(--hairline);
-      animation: pulseFade 1.2s ease-in-out infinite;
+      animation: pulseFade 1.5s var(--ease-silk) infinite;
+    }
+
+    .skeleton-poster::after,
+    .skeleton-line::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent 0%, rgba(255, 255, 255, 0.08) 50%, transparent 100%);
+      transform: translate3d(-120%, 0, 0);
+      animation: shimmerSweep 1.35s var(--ease-silk) infinite;
+      pointer-events: none;
+    }
+
+    :root[data-theme="light"] .skeleton-poster::after,
+    :root[data-theme="light"] .skeleton-line::after {
+      background: linear-gradient(90deg, transparent 0%, rgba(15, 23, 42, 0.06) 50%, transparent 100%);
     }
 
     @supports not (aspect-ratio: 2 / 3) {
@@ -2589,11 +3318,13 @@
     }
 
     .skeleton-line {
+      position: relative;
+      overflow: hidden;
       height: 12px;
       width: 78%;
       border-radius: var(--radius-pill);
       background: var(--tg-theme-secondary-bg-color);
-      animation: pulseFade 1.2s ease-in-out infinite;
+      animation: pulseFade 1.5s var(--ease-silk) infinite;
     }
 
     .skeleton-line.short {
@@ -5147,6 +5878,14 @@
         <div class="top-right-controls">
           <button class="kid-top-pill" id="kidModeTopBadge" type="button" style="display:none;"></button>
           <span class="top-count" id="topCount"></span>
+          <button class="pwa-install-btn" id="pwaInstallTopBtn" type="button" aria-label="Установить приложение">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <path d="M5 20h14"></path>
+            </svg>
+            <span>Установить</span>
+          </button>
           <button class="theme-toggle-btn" id="themeToggleBtn" type="button" aria-label="Переключить тему" style="display:none;"></button>
         </div>
       </div>
@@ -5178,6 +5917,12 @@
               <line x1="6" y1="6" x2="18" y2="18"></line>
             </svg>
           </button>
+        </div>
+
+        <div class="search-discovery" id="searchDiscovery" aria-label="Быстрый поиск и подборки">
+          <div class="search-discovery-inner">
+            <div class="search-discovery-card" id="searchDiscoveryCard"></div>
+          </div>
         </div>
 
         <div class="filter-row" id="filterRow" role="tablist" aria-label="Категории"></div>
@@ -5338,6 +6083,16 @@
           </div>
         </div>
 
+        <section class="similar-section" id="similarSection" style="display:none;" aria-label="Похожие">
+          <div class="similar-head">
+            <h3 class="similar-title">Похожие</h3>
+            <span class="similar-sub" id="similarSub">По жанру и настроению</span>
+          </div>
+          <div class="shelf-scroller-wrap" id="similarScrollerWrap">
+            <div class="shelf-scroller" id="similarScroller"></div>
+          </div>
+        </section>
+
         <div class="report-detail-row">
           <button class="report-detail-btn" id="reportDetailBtn" type="button">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -5356,6 +6111,37 @@
     </main>
 
     <div class="toast" id="toastEl" role="status" aria-live="polite"></div>
+
+    <div class="pwa-offline-pill" id="pwaOfflinePill" role="status" aria-live="polite">
+      <span class="pwa-offline-dot" aria-hidden="true"></span>
+      <span>Офлайн-режим — кэш каталога</span>
+    </div>
+
+    <div class="pwa-ios-backdrop" id="pwaIosBackdrop" role="dialog" aria-modal="true" aria-labelledby="pwaIosTitle">
+      <div class="pwa-ios-card">
+        <div class="pwa-ios-inner">
+          <div class="share-handle"></div>
+          <div class="pwa-ios-head">
+            <img class="pwa-ios-appicon" src="/pwa-192x192.png" alt="Kino+" />
+            <div>
+              <h3 class="pwa-ios-title" id="pwaIosTitle">Установить Kino+</h3>
+              <p class="pwa-ios-sub">Откроется на весь экран как отдельное приложение</p>
+            </div>
+          </div>
+          <ol class="pwa-ios-steps">
+            <li class="pwa-ios-step">
+              <span class="pwa-ios-step-num">1</span>
+              <span>Нажмите кнопку <strong>«Поделиться»</strong> в нижней панели Safari.</span>
+            </li>
+            <li class="pwa-ios-step">
+              <span class="pwa-ios-step-num">2</span>
+              <span>Прокрутите вниз и выберите <strong>«На экран „Домой“»</strong>.</span>
+            </li>
+          </ol>
+          <button class="primary-btn" id="closePwaIosBtn" type="button" style="width:100%;">Понятно</button>
+        </div>
+      </div>
+    </div>
 
     <!-- Share Edge-to-Edge Bottom Sheet -->
     <div class="share-backdrop" id="shareBackdrop" role="dialog" aria-modal="true" aria-labelledby="shareSheetTitle">
@@ -5611,6 +6397,7 @@
       const LS_CATALOG = "miniapp_catalog_cache_v4";
       const LS_ACTIVE_PROFILE = "kinoplus_active_profile_v1";
       const LS_LOCAL_PROFILES = "kinoplus_local_profiles_v1";
+      const LS_RECENT_SEARCHES = "kinoplus_recent_searches_v1";
       const KINO_KIDS_PROFILE_ID = "kino_kids";
       const KINO_KIDS_PROFILE = {
         id: KINO_KIDS_PROFILE_ID,
@@ -6266,6 +7053,118 @@
         return card;
       }
 
+      function buildTop10Card(item, rank, index) {
+        const isDouble = rank >= 10;
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "top10-card" + (isDouble ? " is-double" : "") + (index < 10 ? " anim-reveal" : "");
+        if (index < 10) {
+          card.style.animationDelay = Math.min(index * 32, 260) + "ms";
+        }
+        card.setAttribute("aria-label", "#" + rank + " — " + (item.title || "Фильм"));
+
+        const visual = document.createElement("div");
+        visual.className = "top10-visual";
+
+        const vb = isDouble ? "0 0 116 100" : "0 0 74 100";
+        const tx = isDouble ? "2" : "4";
+        const svgNs = "http://www.w3.org/2000/svg";
+        const svg = document.createElementNS(svgNs, "svg");
+        svg.setAttribute("class", "top10-rank-svg");
+        svg.setAttribute("viewBox", vb);
+        svg.setAttribute("aria-hidden", "true");
+        const txt = document.createElementNS(svgNs, "text");
+        txt.setAttribute("x", tx);
+        txt.setAttribute("y", "88");
+        txt.setAttribute("class", "top10-rank-text");
+        txt.textContent = String(rank);
+        svg.appendChild(txt);
+        visual.appendChild(svg);
+
+        visual.appendChild(createPosterNode(item, "poster-box top10-poster-box"));
+        card.appendChild(visual);
+
+        const titleEl = document.createElement("h3");
+        titleEl.className = "card-title top10-title";
+        titleEl.textContent = item.title || "Без названия";
+        card.appendChild(titleEl);
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "card-meta top10-meta";
+        renderCardMeta(metaEl, item);
+        card.appendChild(metaEl);
+
+        card.addEventListener("click", function () {
+          openDetail(item);
+        });
+        return card;
+      }
+
+      function attachShelfScrollArrows(wrapEl, scrollerEl) {
+        if (!wrapEl || !scrollerEl) return;
+        const oldBtns = wrapEl.querySelectorAll(".shelf-arrow-btn");
+        oldBtns.forEach(function (b) { b.remove(); });
+
+        const prevBtn = document.createElement("button");
+        prevBtn.type = "button";
+        prevBtn.className = "shelf-arrow-btn is-prev";
+        prevBtn.setAttribute("aria-label", "Прокрутить назад");
+        prevBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>';
+
+        const nextBtn = document.createElement("button");
+        nextBtn.type = "button";
+        nextBtn.className = "shelf-arrow-btn is-next";
+        nextBtn.setAttribute("aria-label", "Прокрутить вперёд");
+        nextBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+
+        function syncArrows() {
+          const maxScroll = scrollerEl.scrollWidth - scrollerEl.clientWidth;
+          if (maxScroll <= 12) {
+            prevBtn.classList.remove("can-scroll");
+            nextBtn.classList.remove("can-scroll");
+            return;
+          }
+          prevBtn.classList.toggle("can-scroll", scrollerEl.scrollLeft > 12);
+          nextBtn.classList.toggle("can-scroll", scrollerEl.scrollLeft < maxScroll - 12);
+        }
+
+        prevBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          haptic("light");
+          const step = Math.max(240, Math.round(scrollerEl.clientWidth * 0.72));
+          scrollerEl.scrollBy({ left: -step, behavior: "smooth" });
+        });
+
+        nextBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          haptic("light");
+          const step = Math.max(240, Math.round(scrollerEl.clientWidth * 0.72));
+          scrollerEl.scrollBy({ left: step, behavior: "smooth" });
+        });
+
+        scrollerEl.addEventListener("scroll", syncArrows, { passive: true });
+        wrapEl.appendChild(prevBtn);
+        wrapEl.appendChild(nextBtn);
+        requestAnimationFrame(syncArrows);
+        setTimeout(syncArrows, 160);
+      }
+
+      function buildTop10Shelf(allItems) {
+        if (!Array.isArray(allItems) || allItems.length < 3) return null;
+        const ranked = allItems.slice().sort(function (a, b) {
+          const scoreA = (itemBestRating(a) * 10) + ((Number(a.year) || 0) >= 2020 ? 1.5 : 0) + (a.poster ? 2 : 0);
+          const scoreB = (itemBestRating(b) * 10) + ((Number(b.year) || 0) >= 2020 ? 1.5 : 0) + (b.poster ? 2 : 0);
+          if (Math.abs(scoreB - scoreA) > 0.01) return scoreB - scoreA;
+          return (Number(b.year) || 0) - (Number(a.year) || 0);
+        });
+        return {
+          isTop10: true,
+          title: "Топ-10 сейчас",
+          items: ranked.slice(0, 10),
+          targetSort: "rating",
+        };
+      }
+
       function buildNetflixShelves(allItems) {
         const shelves = [];
         const continueList = allItems
@@ -6277,6 +7176,11 @@
           });
         if (continueList.length) {
           shelves.push({ title: "Продолжить просмотр", items: continueList.slice(0, 14), targetTab: "library", targetLibFilter: "history" });
+        }
+
+        const top10 = buildTop10Shelf(allItems);
+        if (top10) {
+          shelves.push(top10);
         }
 
         const isKid = isKidModeActive();
@@ -6333,6 +7237,227 @@
         });
 
         return shelves;
+      }
+
+      const GENRE_DISCOVERY_TILES = [
+        {
+          key: "Боевик",
+          label: "Боевики",
+          bg: "linear-gradient(135deg, #b91c1c 0%, #450a0a 100%)",
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>',
+        },
+        {
+          key: "Комедия",
+          label: "Комедии",
+          bg: "linear-gradient(135deg, #d97706 0%, #451a03 100%)",
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M8 14s1.5 2 4 2 4-2 4-2"></path><line x1="9" y1="9" x2="9.01" y2="9"></line><line x1="15" y1="9" x2="15.01" y2="9"></line></svg>',
+          kidSafe: true,
+        },
+        {
+          key: "Фантастика",
+          label: "Фантастика",
+          bg: "linear-gradient(135deg, #2563eb 0%, #1e1b4b 100%)",
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path></svg>',
+          kidSafe: true,
+        },
+        {
+          key: "Триллер",
+          label: "Триллеры",
+          bg: "linear-gradient(135deg, #0f766e 0%, #042f2e 100%)",
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+        },
+        {
+          key: "Драма",
+          label: "Драмы",
+          bg: "linear-gradient(135deg, #9d174d 0%, #3b0764 100%)",
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"></path></svg>',
+        },
+        {
+          key: "Ужасы",
+          label: "Ужасы",
+          bg: "linear-gradient(135deg, #374151 0%, #09090b 100%)",
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 10h.01"></path><path d="M15 10h.01"></path><path d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"></path></svg>',
+        },
+        {
+          key: "Мультфильм",
+          label: "Мультфильмы",
+          bg: "linear-gradient(135deg, #059669 0%, #064e3b 100%)",
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>',
+          kidSafe: true,
+        },
+        {
+          key: "Аниме",
+          label: "Аниме",
+          bg: "linear-gradient(135deg, #7c3aed 0%, #2e1065 100%)",
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path></svg>',
+          kidSafe: true,
+        },
+        {
+          key: "Семейный",
+          label: "Семейное",
+          bg: "linear-gradient(135deg, #0284c7 0%, #0c4a6e 100%)",
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>',
+          kidSafe: true,
+        },
+        {
+          key: "Приключения",
+          label: "Приключения",
+          bg: "linear-gradient(135deg, #c2410c 0%, #431407 100%)",
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>',
+          kidSafe: true,
+        },
+      ];
+
+      function getRecentSearches() {
+        const list = loadJson(LS_RECENT_SEARCHES, []);
+        return Array.isArray(list) ? list.filter(function (s) { return typeof s === "string" && s.trim().length >= 2; }).slice(0, 8) : [];
+      }
+
+      function saveRecentSearch(raw) {
+        const clean = String(raw || "").trim();
+        if (clean.length < 2) return;
+        const lower = clean.toLowerCase();
+        const prev = getRecentSearches().filter(function (s) { return s.toLowerCase() !== lower; });
+        prev.unshift(clean);
+        saveJson(LS_RECENT_SEARCHES, prev.slice(0, 8));
+      }
+
+      function clearRecentSearches() {
+        try { localStorage.removeItem(LS_RECENT_SEARCHES); } catch (e) {}
+      }
+
+      function setSearchDiscoveryOpen(open) {
+        const box = document.getElementById("searchDiscovery");
+        if (!box) return;
+        if (open) {
+          renderSearchDiscovery();
+        }
+        box.classList.toggle("open", Boolean(open));
+      }
+
+      function renderSearchDiscovery() {
+        const card = document.getElementById("searchDiscoveryCard");
+        if (!card) return;
+        card.innerHTML = "";
+
+        const recent = getRecentSearches();
+        if (recent.length) {
+          const recWrap = document.createElement("div");
+          const recHead = document.createElement("div");
+          recHead.className = "search-disc-head";
+          const recTitle = document.createElement("h3");
+          recTitle.className = "search-disc-title";
+          recTitle.textContent = "Недавние запросы";
+          recHead.appendChild(recTitle);
+
+          const clearRecBtn = document.createElement("button");
+          clearRecBtn.type = "button";
+          clearRecBtn.className = "search-disc-action";
+          clearRecBtn.textContent = "Очистить";
+          clearRecBtn.addEventListener("click", function () {
+            haptic("light");
+            clearRecentSearches();
+            renderSearchDiscovery();
+          });
+          recHead.appendChild(clearRecBtn);
+          recWrap.appendChild(recHead);
+
+          const recRow = document.createElement("div");
+          recRow.className = "search-recent-row";
+          recent.forEach(function (term) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "search-recent-chip";
+            chip.innerHTML =
+              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>';
+            const span = document.createElement("span");
+            span.textContent = term;
+            chip.appendChild(span);
+            chip.addEventListener("click", function () {
+              haptic("light");
+              const inp = document.getElementById("searchInput");
+              const clr = document.getElementById("clearSearchBtn");
+              if (inp) inp.value = term;
+              state.query = term;
+              state.visibleCount = PAGE_SIZE;
+              if (clr) clr.classList.add("visible");
+              saveRecentSearch(term);
+              setSearchDiscoveryOpen(false);
+              renderCatalog();
+            });
+            recRow.appendChild(chip);
+          });
+          recWrap.appendChild(recRow);
+          card.appendChild(recWrap);
+        }
+
+        const pool = getProfileCatalogItems();
+        const isKid = isKidModeActive();
+        const availableTiles = GENRE_DISCOVERY_TILES.map(function (t) {
+          if (isKid && !t.kidSafe) return null;
+          const cnt = pool.filter(function (it) { return matchesCategory(it, t.key); }).length;
+          return cnt > 0 ? Object.assign({}, t, { count: cnt }) : null;
+        }).filter(Boolean).slice(0, 8);
+
+        if (availableTiles.length) {
+          const genWrap = document.createElement("div");
+          const genHead = document.createElement("div");
+          genHead.className = "search-disc-head";
+          const genTitle = document.createElement("h3");
+          genTitle.className = "search-disc-title";
+          genTitle.textContent = "Жанры и подборки";
+          genHead.appendChild(genTitle);
+
+          const hideBtn = document.createElement("button");
+          hideBtn.type = "button";
+          hideBtn.className = "search-disc-action";
+          hideBtn.textContent = "Скрыть";
+          hideBtn.addEventListener("click", function () {
+            haptic("light");
+            setSearchDiscoveryOpen(false);
+          });
+          genHead.appendChild(hideBtn);
+          genWrap.appendChild(genHead);
+
+          const grid = document.createElement("div");
+          grid.className = "genre-tiles-grid";
+          availableTiles.forEach(function (tile) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "genre-tile";
+            btn.style.setProperty("--tile-bg", tile.bg);
+
+            const top = document.createElement("div");
+            top.className = "genre-tile-top";
+            const nameEl = document.createElement("span");
+            nameEl.className = "genre-tile-name";
+            nameEl.textContent = tile.label;
+            const iconWrap = document.createElement("span");
+            iconWrap.className = "genre-tile-icon";
+            iconWrap.setAttribute("aria-hidden", "true");
+            iconWrap.innerHTML = tile.icon;
+            top.appendChild(nameEl);
+            top.appendChild(iconWrap);
+
+            const cntEl = document.createElement("span");
+            cntEl.className = "genre-tile-count";
+            const n100 = tile.count % 100;
+            const n10 = tile.count % 10;
+            const unit = (n100 >= 11 && n100 <= 19) ? "тайтлов" : (n10 === 1 ? "тайтл" : (n10 >= 2 && n10 <= 4 ? "тайтла" : "тайтлов"));
+            cntEl.textContent = tile.count + " " + unit;
+
+            btn.appendChild(top);
+            btn.appendChild(cntEl);
+            btn.addEventListener("click", function () {
+              haptic("light");
+              setSearchDiscoveryOpen(false);
+              applyFilterSelection(tile.key, "rating");
+            });
+            grid.appendChild(btn);
+          });
+          genWrap.appendChild(grid);
+          card.appendChild(genWrap);
+        }
       }
 
       function applyFilterSelection(catKey, sortKey) {
@@ -6928,12 +8053,20 @@
             head.appendChild(moreBtn);
             block.appendChild(head);
 
+            const scrollerWrap = document.createElement("div");
+            scrollerWrap.className = "shelf-scroller-wrap";
             const scroller = document.createElement("div");
-            scroller.className = "shelf-scroller";
+            scroller.className = "shelf-scroller" + (shelf.isTop10 ? " top10-scroller" : "");
             shelf.items.forEach(function (item, idx) {
-              scroller.appendChild(buildCardButton(item, "shelf-card", idx));
+              if (shelf.isTop10) {
+                scroller.appendChild(buildTop10Card(item, idx + 1, idx));
+              } else {
+                scroller.appendChild(buildCardButton(item, "shelf-card", idx));
+              }
             });
-            block.appendChild(scroller);
+            scrollerWrap.appendChild(scroller);
+            attachShelfScrollArrows(scrollerWrap, scroller);
+            block.appendChild(scrollerWrap);
             netflixShelvesEl.appendChild(block);
           });
         }
@@ -7076,6 +8209,10 @@
           showToast("Скрыто ограничениями детского профиля");
           return;
         }
+        if (state.query && state.query.trim().length >= 2) {
+          saveRecentSearch(state.query);
+        }
+        setSearchDiscoveryOpen(false);
         haptic("light");
         state.selectedItem = item;
         // Show Poster + Info FIRST by default; only jump straight to player if explicitly requested
@@ -7296,6 +8433,82 @@
           });
           castScroller.appendChild(btn);
         });
+      }
+
+      function getSimilarItems(targetItem, maxCount) {
+        if (!targetItem) return [];
+        const pool = getProfileCatalogItems().filter(function (it) {
+          return it && it.bot_id && it.bot_id !== targetItem.bot_id;
+        });
+        if (!pool.length) return [];
+
+        const targetGenres = Array.isArray(targetItem.genres)
+          ? targetItem.genres.map(function (g) { return String(g || "").trim().toLowerCase(); }).filter(Boolean)
+          : [];
+        const genericGenres = { "фильм": 1, "сериал": 1 };
+        const targetType = String(targetItem.type || "").trim().toLowerCase();
+        const targetDir = String(targetItem.director || "").trim().toLowerCase();
+        const targetYear = Number(targetItem.year) || 0;
+
+        const scored = pool.map(function (cand) {
+          let score = 0;
+          const candGenres = Array.isArray(cand.genres)
+            ? cand.genres.map(function (g) { return String(g || "").trim().toLowerCase(); }).filter(Boolean)
+            : [];
+          candGenres.forEach(function (g) {
+            if (targetGenres.indexOf(g) !== -1) {
+              score += genericGenres[g] ? 3 : 12;
+            }
+          });
+          const candType = String(cand.type || "").trim().toLowerCase();
+          if (targetType && candType && targetType === candType) {
+            score += 6;
+          }
+          const candDir = String(cand.director || "").trim().toLowerCase();
+          if (targetDir && candDir && targetDir === candDir) {
+            score += 5;
+          }
+          const candYear = Number(cand.year) || 0;
+          if (targetYear && candYear && Math.abs(targetYear - candYear) <= 4) {
+            score += 3;
+          }
+          const ratingBonus = itemBestRating(cand) * 0.45;
+          return { item: cand, score: score + ratingBonus, matchScore: score };
+        });
+
+        const matched = scored
+          .filter(function (entry) { return entry.matchScore > 0; })
+          .sort(function (a, b) { return b.score - a.score; });
+
+        const finalEntries = matched.length >= 2
+          ? matched
+          : scored.sort(function (a, b) { return b.score - a.score; });
+
+        return finalEntries.slice(0, maxCount || 12).map(function (entry) { return entry.item; });
+      }
+
+      function renderSimilarSection(item) {
+        const sec = document.getElementById("similarSection");
+        const scroller = document.getElementById("similarScroller");
+        const wrap = document.getElementById("similarScrollerWrap");
+        if (!sec || !scroller) return;
+
+        const similar = getSimilarItems(item, 12);
+        if (similar.length < 2) {
+          sec.style.display = "none";
+          scroller.innerHTML = "";
+          return;
+        }
+
+        sec.style.display = "block";
+        scroller.innerHTML = "";
+        scroller.scrollLeft = 0;
+        similar.forEach(function (simItem, idx) {
+          scroller.appendChild(buildCardButton(simItem, "shelf-card", idx));
+        });
+        if (wrap) {
+          attachShelfScrollArrows(wrap, scroller);
+        }
       }
 
       let introWatchdogTimer = null;
@@ -7712,6 +8925,7 @@
         });
 
         renderCastSection(item);
+        renderSimilarSection(item);
 
         const subParts = [];
         if (typeof item.rating_imdb === "number" || typeof item.rating_tmdb === "number") subParts.push("Рейтинги");
@@ -8492,10 +9706,32 @@
       const clearSearchBtn = document.getElementById("clearSearchBtn");
       const sortSelect = document.getElementById("sortSelect");
 
+      searchInput.addEventListener("focus", function () {
+        if (state.loaded && !state.query.trim()) {
+          setSearchDiscoveryOpen(true);
+        }
+      });
+
+      searchInput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          const val = searchInput.value.trim();
+          if (val.length >= 2) saveRecentSearch(val);
+          setSearchDiscoveryOpen(false);
+          searchInput.blur();
+        } else if (e.key === "Escape") {
+          setSearchDiscoveryOpen(false);
+        }
+      });
+
       searchInput.addEventListener("input", function () {
         state.query = searchInput.value;
         state.visibleCount = PAGE_SIZE;
         clearSearchBtn.classList.toggle("visible", Boolean(state.query));
+        if (state.query.trim()) {
+          setSearchDiscoveryOpen(false);
+        } else if (document.activeElement === searchInput && state.loaded) {
+          setSearchDiscoveryOpen(true);
+        }
         renderCatalog();
       });
 
@@ -8504,7 +9740,16 @@
         state.query = "";
         state.visibleCount = PAGE_SIZE;
         clearSearchBtn.classList.remove("visible");
+        if (state.loaded) setSearchDiscoveryOpen(true);
         renderCatalog();
+      });
+
+      document.addEventListener("click", function (e) {
+        const sBox = document.getElementById("searchBox");
+        const sDisc = document.getElementById("searchDiscovery");
+        if (!sDisc || !sDisc.classList.contains("open")) return;
+        if ((sBox && sBox.contains(e.target)) || sDisc.contains(e.target)) return;
+        setSearchDiscoveryOpen(false);
       });
 
       sortSelect.addEventListener("change", function () {
@@ -8518,6 +9763,7 @@
         const btn = e.target.closest(".filter-tab");
         if (!btn) return;
         haptic("light");
+        setSearchDiscoveryOpen(false);
         state.category = btn.getAttribute("data-cat") || "all";
         state.visibleCount = PAGE_SIZE;
         renderCatalog();
@@ -8525,6 +9771,7 @@
 
       document.getElementById("resetFilterBtn").addEventListener("click", function () {
         haptic("light");
+        setSearchDiscoveryOpen(false);
         state.category = "all";
         state.query = "";
         state.sortBy = "recent";
@@ -12467,6 +13714,17 @@
             showToast("Кэш каталога очищен");
           },
         }));
+        if (window.__kinoPwaCanShowInstall && window.__kinoPwaCanShowInstall()) {
+          appRows.push(makeSettingsRow({
+            iconPaths: '<path d="M12 3v12"></path><polyline points="7 10 12 15 17 10"></polyline><path d="M5 20h14"></path>',
+            label: "Установить приложение (PWA)",
+            value: "На экран",
+            valueLinked: true,
+            onClick: function () {
+              if (window.__kinoPwaPromptInstall) window.__kinoPwaPromptInstall();
+            },
+          }));
+        }
         container.appendChild(makeSettingsSection("Приложение", appRows));
 
         container.appendChild(makeSettingsSection("Помощь", [
@@ -12809,6 +14067,106 @@
               });
             }
           } catch (e) {}
+        }
+      })();
+
+      // ------------------------------------------------------------------
+      // PWA Support: Service Worker, Install Prompt, iOS Guide & Offline State
+      // ------------------------------------------------------------------
+      (function initPwaLifecycle() {
+        const cap = window.Capacitor || null;
+        const isNativeAndroid = Boolean(
+          (cap && typeof cap.isNativePlatform === "function" && cap.isNativePlatform()) ||
+          (window.KinoNative && typeof window.KinoNative.isAvailable === "function")
+        );
+        const isStandalone = Boolean(
+          (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+          window.navigator.standalone === true
+        );
+        const ua = (window.navigator && window.navigator.userAgent ? window.navigator.userAgent : "").toLowerCase();
+        const isIOS = /iphone|ipad|ipod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+        let deferredInstallPrompt = null;
+        let isInstalled = isStandalone;
+
+        const installTopBtn = document.getElementById("pwaInstallTopBtn");
+        const iosBackdrop = document.getElementById("pwaIosBackdrop");
+        const closeIosBtn = document.getElementById("closePwaIosBtn");
+        const offlinePill = document.getElementById("pwaOfflinePill");
+
+        function canShowInstallUi() {
+          if (isTelegramEnv || isNativeAndroid || isInstalled) return false;
+          return Boolean(deferredInstallPrompt || isIOS);
+        }
+
+        function syncInstallUi() {
+          if (installTopBtn) {
+            installTopBtn.classList.toggle("visible", canShowInstallUi());
+          }
+        }
+
+        async function triggerInstall() {
+          haptic("light");
+          if (deferredInstallPrompt) {
+            try {
+              await deferredInstallPrompt.prompt();
+              const choice = await deferredInstallPrompt.userChoice;
+              if (choice && choice.outcome === "accepted") {
+                isInstalled = true;
+                deferredInstallPrompt = null;
+                syncInstallUi();
+                showToast("Kino+ добавлен на экран");
+              }
+            } catch (e) {}
+            return;
+          }
+          if (isIOS && iosBackdrop) {
+            iosBackdrop.classList.add("visible");
+          }
+        }
+
+        window.__kinoPwaCanShowInstall = canShowInstallUi;
+        window.__kinoPwaPromptInstall = triggerInstall;
+
+        if (installTopBtn) {
+          installTopBtn.addEventListener("click", triggerInstall);
+        }
+        if (closeIosBtn && iosBackdrop) {
+          closeIosBtn.addEventListener("click", function () {
+            iosBackdrop.classList.remove("visible");
+          });
+          iosBackdrop.addEventListener("click", function (e) {
+            if (e.target === iosBackdrop) iosBackdrop.classList.remove("visible");
+          });
+        }
+
+        window.addEventListener("beforeinstallprompt", function (e) {
+          if (isTelegramEnv || isNativeAndroid) return;
+          e.preventDefault();
+          deferredInstallPrompt = e;
+          syncInstallUi();
+        });
+
+        window.addEventListener("appinstalled", function () {
+          isInstalled = true;
+          deferredInstallPrompt = null;
+          syncInstallUi();
+        });
+
+        syncInstallUi();
+
+        function syncOnlineIndicator() {
+          if (!offlinePill) return;
+          offlinePill.classList.toggle("visible", navigator.onLine === false);
+        }
+        window.addEventListener("online", syncOnlineIndicator);
+        window.addEventListener("offline", syncOnlineIndicator);
+        syncOnlineIndicator();
+
+        if ("serviceWorker" in navigator && !isNativeAndroid && !isTelegramEnv) {
+          window.addEventListener("load", function () {
+            navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(function () {});
+          });
         }
       })();
     })();

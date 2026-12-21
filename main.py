@@ -11915,6 +11915,44 @@ async def handle_poster_wall_asset(request):
     return web.Response(status=404)
 
 
+_PWA_PUBLIC_FILES: dict[str, tuple[str, str, str]] = {
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json", "public, max-age=3600"),
+    "/manifest.json": ("manifest.webmanifest", "application/manifest+json", "public, max-age=3600"),
+    "/sw.js": ("sw.js", "application/javascript", "no-cache, no-store, must-revalidate"),
+    "/icon.svg": ("icon.svg", "image/svg+xml", "public, max-age=604800"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png", "public, max-age=604800"),
+    "/pwa-192x192.png": ("pwa-192x192.png", "image/png", "public, max-age=604800"),
+    "/pwa-512x512.png": ("pwa-512x512.png", "image/png", "public, max-age=604800"),
+    "/pwa-maskable-512x512.png": ("pwa-maskable-512x512.png", "image/png", "public, max-age=604800"),
+    "/favicon-32x32.png": ("favicon-32x32.png", "image/png", "public, max-age=604800"),
+    "/favicon.ico": ("favicon.ico", "image/x-icon", "public, max-age=604800"),
+}
+_pwa_asset_cache: dict[str, tuple[float, bytes]] = {}
+
+
+async def handle_pwa_public_asset(request):
+    spec = _PWA_PUBLIC_FILES.get(request.path)
+    if not spec:
+        return web.Response(status=404)
+    filename, ctype, cache_hdr = spec
+    file_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "public", filename)
+    try:
+        st = os.stat(file_path)
+    except FileNotFoundError:
+        return web.Response(status=404)
+    cached = _pwa_asset_cache.get(filename)
+    if not cached or cached[0] != st.st_mtime:
+        with open(file_path, "rb") as f:
+            data = f.read()
+        _pwa_asset_cache[filename] = (st.st_mtime, data)
+    else:
+        data = cached[1]
+    headers = {"Cache-Control": cache_hdr}
+    if request.path == "/sw.js":
+        headers["Service-Worker-Allowed"] = "/"
+    return web.Response(body=data, content_type=ctype, headers=headers)
+
+
 def create_app():
     """Create aiohttp application with routes."""
     app = web.Application(middlewares=[_http_error_safety_middleware])
@@ -11926,6 +11964,8 @@ def create_app():
     app.router.add_get("/watch/{message_id}", handle_watch)
     app.router.add_get("/assets/qr_frame.png", handle_qr_frame_asset)
     app.router.add_get("/assets/poster_wall.jpg", handle_poster_wall_asset)
+    for _pwa_route in _PWA_PUBLIC_FILES:
+        app.router.add_get(_pwa_route, handle_pwa_public_asset)
     app.router.add_get("/api/catalog", handle_api_catalog)
     app.router.add_get("/api/title/{id}", handle_api_title)
     app.router.add_get("/api/miniapp/catalog", handle_miniapp_catalog)
