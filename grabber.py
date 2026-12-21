@@ -89,7 +89,10 @@ def _normalize_key(text: str) -> str:
 
 MAX_EPISODES_FOR_EN_AUDIO = 20
 
-_EN_TAG_RE = re.compile(r"\s*\[(?:EN(?:\s+Original)?|ENG)\]\s*", re.IGNORECASE)
+_EN_TAG_RE = re.compile(
+    r"\s*[\[(](?:EN(?:\s+Original)?|ENG|English|Original|Англ(?:ийский)?|Оригинал)[\])]\s*",
+    re.IGNORECASE,
+)
 
 
 def _strip_en_tag(text: str) -> str:
@@ -441,8 +444,27 @@ def convert_record_to_site_catalog_entry(
         clean_title = raw_title.strip() or f"Title {fallback_idx}"
 
     seasons_raw = rec.get("seasons") or []
+    en_seasons_raw = rec.get("en_seasons") or []
+    en_ep_lookup: dict[tuple[int, int], list[dict[str, Any]]] = {}
+    for es_obj in en_seasons_raw:
+        es_num = int(es_obj.get("season") or 1)
+        for idx_en, eep in enumerate(es_obj.get("episodes") or [], start=1):
+            e_url = str(eep.get("url") or "").strip()
+            if not e_url:
+                continue
+            ee_num = int(eep.get("number") if eep.get("number") is not None else (eep.get("num") or idx_en))
+            en_ep_lookup.setdefault((es_num, ee_num), []).append(
+                {
+                    "lang": "en",
+                    "label": "English",
+                    "voice": str(eep.get("voice") or "[EN] Original").strip(),
+                    "url": e_url,
+                }
+            )
+
     normalized_seasons: list[dict[str, Any]] = []
     total_eps = 0
+    has_en_audio = False
     for s_obj in seasons_raw:
         s_num = int(s_obj.get("season") or 1)
         eps_clean: list[dict[str, Any]] = []
@@ -451,7 +473,20 @@ def convert_record_to_site_catalog_entry(
             if not url:
                 continue
             ep_num = int(ep.get("num") if ep.get("num") is not None else (ep.get("number") or (len(eps_clean) + 1)))
-            eps_clean.append({"num": ep_num, "url": url})
+            ep_dict: dict[str, Any] = {"num": ep_num, "url": url}
+            en_matches = en_ep_lookup.get((s_num, ep_num)) or []
+            if en_matches:
+                has_en_audio = True
+                ep_dict["audio_tracks"] = [
+                    {
+                        "lang": "ru",
+                        "label": "Русский",
+                        "voice": "Русский",
+                        "url": url,
+                    },
+                    *en_matches,
+                ]
+            eps_clean.append(ep_dict)
         if eps_clean:
             total_eps += len(eps_clean)
             normalized_seasons.append(
@@ -619,6 +654,9 @@ def convert_record_to_site_catalog_entry(
     if actors_out:
         out["actors"] = actors_out
 
+    if has_en_audio:
+        out["hasEn"] = True
+
     if category_site == "movies":
         single_url = ""
         if rec.get("streamUrl"):
@@ -626,6 +664,10 @@ def convert_record_to_site_catalog_entry(
         elif normalized_seasons and normalized_seasons[0]["episodes"]:
             single_url = normalized_seasons[0]["episodes"][0]["url"]
         out["streamUrl"] = single_url
+        if normalized_seasons and normalized_seasons[0]["episodes"]:
+            first_tracks = normalized_seasons[0]["episodes"][0].get("audio_tracks")
+            if first_tracks and len(first_tracks) > 1:
+                out["audioTracks"] = first_tracks
     else:
         out["seasons"] = normalized_seasons
     return out
@@ -1333,11 +1375,12 @@ class GrabberManager:
             return f"t:{t_key}"
         return f"raw:{_normalize_key(str(record.get('title') or ''))}"
 
-    def _build_seasons_from_catalog_items(
+    def _split_seasons_from_catalog_items(
         self,
         catalog_items: list[dict[str, Any]],
-    ) -> list[dict[str, Any]]:
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         seasons_map: dict[int, dict[int, str]] = {}
+        en_seasons_map: dict[int, dict[int, tuple[str, str]]] = {}
         for item in sorted(
             catalog_items,
             key=lambda x: (0 if (x.get("storage") or "bin") == "bin" else 1, int(x.get("id") or 0)),
@@ -1346,18 +1389,37 @@ class GrabberManager:
             if not mid:
                 continue
             storage = str(item.get("storage") or "bin")
-            s_val, e_val = _parse_se_from_text(str(item.get("title") or ""), allow_nxnn=True)
+            raw_t = str(item.get("title") or "")
+            raw_voice = str(item.get("voice") or "").strip()
+            item_lang = str(item.get("lang") or "").strip().lower()
+            if not item_lang and (
+                _EN_TAG_RE.search(raw_t)
+                or re.search(r"(?:\ben\b|\beng\b|english|original|оригинал|англий)", raw_voice, re.IGNORECASE)
+            ):
+                item_lang = "en"
+            s_val, e_val = _parse_se_from_text(raw_t, allow_nxnn=True)
             s_num = s_val or 1
-            season_bucket = seasons_map.setdefault(s_num, {})
-            if e_val is not None:
-                e_num = e_val
+            url = self._build_stream_url(storage, mid)
+            if item_lang == "en":
+                en_bucket = en_seasons_map.setdefault(s_num, {})
+                if e_val is not None:
+                    e_num = e_val
+                else:
+                    e_num = 1
+                    while e_num in en_bucket:
+                        e_num += 1
+                en_bucket[e_num] = (url, raw_voice or "[EN] Original")
             else:
-                e_num = 1
-                while e_num in season_bucket:
-                    e_num += 1
-            season_bucket[e_num] = self._build_stream_url(storage, mid)
+                season_bucket = seasons_map.setdefault(s_num, {})
+                if e_val is not None:
+                    e_num = e_val
+                else:
+                    e_num = 1
+                    while e_num in season_bucket:
+                        e_num += 1
+                season_bucket[e_num] = url
 
-        return [
+        ru_seasons = [
             {
                 "season": s_num,
                 "episodes": [
@@ -1367,6 +1429,24 @@ class GrabberManager:
             }
             for s_num, eps in sorted(seasons_map.items())
         ]
+        en_seasons = [
+            {
+                "season": s_num,
+                "episodes": [
+                    {"number": e_num, "url": url, "lang": "en", "voice": voice_lbl}
+                    for e_num, (url, voice_lbl) in sorted(eps.items())
+                ],
+            }
+            for s_num, eps in sorted(en_seasons_map.items())
+        ]
+        return ru_seasons, en_seasons
+
+    def _build_seasons_from_catalog_items(
+        self,
+        catalog_items: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        ru_seasons, _ = self._split_seasons_from_catalog_items(catalog_items)
+        return ru_seasons
 
     async def get_existing_export_record(
         self,
@@ -1439,6 +1519,17 @@ class GrabberManager:
                     if (s.get("episodes") or [])
                 ],
             }
+            if matched_export.get("en_seasons"):
+                en_clean = [
+                    {
+                        "season": int(s.get("season") or 1),
+                        "episodes": [dict(ep) for ep in (s.get("episodes") or []) if ep.get("url")],
+                    }
+                    for s in (matched_export.get("en_seasons") or [])
+                    if (s.get("episodes") or [])
+                ]
+                if en_clean:
+                    record["en_seasons"] = en_clean
             if matched_export.get("kp_id"):
                 record["kp_id"] = int(matched_export["kp_id"])
             elif resolved_kp:
@@ -1453,11 +1544,15 @@ class GrabberManager:
 
             # Enrich from catalog if export has fewer live episodes or empty poster
             if catalog_items:
-                catalog_seasons = self._build_seasons_from_catalog_items(catalog_items)
+                catalog_seasons, catalog_en_seasons = self._split_seasons_from_catalog_items(catalog_items)
                 export_ep_count = sum(len(s.get("episodes") or []) for s in record["seasons"])
                 catalog_ep_count = sum(len(s.get("episodes") or []) for s in catalog_seasons)
                 if catalog_seasons and (not record["seasons"] or catalog_ep_count > export_ep_count):
                     record["seasons"] = catalog_seasons
+                export_en_count = sum(len(s.get("episodes") or []) for s in (record.get("en_seasons") or []))
+                catalog_en_count = sum(len(s.get("episodes") or []) for s in catalog_en_seasons)
+                if catalog_en_seasons and (not record.get("en_seasons") or catalog_en_count > export_en_count):
+                    record["en_seasons"] = catalog_en_seasons
                 if not record["poster"]:
                     for item in catalog_items:
                         p = (item.get("poster") or "").strip()
@@ -1488,8 +1583,8 @@ class GrabberManager:
         if not catalog_items:
             return None
 
-        seasons_data = self._build_seasons_from_catalog_items(catalog_items)
-        if not seasons_data:
+        seasons_data, en_seasons_data = self._split_seasons_from_catalog_items(catalog_items)
+        if not seasons_data and not en_seasons_data:
             return None
 
         if not resolved_kp:
@@ -1545,6 +1640,8 @@ class GrabberManager:
             "poster": poster_url,
             "seasons": seasons_data,
         }
+        if en_seasons_data:
+            record["en_seasons"] = en_seasons_data
         if resolved_kp:
             record["kp_id"] = int(resolved_kp)
         if resolved_imdb:

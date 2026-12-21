@@ -553,7 +553,11 @@ POSTER_TEXT_RE = re.compile(r"🖼\s*Постер:\s*(https?://\S+)", re.IGNOREC
 COLLAB_TEXT_RE = re.compile(r"🤝\s*Сотрудничество:\s*(.+)", re.IGNORECASE)
 DISCUSSION_TEXT_RE = re.compile(r"💬\s*Обсуждение:\s*(.+)", re.IGNORECASE)
 VOICE_TEXT_RE = re.compile(r"🔊\s*Озвучка:\s*(.+)", re.IGNORECASE)
-_EN_TITLE_TAG_RE = re.compile(r"\s*\[(?:EN(?:\s+Original)?|ENG)\]\s*", re.IGNORECASE)
+_EN_TITLE_TAG_RE = re.compile(
+    r"\s*(?:\[(?:EN(?:\s+Original)?|ENG|English|Original|Англ(?:\.|ийск(?:ая|ий))?|Оригинал)\]"
+    r"|\((?:EN(?:\s+Original)?|ENG|English|Original|Англ(?:\.|ийск(?:ая|ий))?|Оригинал)\))\s*",
+    re.IGNORECASE,
+)
 
 
 def _detect_voice_meta(title: str = "", raw_txt: str = "", entry: dict | None = None) -> tuple[str, str]:
@@ -565,9 +569,19 @@ def _detect_voice_meta(title: str = "", raw_txt: str = "", entry: dict | None = 
             voice = vm.group(1).strip()
     if not lang:
         v_low = voice.lower()
-        if "[en]" in v_low or "[eng]" in v_low or "english" in v_low or "original" in v_low or "англий" in v_low:
+        if (
+            "[en]" in v_low
+            or "[eng]" in v_low
+            or "(en)" in v_low
+            or "(eng)" in v_low
+            or "english" in v_low
+            or "original" in v_low
+            or "англий" in v_low
+            or "оригинал" in v_low
+            or re.search(r"\b(?:en|eng)\b", v_low)
+        ):
             lang = "en"
-        elif _EN_TITLE_TAG_RE.search(title or ""):
+        elif _EN_TITLE_TAG_RE.search(title or "") or _EN_TITLE_TAG_RE.search(raw_txt or ""):
             lang = "en"
         else:
             lang = "ru"
@@ -1900,6 +1914,103 @@ def _build_site_catalog_items(
             grp["imdb_id"] = imdb_val
         grp["entries"].append((st, mid, stream_tok, entry))
 
+    # Merge groups representing the same movie/series across KP / IMDb / TMDB / title keys
+    if len(grouped) > 1:
+        kp_index: dict[int, str] = {}
+        imdb_index: dict[str, str] = {}
+        tmdb_index: dict[int, str] = {}
+        title_year_index: dict[tuple[str, int], str] = {}
+        title_only_index: dict[str, str] = {}
+
+        def _grp_priority(gk: str, gr: dict[str, Any]) -> int:
+            if gr.get("kp_id"):
+                return 0
+            if gr.get("imdb_id"):
+                return 1
+            return 2
+
+        sorted_gkeys = sorted(grouped.keys(), key=lambda gk: (_grp_priority(gk, grouped[gk]), gk))
+        grp_sigs: dict[str, dict[str, Any]] = {}
+        for gk in sorted_gkeys:
+            gr = grouped[gk]
+            kp_v = gr.get("kp_id")
+            im_v = parse_imdb_id(gr.get("imdb_id"))
+            first_e = gr["entries"][0][3]
+            raw_t = str(first_e.get("title") or "")
+            kp_m = kinopoisk_client._cache_get(kp_v) if kp_v else None
+            ex_r = (export_by_kp.get(kp_v) if kp_v else None) or (export_by_imdb.get(im_v) if im_v else None)
+            if not im_v and ex_r:
+                im_v = parse_imdb_id(ex_r.get("imdb_id"))
+            src_t = (kp_m.title if kp_m and kp_m.title else "") or (str(ex_r.get("title") or "") if ex_r else "") or raw_t
+            c_title, y_val = _split_title_year_for_site(src_t, known_year=(kp_m.year if kp_m and kp_m.year else None))
+            orig_t = (kp_m.original_title.strip() if kp_m and kp_m.original_title else "")
+            tm_m = tmdb_client.lookup_cached(kp_id=kp_v, imdb_id=im_v, title=c_title, original_title=orig_t, year=y_val)
+            tm_id = tm_m.tmdb_id if tm_m else None
+            if not im_v and tm_m and tm_m.imdb_id:
+                im_v = parse_imdb_id(tm_m.imdb_id)
+            if not y_val and tm_m and tm_m.year:
+                y_val = tm_m.year
+            if not orig_t and tm_m and tm_m.original_title:
+                orig_t = tm_m.original_title
+            om_m = omdb_client.lookup_cached(imdb_id=im_v, title=c_title, original_title=orig_t, year=y_val)
+            if not im_v and om_m and om_m.imdb_id:
+                im_v = parse_imdb_id(om_m.imdb_id)
+
+            t_keys: list[str] = []
+            for cand_t in (c_title, orig_t, raw_t):
+                cq, cq_y = _prepare_enrich_query(_series_base_title(cand_t or ""))
+                nk = _normalize_key(cq or cand_t or "")
+                if nk and len(nk) >= 3 and nk not in t_keys:
+                    t_keys.append(nk)
+                if y_val is None and cq_y is not None:
+                    y_val = cq_y
+
+            grp_sigs[gk] = {"kp": kp_v, "imdb": im_v, "tmdb": tm_id, "year": y_val, "t_keys": t_keys}
+            if kp_v and kp_v not in kp_index:
+                kp_index[kp_v] = gk
+            if im_v and im_v not in imdb_index:
+                imdb_index[im_v] = gk
+            if tm_id and tm_id not in tmdb_index:
+                tmdb_index[tm_id] = gk
+            for tk in t_keys:
+                if y_val:
+                    title_year_index.setdefault((tk, int(y_val)), gk)
+                title_only_index.setdefault(tk, gk)
+
+        merged_into: dict[str, str] = {}
+        for gk in sorted_gkeys:
+            sig = grp_sigs[gk]
+            target_gk = None
+            if sig["kp"] and kp_index.get(sig["kp"]) != gk:
+                target_gk = kp_index[sig["kp"]]
+            elif sig["imdb"] and imdb_index.get(sig["imdb"]) != gk:
+                target_gk = imdb_index[sig["imdb"]]
+            elif sig["tmdb"] and tmdb_index.get(sig["tmdb"]) != gk:
+                target_gk = tmdb_index[sig["tmdb"]]
+            elif not sig["kp"]:
+                for tk in sig["t_keys"]:
+                    cand_gk = (
+                        title_year_index.get((tk, int(sig["year"])))
+                        if sig["year"]
+                        else title_only_index.get(tk)
+                    )
+                    if not cand_gk and sig["year"]:
+                        maybe_gk = title_only_index.get(tk)
+                        if maybe_gk and maybe_gk != gk and grp_sigs.get(maybe_gk, {}).get("year") is None:
+                            cand_gk = maybe_gk
+                    if cand_gk and cand_gk != gk:
+                        target_gk = cand_gk
+                        break
+            if target_gk:
+                while target_gk in merged_into:
+                    target_gk = merged_into[target_gk]
+                if target_gk != gk and target_gk in grouped:
+                    grouped[target_gk]["entries"].extend(grouped[gk]["entries"])
+                    if sig["imdb"] and not grouped[target_gk].get("imdb_id"):
+                        grouped[target_gk]["imdb_id"] = sig["imdb"]
+                    merged_into[gk] = target_gk
+                    del grouped[gk]
+
     items: list[dict[str, Any]] = []
     now_iso = _utc_now_iso()
     norm_stream_filter = (stream_id_filter or "").strip().lower()
@@ -1999,6 +2110,7 @@ def _build_site_catalog_items(
 
         seasons_tracks: dict[int, dict[int, list[dict[str, Any]]]] = {}
         occupied_by_lang: dict[int, dict[str, set[int]]] = {}
+        seen_stream_tokens: set[str] = set()
         has_explicit_se = False
         first_ep_collab: dict[str, str] | None = None
         first_ep_disc: dict[str, str] | None = None
@@ -2012,7 +2124,12 @@ def _build_site_catalog_items(
             if s_val is not None or e_val is not None:
                 has_explicit_se = True
             s_num = s_val or 1
-            lang_occ = occupied_by_lang.setdefault(s_num, {}).setdefault(ep_lang, set())
+            voice_occ_key = (
+                f"{ep_lang}:{ep_voice.lower()}"
+                if (ep_voice and ep_voice not in ("Русский", "[EN] Original"))
+                else ep_lang
+            )
+            lang_occ = occupied_by_lang.setdefault(s_num, {}).setdefault(voice_occ_key, set())
             if e_val is not None:
                 ep_num = e_val
             else:
@@ -2030,7 +2147,11 @@ def _build_site_catalog_items(
 
             track_obj: dict[str, Any] = {
                 "lang": ep_lang,
-                "label": "English" if ep_lang == "en" else "Русский",
+                "label": (
+                    "English"
+                    if ep_lang == "en"
+                    else (ep_voice if (ep_voice and ep_voice != "Русский") else "Русский")
+                ),
                 "voice": ep_voice,
                 "stream_id": stream_tok,
                 "code": str(e.get("code") or build_code_id(st, mid)),
@@ -2042,6 +2163,39 @@ def _build_site_catalog_items(
             ep_tracks = seasons_tracks.setdefault(s_num, {}).setdefault(ep_num, [])
             if not any(t["stream_id"] == stream_tok for t in ep_tracks):
                 ep_tracks.append(track_obj)
+            seen_stream_tokens.add(stream_tok)
+
+        if exp_rec and exp_rec.get("en_seasons"):
+            for es in exp_rec.get("en_seasons") or []:
+                es_num = int(es.get("season") or 1)
+                for eep in es.get("episodes") or []:
+                    parsed_en = extract_storage_from_url(str(eep.get("url") or ""))
+                    if not parsed_en:
+                        continue
+                    en_st, en_mid = parsed_en
+                    if make_storage_key(en_st, en_mid) in DISABLED_IDS:
+                        continue
+                    en_tok = build_stream_token(en_st, en_mid)
+                    if en_tok in seen_stream_tokens:
+                        continue
+                    ee_num = int(eep.get("number") or 1)
+                    en_voice = str(eep.get("voice") or "[EN] Original").strip()
+                    lang_set.add("en")
+                    ep_tracks = seasons_tracks.setdefault(es_num, {}).setdefault(ee_num, [])
+                    ep_tracks.append(
+                        {
+                            "lang": "en",
+                            "label": "English",
+                            "voice": en_voice,
+                            "stream_id": en_tok,
+                            "code": build_code_id(en_st, en_mid),
+                            "size": None,
+                            "url": f"{FQDN}{build_stream_path(en_st, en_mid)}",
+                            "collab": None,
+                            "discussion": None,
+                        }
+                    )
+                    seen_stream_tokens.add(en_tok)
 
         seasons_list: list[dict[str, Any]] = []
         for s_num, eps_dict in sorted(seasons_tracks.items()):
@@ -6101,6 +6255,12 @@ async def _edit_single_storage_entry(
         entry["size"] = human_readable_size(file_size)
     if custom_title_flag is True:
         entry["custom_title"] = True
+    if cur_lang != "ru":
+        entry["lang"] = cur_lang
+        entry["voice"] = cur_voice
+    else:
+        entry.pop("lang", None)
+        entry.pop("voice", None)
     if new_kp_val:
         entry["kp_id"] = int(new_kp_val)
     else:
@@ -10130,6 +10290,7 @@ async def handle_media(event):
         code_id = build_code_id(target_storage, bin_msg.id)
         stream_url = f"{FQDN}{build_stream_path(target_storage, bin_msg.id)}"
         formatted_size = human_readable_size(file_size)
+        ep_lang, ep_voice = _detect_voice_meta(clean_title, raw_txt=f"{raw_caption}\n{orig_name}")
         upsert_catalog_entry(
             bin_msg.id,
             clean_title,
@@ -10138,6 +10299,8 @@ async def handle_media(event):
             imdb_id=manual_imdb_id,
             poster_url=poster_url,
             storage=target_storage,
+            lang=ep_lang if ep_lang != "ru" else "",
+            voice=ep_voice if (ep_lang != "ru" or (ep_voice and ep_voice != "Русский")) else "",
         )
 
         escaped_title = html.escape(clean_title)
@@ -10154,6 +10317,8 @@ async def handle_media(event):
             imdb_id=manual_imdb_id,
             poster_url=poster_url,
             disabled=False,
+            lang=ep_lang if ep_lang != "ru" else "",
+            voice=ep_voice if (ep_lang != "ru" or (ep_voice and ep_voice != "Русский")) else "",
         )
         try:
             await bin_msg.edit(bin_caption, parse_mode="html", link_preview=False)
@@ -10608,6 +10773,34 @@ async def handle_watch(request):
     ):
         intro_stream_url = str(intro_payload.get("path") or intro_payload.get("url") or "")
 
+    cur_stream_tok = build_stream_token(storage, msg_id)
+    watch_audio_tracks: list[dict[str, Any]] = []
+    for s_it in _get_cached_site_items():
+        for s_obj in s_it.get("seasons") or []:
+            for ep in s_obj.get("episodes") or []:
+                trks = ep.get("audio_tracks") or []
+                if len(trks) > 1 and (
+                    str(ep.get("stream_id") or "") == cur_stream_tok
+                    or any(str(t.get("stream_id") or "") == cur_stream_tok for t in trks)
+                ):
+                    watch_audio_tracks = list(trks)
+                    break
+            if watch_audio_tracks:
+                break
+        if watch_audio_tracks:
+            break
+
+    watch_audio_html = ""
+    if len(watch_audio_tracks) > 1:
+        pills: list[str] = []
+        for tr in watch_audio_tracks:
+            t_sid = str(tr.get("stream_id") or "")
+            t_lbl = str(tr.get("label") or ("English" if str(tr.get("lang") or "") == "en" else "Русский"))
+            is_cur = t_sid == cur_stream_tok
+            cls = "watch-btn primary" if is_cur else "watch-btn"
+            pills.append(f'<a class="{cls}" href="/watch/{html.escape(quote(t_sid))}">{html.escape(t_lbl)}</a>')
+        watch_audio_html = '<div class="watch-actions" style="margin:12px 0 0;"><span style="font-size:13px;color:var(--hint);font-weight:700;">Озвучка:</span>' + "".join(pills) + "</div>"
+
     initial_video_src = intro_stream_url or stream_url
     intro_script = f"""  <script>
     (function () {{
@@ -10766,6 +10959,7 @@ async def handle_watch(request):
       </div>
       <button class="skip-intro-btn" id="watchSkipIntroBtn" type="button">Пропустить заставку ›</button>
     </div>
+    {watch_audio_html}
   </div>
 {intro_script}
 </body>
