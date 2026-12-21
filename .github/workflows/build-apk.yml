@@ -355,23 +355,23 @@ jobs:
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASS"
             rm -f app/release.keystore
-            cp app/build/outputs/apk/release/app-release.apk ../Kino+.apk
+            cp app/build/outputs/apk/release/app-release.apk ../KinoPlus.apk
             echo "build_type=release" >> "$GITHUB_OUTPUT"
           else
             echo "No keystore secrets found — building installable DEBUG APK..."
             ./gradlew assembleDebug --no-daemon
-            cp app/build/outputs/apk/debug/app-debug.apk ../Kino+.apk
+            cp app/build/outputs/apk/debug/app-debug.apk ../KinoPlus.apk
             echo "build_type=debug" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Upload Kino+.apk as Artifact
+      - name: Upload KinoPlus.apk as Artifact
         uses: actions/upload-artifact@v4
         with:
           name: KinoPlus-Android-APK
-          path: android-app/Kino+.apk
+          path: android-app/KinoPlus.apk
           if-no-files-found: error
 
-      - name: Publish GitHub Release with Kino+.apk
+      - name: Publish GitHub Release with KinoPlus.apk
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ github.event.inputs.version_name || '1.1.0' }}-${{ github.run_number }}
@@ -380,4 +380,4 @@ jobs:
             Android APK для **https://ikino.plus** (`plus.ikino.app`).
             - Иконка: `${{ github.event.inputs.icon_theme || 'dark' }}`
             - Тип сборки: `${{ steps.build.outputs.build_type }}`
-          files: android-app/Kino+.apk
+          files: android-app/KinoPlus.apk
