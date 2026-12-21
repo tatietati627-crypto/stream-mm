@@ -36,6 +36,8 @@
       --dur-fast: 220ms;
       --dur-mid: 340ms;
       --dur-slow: 480ms;
+      --kids-rainbow: linear-gradient(135deg, #ff2d6f 0%, #ff8a00 22%, #ffd60a 44%, #22c55e 66%, #00b4ff 84%, #8b5cf6 100%);
+      --kids-rainbow-bar: linear-gradient(90deg, #ff2d6f 0%, #ff8a00 20%, #ffd60a 40%, #22c55e 60%, #00b4ff 80%, #8b5cf6 100%);
     }
 
     :root[data-theme="light"] {
@@ -4305,16 +4307,158 @@
       flex-shrink: 0;
     }
 
-    /* Family & Child Profile Cards */
+    .kids-rainbow-bg,
+    .is-kids-rainbow-bg {
+      position: relative;
+      background:
+        linear-gradient(180deg, #1bb56c 0%, #0b6f3d 100%) 0% 0 / 25.6% 100% no-repeat,
+        linear-gradient(180deg, #ffcd38 0%, #f04e23 100%) 33.333% 0 / 25.6% 100% no-repeat,
+        linear-gradient(180deg, #ff78aa 0%, #f262a2 100%) 66.666% 0 / 25.6% 100% no-repeat,
+        linear-gradient(180deg, #c1a8ff 0%, #246aff 100%) 100% 0 / 25.6% 100% no-repeat !important;
+      color: #ffffff !important;
+      overflow: hidden;
+    }
+
+    .kids-sticker-svg {
+      display: block;
+      width: 78%;
+      height: auto;
+      pointer-events: none;
+      user-select: none;
+      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.14));
+    }
+
+    .kids-sticker-svg.is-small {
+      width: 84%;
+    }
+
+    .profile-avatar.is-kids-rainbow-bg {
+      border: 1.5px solid rgba(255, 255, 255, 0.24);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
+    }
+
+    .family-avatar.is-kids-rainbow-bg {
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
+    }
+
+    /* Guest Kino+ Kids quick toggle banner */
+    .guest-kids-banner {
+      width: 100%;
+      margin-top: 8px;
+      padding: 12px 14px;
+      border-radius: 18px;
+      border: 1.5px solid rgba(255, 255, 255, 0.08);
+      background: #1c1c20;
+      color: var(--tg-theme-text-color);
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-align: left;
+      cursor: pointer;
+      transition: transform 220ms var(--ease-spring), border-color 220ms var(--ease-silk), box-shadow 220ms var(--ease-silk);
+    }
+
+    :root[data-theme="light"] .guest-kids-banner {
+      background: #ffffff;
+      border-color: rgba(15, 23, 42, 0.08);
+    }
+
+    .guest-kids-banner.active {
+      box-shadow: 0 10px 24px rgba(255, 45, 111, 0.2), 0 4px 16px rgba(14, 165, 233, 0.22);
+    }
+
+    .guest-kids-banner:active {
+      transform: scale(0.98);
+    }
+
+    .guest-kids-banner-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    .guest-kids-banner-copy {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .guest-kids-banner-title {
+      font-size: 14.5px;
+      font-weight: 800;
+      line-height: 1.2;
+    }
+
+    .guest-kids-banner-sub {
+      font-size: 12px;
+      line-height: 1.3;
+      color: var(--tg-theme-hint-color);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .guest-kids-banner-pill {
+      flex-shrink: 0;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface-soft);
+      color: var(--tg-theme-text-color);
+      font-size: 12px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .guest-kids-banner.active .guest-kids-banner-pill {
+      background: #e62d26;
+      color: #ffffff;
+    }
+
+    /* Family & Child Profile Cards (single horizontal scrollable row) */
     .family-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: stretch;
       gap: 10px;
-      margin-bottom: 12px;
+      margin: 0 0 14px;
+      padding: 4px 2px 8px;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scroll-snap-type: x proximity;
+      -webkit-overflow-scrolling: touch;
+      scrollbar-width: none;
+    }
+
+    .family-grid::-webkit-scrollbar {
+      display: none;
+    }
+
+    .profile-view > .family-grid {
+      margin: 0 -16px 14px;
+      padding: 4px 16px 8px;
+      scroll-padding-left: 16px;
+    }
+
+    @media (min-width: 600px) {
+      .profile-view > .family-grid {
+        margin: 0 0 14px;
+        padding: 4px 2px 8px;
+        scroll-padding-left: 0;
+      }
     }
 
     .family-card {
       position: relative;
+      flex: 0 0 112px;
+      min-width: 112px;
+      scroll-snap-align: start;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -4326,7 +4470,7 @@
       border: 1.5px solid rgba(255, 255, 255, 0.06);
       color: var(--tg-theme-text-color);
       cursor: pointer;
-      transition: transform 240ms var(--ease-spring), border-color 240ms var(--ease-silk), background-color 240ms var(--ease-silk);
+      transition: transform 240ms var(--ease-spring), border-color 240ms var(--ease-silk), background-color 240ms var(--ease-silk), box-shadow 240ms var(--ease-silk);
     }
 
     :root[data-theme="light"] .family-card {
@@ -4358,6 +4502,15 @@
       box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
     }
 
+    .family-avatar.add-new {
+      background: var(--surface-soft);
+      color: var(--tg-theme-text-color);
+      box-shadow: none;
+      border: 1.5px dashed var(--hairline-strong);
+      font-size: 22px;
+      font-weight: 500;
+    }
+
     .family-avatar img {
       width: 100%;
       height: 100%;
@@ -4366,7 +4519,7 @@
     }
 
     .family-name {
-      font-size: 13.5px;
+      font-size: 13px;
       font-weight: 700;
       line-height: 1.2;
       max-width: 100%;
@@ -4379,6 +4532,7 @@
       font-size: 11px;
       font-weight: 600;
       color: var(--tg-theme-hint-color);
+      white-space: nowrap;
     }
 
     .family-card.active .family-badge {
@@ -4626,15 +4780,25 @@
 
     .netflix-profiles-row {
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: flex-start;
-      justify-content: center;
-      gap: clamp(14px, 3.2vw, 24px);
+      justify-content: safe center;
+      gap: clamp(12px, 3vw, 24px);
       width: 100%;
+      overflow-x: auto;
+      overflow-y: visible;
+      padding: 6px 8px 4px;
+      scrollbar-width: none;
+      -webkit-overflow-scrolling: touch;
+    }
+
+    .netflix-profiles-row::-webkit-scrollbar {
+      display: none;
     }
 
     .netflix-profile-tile {
-      width: clamp(78px, 21vw, 108px);
+      flex: 0 0 auto;
+      width: clamp(82px, 24vw, 112px);
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -4657,7 +4821,7 @@
       position: relative;
       width: 100%;
       aspect-ratio: 1 / 1;
-      border-radius: 8px;
+      border-radius: 10px;
       overflow: hidden;
       display: flex;
       align-items: center;
@@ -4711,6 +4875,16 @@
       color: rgba(255, 255, 255, 0.72);
     }
 
+    .netflix-avatar-box.is-kids,
+    .netflix-avatar-box.is-kids-rainbow {
+      background:
+        linear-gradient(180deg, #1bb56c 0%, #0b6f3d 100%) 0% 0 / 25.6% 100% no-repeat,
+        linear-gradient(180deg, #ffcd38 0%, #f04e23 100%) 33.333% 0 / 25.6% 100% no-repeat,
+        linear-gradient(180deg, #ff78aa 0%, #f262a2 100%) 66.666% 0 / 25.6% 100% no-repeat,
+        linear-gradient(180deg, #c1a8ff 0%, #246aff 100%) 100% 0 / 25.6% 100% no-repeat;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.62);
+    }
+
     .netflix-avatar-lock {
       position: absolute;
       right: 6px;
@@ -4740,7 +4914,7 @@
       font-size: 13px;
       font-weight: 500;
       line-height: 1.25;
-      color: rgba(255, 255, 255, 0.72);
+      color: rgba(255, 255, 255, 0.78);
       max-width: 100%;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -5434,7 +5608,45 @@
       const LS_CATALOG = "miniapp_catalog_cache_v4";
       const LS_ACTIVE_PROFILE = "kinoplus_active_profile_v1";
       const LS_LOCAL_PROFILES = "kinoplus_local_profiles_v1";
+      const KINO_KIDS_PROFILE_ID = "kino_kids";
+      const KINO_KIDS_PROFILE = {
+        id: KINO_KIDS_PROFILE_ID,
+        name: "Kino+ Kids",
+        is_kid: true,
+        is_builtin: true,
+        age_limit: 12,
+        avatar_color: "#ff3b30",
+      };
       const KID_AVATAR_COLORS = ["#38bdf8", "#a855f7", "#f472b6", "#34d399", "#fb923c", "#facc15"];
+
+      function buildKidsWordmarkHtml(sizeMode) {
+        const cls = sizeMode === "small" ? "kids-sticker-svg is-small" : "kids-sticker-svg";
+        return (
+          '<svg class="' + cls + '" viewBox="2 -1 118 63" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+            '<g stroke="#ffffff" stroke-width="17.5" stroke-linecap="round" stroke-linejoin="round" fill="#ffffff">' +
+              '<path d="M18 14 L18 47"/>' +
+              '<path d="M35 28 L20.5 37.5"/>' +
+              '<path d="M25.5 34.5 L35.5 47"/>' +
+              '<circle cx="48" cy="15.5" r="4.8"/>' +
+              '<path d="M48 28.5 L48 47"/>' +
+              '<circle cx="69.5" cy="37.5" r="9.8"/>' +
+              '<path d="M79.3 14 L79.3 47"/>' +
+              '<path d="M104 29.8 C101.8 27 97.2 26.8 93.8 28.2 C90.4 29.6 90.2 33.4 94.2 35 L100.2 37.2 C104.8 39 104.5 44.6 99.6 46.2 C95.4 47.6 91.2 46.4 89.2 43.8"/>' +
+            '</g>' +
+            '<g stroke="#e62d26" stroke-width="7.8" stroke-linecap="round" stroke-linejoin="round" fill="none">' +
+              '<path d="M18 14 L18 47"/>' +
+              '<path d="M35 28 L20.5 37.5"/>' +
+              '<path d="M25.5 34.5 L35.5 47"/>' +
+              '<path d="M48 28.5 L48 47"/>' +
+              '<circle cx="69.5" cy="37.5" r="9.8"/>' +
+              '<path d="M79.3 14 L79.3 47"/>' +
+              '<path d="M104 29.8 C101.8 27 97.2 26.8 93.8 28.2 C90.4 29.6 90.2 33.4 94.2 35 L100.2 37.2 C104.8 39 104.5 44.6 99.6 46.2 C95.4 47.6 91.2 46.4 89.2 43.8"/>' +
+            '</g>' +
+            '<circle cx="48" cy="15.5" r="4.6" fill="#e62d26"/>' +
+          '</svg>'
+        );
+      }
+
       const PAGE_SIZE = 30;
       const BASE_CATEGORIES = [
         { key: "all", label: "Все" },
@@ -5528,6 +5740,7 @@
       function getActiveProfile() {
         const pid = state.activeProfileId || "adult";
         if (pid === "adult") return null;
+        if (pid === KINO_KIDS_PROFILE_ID) return KINO_KIDS_PROFILE;
         const list = getAllChildProfiles();
         return list.find(function (p) { return p && String(p.id) === String(pid); }) || null;
       }
@@ -5537,7 +5750,9 @@
         saveJson(getFavoritesLsKeyFor(pid), state.favorites);
         const prof = getActiveProfile();
         if (prof) {
-          prof.favorites = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); });
+          if (!prof.is_builtin) {
+            prof.favorites = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); });
+          }
         } else if (state.user) {
           state.user.favorites = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); });
         }
@@ -5548,7 +5763,9 @@
         saveJson(getProgressLsKeyFor(pid), state.progressMap);
         const prof = getActiveProfile();
         if (prof) {
-          prof.progress = state.progressMap;
+          if (!prof.is_builtin) {
+            prof.progress = state.progressMap;
+          }
         } else if (state.user) {
           state.user.progress = state.progressMap;
         }
@@ -5650,16 +5867,19 @@
 
       function syncTopKidBadge() {
         const badge = document.getElementById("kidModeTopBadge");
+        document.documentElement.removeAttribute("data-kids-rainbow");
         if (!badge) return;
         const prof = getActiveProfile();
-        if (!prof) {
+        if (!prof || prof.id === KINO_KIDS_PROFILE_ID) {
           badge.style.display = "none";
+          badge.classList.remove("is-kids", "is-kids-rainbow");
           badge.innerHTML = "";
           return;
         }
         const ageTxt = (Number(prof.age_limit) || 0) + "+";
         const color = /^#[0-9a-f]{6}$/i.test(String(prof.avatar_color || "")) ? prof.avatar_color : "#38bdf8";
         badge.style.display = "inline-flex";
+        badge.classList.remove("is-kids", "is-kids-rainbow");
         badge.innerHTML =
           '<span class="kid-top-dot" style="background:' + escapeHtml(color) + '"></span>' +
           '<span>' + escapeHtml(prof.name) + ' · ' + escapeHtml(ageTxt) + '</span>';
@@ -8875,7 +9095,7 @@
         state.progressMap = loadJson(getProgressLsKeyFor(state.activeProfileId), {});
 
         const prof = getActiveProfile();
-        if (prof) {
+        if (prof && !prof.is_builtin) {
           const sFavs = Array.isArray(prof.favorites) ? prof.favorites : [];
           sFavs.forEach(function (id) { if (id && !state.favorites[id]) state.favorites[id] = true; });
           const sProg = (prof.progress && typeof prof.progress === "object") ? prof.progress : {};
@@ -8888,7 +9108,7 @@
           });
           saveActiveFavorites();
           saveActiveProgress();
-        } else if (state.user) {
+        } else if (!prof && state.user) {
           const uFavs = Array.isArray(state.user.favorites) ? state.user.favorites : [];
           uFavs.forEach(function (id) { if (id && !state.favorites[id]) state.favorites[id] = true; });
           const uProg = (state.user.progress && typeof state.user.progress === "object") ? state.user.progress : {};
@@ -8951,8 +9171,8 @@
         });
         if (changedAdultProg) saveJson(adultProgKey, aProgMap);
 
-        // Merge active child profile library if currently active
-        if (activeProf) {
+        // Merge active custom child profile library if currently active
+        if (activeProf && !activeProf.is_builtin) {
           const cFavs = Array.isArray(activeProf.favorites) ? activeProf.favorites : [];
           let cFavChanged = false;
           cFavs.forEach(function (id) {
@@ -8970,7 +9190,7 @@
             }
           });
           if (cProgChanged) saveJson(getProgressLsKeyFor(activeProf.id), state.progressMap);
-        } else {
+        } else if (!activeProf) {
           state.favorites = aFavMap;
           state.progressMap = aProgMap;
         }
@@ -8996,6 +9216,7 @@
 
       function scheduleLibrarySync() {
         if (!state.user || !state.authConfigured) return;
+        if (state.activeProfileId === KINO_KIDS_PROFILE_ID) return;
         if (syncTimer) clearTimeout(syncTimer);
         syncTimer = setTimeout(function () {
           syncLibraryWithServer(false);
@@ -9004,8 +9225,12 @@
 
       async function syncLibraryWithServer(showMessage) {
         if (!state.user || !state.authConfigured) return;
-        const favList = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); });
         const pid = state.activeProfileId || "adult";
+        if (pid === KINO_KIDS_PROFILE_ID) {
+          if (showMessage) showToast("Kino+ Kids хранит историю локально");
+          return;
+        }
+        const favList = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); });
         try {
           const res = await apiAuthRequest("/api/profile/sync", {
             favorites: favList,
@@ -10658,7 +10883,38 @@
           });
           row.appendChild(adultTile);
 
-          // 2. Child Profile Tiles
+          // 1.5 Built-in Rainbow Kino+ Kids Tile (Netflix Kids style)
+          const kidsTile = document.createElement("button");
+          kidsTile.type = "button";
+          kidsTile.className = "netflix-profile-tile";
+
+          const kidsBox = document.createElement("div");
+          kidsBox.className = "netflix-avatar-box is-kids-rainbow";
+          kidsBox.innerHTML = buildKidsWordmarkHtml("tile");
+
+          const kidsLbl = document.createElement("div");
+          kidsLbl.className = "netflix-profile-label";
+          const kidsNm = document.createElement("span");
+          kidsNm.className = "netflix-profile-name is-kids-rainbow";
+          kidsNm.textContent = "Kino+ Kids";
+          const kidsSub = document.createElement("span");
+          kidsSub.className = "netflix-profile-sub";
+          kidsSub.textContent = "0–12+";
+          kidsLbl.appendChild(kidsNm);
+          kidsLbl.appendChild(kidsSub);
+
+          kidsTile.appendChild(kidsBox);
+          kidsTile.appendChild(kidsLbl);
+          kidsTile.addEventListener("click", function () {
+            haptic("light");
+            if (String(state.activeProfileId) !== KINO_KIDS_PROFILE_ID) {
+              loadProfileLocalState(KINO_KIDS_PROFILE_ID);
+            }
+            dismissProfileGate();
+          });
+          row.appendChild(kidsTile);
+
+          // 2. Custom Child Profile Tiles
           getAllChildProfiles().forEach(function (prof) {
             const tile = document.createElement("button");
             tile.type = "button";
@@ -10728,7 +10984,7 @@
 
           inner.appendChild(row);
         } else {
-          // No account / profile yet -> "Войти как гость" + Login / QR TV options
+          // No account yet -> "Гость" + rainbow "Kino+ Kids" + "Войти"
           const guestTile = document.createElement("button");
           guestTile.type = "button";
           guestTile.className = "netflix-profile-tile";
@@ -10741,16 +10997,49 @@
           guestLbl.className = "netflix-profile-label";
           const guestNm = document.createElement("span");
           guestNm.className = "netflix-profile-name";
-          guestNm.textContent = "Войти как гость";
+          guestNm.textContent = "Гость";
           guestLbl.appendChild(guestNm);
 
           guestTile.appendChild(guestBox);
           guestTile.appendChild(guestLbl);
           guestTile.addEventListener("click", function () {
             haptic("light");
+            if ((state.activeProfileId || "adult") !== "adult") {
+              loadProfileLocalState("adult");
+            }
             dismissProfileGate();
           });
           row.appendChild(guestTile);
+
+          const guestKidsTile = document.createElement("button");
+          guestKidsTile.type = "button";
+          guestKidsTile.className = "netflix-profile-tile";
+
+          const guestKidsBox = document.createElement("div");
+          guestKidsBox.className = "netflix-avatar-box is-kids-rainbow";
+          guestKidsBox.innerHTML = buildKidsWordmarkHtml("tile");
+
+          const guestKidsLbl = document.createElement("div");
+          guestKidsLbl.className = "netflix-profile-label";
+          const guestKidsNm = document.createElement("span");
+          guestKidsNm.className = "netflix-profile-name is-kids-rainbow";
+          guestKidsNm.textContent = "Kino+ Kids";
+          const guestKidsSub = document.createElement("span");
+          guestKidsSub.className = "netflix-profile-sub";
+          guestKidsSub.textContent = "0–12+";
+          guestKidsLbl.appendChild(guestKidsNm);
+          guestKidsLbl.appendChild(guestKidsSub);
+
+          guestKidsTile.appendChild(guestKidsBox);
+          guestKidsTile.appendChild(guestKidsLbl);
+          guestKidsTile.addEventListener("click", function () {
+            haptic("light");
+            if (String(state.activeProfileId) !== KINO_KIDS_PROFILE_ID) {
+              loadProfileLocalState(KINO_KIDS_PROFILE_ID);
+            }
+            dismissProfileGate();
+          });
+          row.appendChild(guestKidsTile);
 
           const loginTile = document.createElement("button");
           loginTile.type = "button";
@@ -10814,23 +11103,83 @@
         closeAuthSheet();
         loadProfileLocalState(targetPid);
         const prof = getActiveProfile();
-        showToast(prof ? ("Профиль: " + prof.name + " · " + prof.age_limit + "+") : "Включён основной профиль");
+        if (prof && prof.id === KINO_KIDS_PROFILE_ID) {
+          showToast("Включён Kino+ Kids · 0–12+");
+        } else if (prof) {
+          showToast("Профиль: " + prof.name + " · " + prof.age_limit + "+");
+        } else {
+          showToast(state.user ? "Включён основной профиль" : "Режим: Гость");
+        }
       }
 
       function openProfileSwitcherSheet() {
-        if (!state.user) {
-          activateNavTab("profile", true);
-          return;
-        }
         openAuthSheet("Выбор профиля");
 
         const grid = document.createElement("div");
         grid.className = "family-grid";
 
+        if (!state.user) {
+          const guestCard = document.createElement("div");
+          guestCard.className = "family-card" + ((state.activeProfileId || "adult") === "adult" ? " active" : "");
+          const guestAv = document.createElement("div");
+          guestAv.className = "family-avatar";
+          guestAv.style.background = "#262b36";
+          guestAv.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>';
+          const guestName = document.createElement("div");
+          guestName.className = "family-name";
+          guestName.textContent = "Гость";
+          const guestBadge = document.createElement("div");
+          guestBadge.className = "family-badge";
+          guestBadge.textContent = (state.activeProfileId || "adult") === "adult" ? "Активен" : "Весь каталог";
+          guestCard.appendChild(guestAv);
+          guestCard.appendChild(guestName);
+          guestCard.appendChild(guestBadge);
+          guestCard.addEventListener("click", function () {
+            haptic("light");
+            switchProfileWithGuard("adult");
+          });
+          grid.appendChild(guestCard);
+
+          const gKidsCard = document.createElement("div");
+          const gKidsActive = String(state.activeProfileId) === KINO_KIDS_PROFILE_ID;
+          gKidsCard.className = "family-card is-kids-rainbow-card" + (gKidsActive ? " active" : "");
+          const gKidsAv = document.createElement("div");
+          gKidsAv.className = "family-avatar is-kids-rainbow-bg";
+          gKidsAv.innerHTML = buildKidsWordmarkHtml("small");
+          const gKidsName = document.createElement("div");
+          gKidsName.className = "family-name is-kids-rainbow";
+          gKidsName.textContent = "Kino+ Kids";
+          const gKidsBadge = document.createElement("div");
+          gKidsBadge.className = "family-badge";
+          gKidsBadge.textContent = gKidsActive ? "Активен · 12+" : "До 12+";
+          gKidsCard.appendChild(gKidsAv);
+          gKidsCard.appendChild(gKidsName);
+          gKidsCard.appendChild(gKidsBadge);
+          gKidsCard.addEventListener("click", function () {
+            haptic("light");
+            switchProfileWithGuard(KINO_KIDS_PROFILE_ID);
+          });
+          grid.appendChild(gKidsCard);
+
+          authSheetBody.appendChild(grid);
+
+          const loginBtn = document.createElement("button");
+          loginBtn.type = "button";
+          loginBtn.className = "auth-primary-btn";
+          loginBtn.textContent = "Войти в аккаунт";
+          loginBtn.addEventListener("click", function () {
+            haptic("light");
+            openEmailAuthSheet("login");
+          });
+          authSheetBody.appendChild(loginBtn);
+          return;
+        }
+
         const adultCard = document.createElement("div");
         adultCard.className = "family-card" + ((state.activeProfileId || "adult") === "adult" ? " active" : "");
         const adultAv = document.createElement("div");
         adultAv.className = "family-avatar";
+        adultAv.style.background = "linear-gradient(135deg, #ee5087 0%, #8b5cf6 100%)";
         adultAv.textContent = getInitials(state.user.display_name, state.user.email || state.user.telegram_username);
         const adultName = document.createElement("div");
         adultName.className = "family-name";
@@ -10846,6 +11195,27 @@
           switchProfileWithGuard("adult");
         });
         grid.appendChild(adultCard);
+
+        const kidsSwActive = String(state.activeProfileId) === KINO_KIDS_PROFILE_ID;
+        const kidsSwCard = document.createElement("div");
+        kidsSwCard.className = "family-card is-kids-rainbow-card" + (kidsSwActive ? " active" : "");
+        const kidsSwAv = document.createElement("div");
+        kidsSwAv.className = "family-avatar is-kids-rainbow-bg";
+        kidsSwAv.innerHTML = buildKidsWordmarkHtml("small");
+        const kidsSwNm = document.createElement("div");
+        kidsSwNm.className = "family-name is-kids-rainbow";
+        kidsSwNm.textContent = "Kino+ Kids";
+        const kidsSwBdg = document.createElement("div");
+        kidsSwBdg.className = "family-badge";
+        kidsSwBdg.textContent = kidsSwActive ? "Активен · 12+" : "До 12+";
+        kidsSwCard.appendChild(kidsSwAv);
+        kidsSwCard.appendChild(kidsSwNm);
+        kidsSwCard.appendChild(kidsSwBdg);
+        kidsSwCard.addEventListener("click", function () {
+          haptic("light");
+          switchProfileWithGuard(KINO_KIDS_PROFILE_ID);
+        });
+        grid.appendChild(kidsSwCard);
 
         getAllChildProfiles().forEach(function (prof) {
           const card = document.createElement("div");
@@ -11696,6 +12066,58 @@
 
           welcome.appendChild(actions);
 
+          // Guest profiles strip: Гость + rainbow Kino+ Kids
+          const guestStrip = document.createElement("div");
+          guestStrip.className = "guest-profiles-strip";
+          const gGrid = document.createElement("div");
+          gGrid.className = "family-grid";
+
+          const guestKidsActive = String(state.activeProfileId) === KINO_KIDS_PROFILE_ID;
+
+          const gAdultCard = document.createElement("div");
+          gAdultCard.className = "family-card" + (!guestKidsActive ? " active" : "");
+          const gAdultAv = document.createElement("div");
+          gAdultAv.className = "family-avatar";
+          gAdultAv.style.background = "#262b36";
+          gAdultAv.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>';
+          const gAdultNm = document.createElement("div");
+          gAdultNm.className = "family-name";
+          gAdultNm.textContent = "Гость";
+          const gAdultBd = document.createElement("div");
+          gAdultBd.className = "family-badge";
+          gAdultBd.textContent = !guestKidsActive ? "Активен" : "Весь каталог";
+          gAdultCard.appendChild(gAdultAv);
+          gAdultCard.appendChild(gAdultNm);
+          gAdultCard.appendChild(gAdultBd);
+          gAdultCard.addEventListener("click", function () {
+            haptic("light");
+            switchProfileWithGuard("adult");
+          });
+          gGrid.appendChild(gAdultCard);
+
+          const gKidsCard = document.createElement("div");
+          gKidsCard.className = "family-card is-kids-rainbow-card" + (guestKidsActive ? " active" : "");
+          const gKidsAv = document.createElement("div");
+          gKidsAv.className = "family-avatar is-kids-rainbow-bg";
+          gKidsAv.innerHTML = buildKidsWordmarkHtml("small");
+          const gKidsNm = document.createElement("div");
+          gKidsNm.className = "family-name is-kids-rainbow";
+          gKidsNm.textContent = "Kino+ Kids";
+          const gKidsBd = document.createElement("div");
+          gKidsBd.className = "family-badge";
+          gKidsBd.textContent = guestKidsActive ? "Активен · 12+" : "До 12+";
+          gKidsCard.appendChild(gKidsAv);
+          gKidsCard.appendChild(gKidsNm);
+          gKidsCard.appendChild(gKidsBd);
+          gKidsCard.addEventListener("click", function () {
+            haptic("light");
+            switchProfileWithGuard(KINO_KIDS_PROFILE_ID);
+          });
+          gGrid.appendChild(gKidsCard);
+
+          guestStrip.appendChild(gGrid);
+          welcome.appendChild(guestStrip);
+
           const helpLink = document.createElement("button");
           helpLink.type = "button";
           helpLink.className = "auth-text-btn";
@@ -11720,14 +12142,17 @@
 
         const activeKid = getActiveProfile();
         const isKid = Boolean(activeKid && activeKid.is_kid);
+        const isKinoKidsActive = Boolean(activeKid && activeKid.id === KINO_KIDS_PROFILE_ID);
 
         // Top Profile Hero (Adult or Active Child Profile)
         const hero = document.createElement("div");
         hero.className = "profile-hero";
 
         const avatar = document.createElement("div");
-        avatar.className = "profile-avatar";
-        if (isKid) {
+        avatar.className = "profile-avatar" + (isKinoKidsActive ? " is-kids-rainbow-bg" : "");
+        if (isKinoKidsActive) {
+          avatar.innerHTML = buildKidsWordmarkHtml("hero");
+        } else if (isKid) {
           avatar.style.background = activeKid.avatar_color || "#38bdf8";
           avatar.style.color = "#ffffff";
           avatar.textContent = getInitials(activeKid.name, "К");
@@ -11750,11 +12175,14 @@
         hero.appendChild(avatar);
 
         const heroName = document.createElement("h2");
-        heroName.className = "profile-hero-name";
+        heroName.className = "profile-hero-name" + (isKinoKidsActive ? " is-kids-rainbow" : "");
         const heroSub = document.createElement("p");
         heroSub.className = "profile-hero-sub";
 
-        if (isKid) {
+        if (isKinoKidsActive) {
+          heroName.textContent = "Kino+ Kids";
+          heroSub.textContent = "Детский профиль · До 12+ · Мультфильмы и семейное кино";
+        } else if (isKid) {
           heroName.textContent = activeKid.name || "Ребёнок";
           heroSub.textContent = "Детский профиль · До " + (Number(activeKid.age_limit) || 0) + "+ · Безопасный каталог";
         } else {
@@ -11770,7 +12198,7 @@
         hero.appendChild(heroSub);
         container.appendChild(hero);
 
-        // Family Profiles Grid
+        // Family Profiles Horizontal Scroll Row
         const famLabel = document.createElement("div");
         famLabel.className = "settings-group-label";
         famLabel.textContent = "Семейные профили";
@@ -11783,6 +12211,7 @@
         adultCard.className = "family-card" + (!isKid ? " active" : "");
         const adultAv = document.createElement("div");
         adultAv.className = "family-avatar";
+        adultAv.style.background = "linear-gradient(135deg, #ee5087 0%, #8b5cf6 100%)";
         adultAv.textContent = getInitials(user.display_name, user.email || user.telegram_username);
         const adultNm = document.createElement("div");
         adultNm.className = "family-name";
@@ -11798,6 +12227,27 @@
           switchProfileWithGuard("adult");
         });
         famGrid.appendChild(adultCard);
+
+        // Built-in Rainbow Kino+ Kids Card
+        const kidsCard = document.createElement("div");
+        kidsCard.className = "family-card is-kids-rainbow-card" + (isKinoKidsActive ? " active" : "");
+        const kidsAv = document.createElement("div");
+        kidsAv.className = "family-avatar is-kids-rainbow-bg";
+        kidsAv.innerHTML = buildKidsWordmarkHtml("small");
+        const kidsNm = document.createElement("div");
+        kidsNm.className = "family-name is-kids-rainbow";
+        kidsNm.textContent = "Kino+ Kids";
+        const kidsBd = document.createElement("div");
+        kidsBd.className = "family-badge";
+        kidsBd.textContent = isKinoKidsActive ? "Активен · 12+" : "До 12+";
+        kidsCard.appendChild(kidsAv);
+        kidsCard.appendChild(kidsNm);
+        kidsCard.appendChild(kidsBd);
+        kidsCard.addEventListener("click", function () {
+          haptic("light");
+          switchProfileWithGuard(KINO_KIDS_PROFILE_ID);
+        });
+        famGrid.appendChild(kidsCard);
 
         const childList = getAllChildProfiles();
         childList.forEach(function (prof) {
@@ -11876,10 +12326,15 @@
         container.appendChild(makeSettingsSection("Профиль", [
           makeSettingsRow({
             iconPaths: ICONS.user,
-            label: isKid ? "Настройки детского профиля" : "Имя профиля",
-            value: isKid ? activeKid.name : (user.display_name || ""),
+            label: isKinoKidsActive
+              ? "Выйти в основной профиль"
+              : (isKid ? "Настройки детского профиля" : "Имя профиля"),
+            value: isKinoKidsActive
+              ? "12+"
+              : (isKid ? activeKid.name : (user.display_name || "")),
             onClick: function () {
-              if (isKid) openChildProfileEditor(activeKid);
+              if (isKinoKidsActive) switchProfileWithGuard("adult");
+              else if (isKid) openChildProfileEditor(activeKid);
               else openEditNameSheet();
             },
           }),

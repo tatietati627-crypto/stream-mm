@@ -1,0 +1,24 @@
+{
+  "appId": "plus.ikino.app",
+  "appName": "Kino+",
+  "webDir": "www",
+  "server": {
+    "url": "https://ikino.plus",
+    "cleartext": false,
+    "androidScheme": "https",
+    "errorPath": "offline.html",
+    "allowNavigation": [
+      "ikino.plus",
+      "*.ikino.plus"
+    ]
+  },
+  "android": {
+    "backgroundColor": "#000000",
+    "allowMixedContent": false,
+    "captureInput": false,
+    "webContentsDebuggingEnabled": false
+  },
+  "plugins": {
+    "App": {}
+  }
+}

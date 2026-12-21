@@ -1,0 +1,152 @@
+name: Build Kino+ Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Версия приложения (например 1.0.0)"
+        required: false
+        default: "1.0.0"
+      icon_theme:
+        description: "Иконка приложения"
+        type: choice
+        options:
+          - dark
+          - light
+        default: dark
+  push:
+    branches:
+      - main
+    paths:
+      - "android-app/**"
+      - ".github/workflows/build-apk.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Python + Pillow for icons
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Pillow
+        run: pip install --quiet Pillow
+
+      - name: Install Capacitor dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Generate fresh Android project
+        run: |
+          rm -rf android
+          npx cap add android
+
+      - name: Generate Kino+ icons and splash screens
+        run: |
+          THEME="${{ github.event.inputs.icon_theme || 'dark' }}"
+          python3 scripts/prepare-android-resources.py --theme "$THEME"
+
+      - name: Tune AndroidManifest and version
+        env:
+          VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          text = manifest.read_text(encoding="utf-8")
+          if 'android:supportsPictureInPicture=' not in text:
+              text = text.replace(
+                  'android:launchMode="singleTask"',
+                  'android:launchMode="singleTask"\n            android:supportsPictureInPicture="true"'
+              )
+          if 'android:hardwareAccelerated=' not in text:
+              text = text.replace(
+                  '<application',
+                  '<application\n        android:hardwareAccelerated="true"\n        android:usesCleartextTraffic="false"'
+              )
+          manifest.write_text(text, encoding="utf-8")
+
+          gradle = Path("android/app/build.gradle")
+          gtext = gradle.read_text(encoding="utf-8")
+          vname = os.environ["VERSION_NAME"]
+          vcode = os.environ["VERSION_CODE"]
+          gtext = re.sub(r'versionCode\s+\d+', f'versionCode {vcode}', gtext)
+          gtext = re.sub(r'versionName\s+"[^"]+"', f'versionName "{vname}"', gtext)
+          gradle.write_text(gtext, encoding="utf-8")
+          PY
+
+      - name: Sync Capacitor web config
+        run: npx cap sync android
+
+      - name: Build APK (Signed Release if keystore secret exists, otherwise Debug)
+        id: build
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          cd android
+          chmod +x gradlew
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "Building SIGNED release APK..."
+            echo "$KEYSTORE_B64" | base64 -d > app/release.keystore
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASS"
+            rm -f app/release.keystore
+            cp app/build/outputs/apk/release/app-release.apk ../Kino+.apk
+            echo "build_type=release" >> "$GITHUB_OUTPUT"
+          else
+            echo "No keystore secrets found — building installable DEBUG APK..."
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk ../Kino+.apk
+            echo "build_type=debug" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Kino+.apk as Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KinoPlus-Android-APK
+          path: android-app/Kino+.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release with Kino+.apk
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ github.event.inputs.version_name || '1.0.0' }}-${{ github.run_number }}
+          name: Kino+ v${{ github.event.inputs.version_name || '1.0.0' }} (${{ steps.build.outputs.build_type }})
+          body: |
+            Android APK для **https://ikino.plus** (`plus.ikino.app`).
+            - Иконка: `${{ github.event.inputs.icon_theme || 'dark' }}`
+            - Тип сборки: `${{ steps.build.outputs.build_type }}`
+          files: android-app/Kino+.apk

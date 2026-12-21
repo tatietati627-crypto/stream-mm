@@ -1,0 +1,18 @@
+{
+  "name": "kinoplus-android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kino+ Android Capacitor wrapper loading https://ikino.plus",
+  "scripts": {
+    "cap:sync": "npx cap sync android",
+    "cap:open": "npx cap open android"
+  },
+  "dependencies": {
+    "@capacitor/app": "^6.0.2",
+    "@capacitor/core": "^6.2.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/cli": "^6.2.0"
+  }
+}
