@@ -87,13 +87,23 @@ def _normalize_key(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").strip().lower())
 
 
+MAX_EPISODES_FOR_EN_AUDIO = 20
+
+_EN_TAG_RE = re.compile(r"\s*\[(?:EN(?:\s+Original)?|ENG)\]\s*", re.IGNORECASE)
+
+
+def _strip_en_tag(text: str) -> str:
+    return re.sub(r"\s+", " ", _EN_TAG_RE.sub(" ", (text or "").strip())).strip()
+
+
 def _strip_episode_suffix(text: str) -> str:
-    return re.sub(
+    cleaned = re.sub(
         r"(?:\s*[—–-]\s*\d+\s*сезон.*|\s+\d+\s*сезон\s+\d+\s*сери\w*.*)$",
         "",
         (text or "").strip(),
         flags=re.IGNORECASE,
     ).strip()
+    return _strip_en_tag(cleaned)
 
 
 def _has_year_suffix(text: str) -> bool:
@@ -732,6 +742,63 @@ def _is_first_episode_button(text: str) -> bool:
 def _is_watch_button(text: str) -> bool:
     low = text.lower()
     return any(k in low for k in ("смотреть", "запустить", "воспроизвести", "1 серия"))
+
+
+def _is_voice_menu_button(text: str) -> bool:
+    clean = re.sub(r"[^\w\sа-яё]+", " ", (text or "").lower())
+    clean = re.sub(r"\s+", " ", clean).strip()
+    if not clean or "озвуч" not in clean:
+        return False
+    if any(bad in clean for bad in ("оценить", "все озвуч", "озвучки серии")):
+        return False
+    return clean in ("озвучка", "озвучки", "выбрать озвучку", "сменить озвучку") or clean.startswith("озвучка")
+
+
+def _is_all_voices_button(text: str) -> bool:
+    low = (text or "").lower()
+    return "все озвуч" in low
+
+
+def _english_voice_priority(text: str) -> int:
+    low = re.sub(r"\s+", " ", (text or "").lower()).strip()
+    if not low:
+        return 0
+    if any(bad in low for bad in ("[ua]", "украин", "субтитр")):
+        return 0
+    if re.search(r"\bsubs?\b", low):
+        return 0
+    if "[en]" in low and "original" in low:
+        return 3
+    if "[en]" in low or "[eng]" in low or re.search(r"\ben\b.*\b(?:original|оригинал)\b", low):
+        return 2
+    if "english" in low or "английск" in low or re.fullmatch(r"[^\w]*\s*(?:original|оригинал)\s*", low):
+        return 1
+    return 0
+
+
+def _is_english_voice_button(text: str) -> bool:
+    return _english_voice_priority(text) > 0
+
+
+def _find_english_voice_button(msg: Any) -> tuple[int, int, str] | None:
+    buttons = getattr(msg, "buttons", None)
+    if not buttons:
+        return None
+    best: tuple[int, int, int, str] | None = None
+    for r_idx, row in enumerate(buttons):
+        for c_idx, btn in enumerate(row):
+            text = (getattr(btn, "text", "") or "").strip()
+            prio = _english_voice_priority(text)
+            if prio > 0 and (best is None or prio > best[0]):
+                best = (prio, r_idx, c_idx, text)
+    if best is None:
+        return None
+    return best[1], best[2], best[3]
+
+
+def _is_back_button(text: str) -> bool:
+    low = re.sub(r"[^\w\sа-яё]+", " ", (text or "").lower()).strip()
+    return low in ("назад", "back", "вернуться")
 
 
 def _parse_se_from_text(text: str, *, allow_nxnn: bool = False) -> tuple[int | None, int | None]:
@@ -1783,6 +1850,7 @@ class GrabberManager:
             return False
 
         seasons_map: dict[int, dict[int, str]] = {}
+        en_seasons_map: dict[int, dict[int, str]] = {}
         for item in sorted(
             catalog_items,
             key=lambda x: (0 if (x.get("storage") or "bin") == "bin" else 1, int(x.get("id") or 0)),
@@ -1791,24 +1859,44 @@ class GrabberManager:
             if not mid:
                 continue
             storage = str(item.get("storage") or "bin")
-            s_val, e_val = _parse_se_from_text(str(item.get("title") or ""), allow_nxnn=False)
+            raw_t = str(item.get("title") or "")
+            item_lang = str(item.get("lang") or "").strip().lower()
+            if not item_lang and _EN_TAG_RE.search(raw_t):
+                item_lang = "en"
+            s_val, e_val = _parse_se_from_text(raw_t, allow_nxnn=False)
             s_num = s_val or 1
             e_num = e_val or 1
-            seasons_map.setdefault(s_num, {})[e_num] = self._build_stream_url(storage, mid)
+            url = self._build_stream_url(storage, mid)
+            if item_lang == "en":
+                en_seasons_map.setdefault(s_num, {})[e_num] = url
+            else:
+                seasons_map.setdefault(s_num, {})[e_num] = url
 
-        if not seasons_map:
+        if not seasons_map and not en_seasons_map:
             return False
 
-        target_rec["seasons"] = [
-            {
-                "season": s_num,
-                "episodes": [
-                    {"number": e_num, "url": url}
-                    for e_num, url in sorted(eps.items())
-                ],
-            }
-            for s_num, eps in sorted(seasons_map.items())
-        ]
+        if seasons_map:
+            target_rec["seasons"] = [
+                {
+                    "season": s_num,
+                    "episodes": [
+                        {"number": e_num, "url": url}
+                        for e_num, url in sorted(eps.items())
+                    ],
+                }
+                for s_num, eps in sorted(seasons_map.items())
+            ]
+        if en_seasons_map:
+            target_rec["en_seasons"] = [
+                {
+                    "season": s_num,
+                    "episodes": [
+                        {"number": e_num, "url": url, "lang": "en", "voice": "[EN] Original"}
+                        for e_num, url in sorted(eps.items())
+                    ],
+                }
+                for s_num, eps in sorted(en_seasons_map.items())
+            ]
         try:
             with open(EXPORT_FILE, "w", encoding="utf-8") as f:
                 json.dump(self.export_records, f, ensure_ascii=False, indent=2)
@@ -2392,12 +2480,16 @@ class GrabberManager:
         imdb_id: str | None = None,
         poster_url: str = "",
         category: str = "Фильм",
+        lang: str = "ru",
+        voice_label: str = "",
     ) -> tuple[int, str, str]:
         assert self.user_client is not None
         if not _has_video_media(msg):
             raise RuntimeError("Сообщение не содержит видео/документ для выгрузки.")
 
         clean_imdb = parse_imdb_id(imdb_id)
+        norm_lang = (lang or "ru").strip().lower() or "ru"
+        clean_voice = re.sub(r"^[✔️✅🔳☑️\s]+", "", (voice_label or "").strip())
         target_storage = self._active_storage()
         target_chat = self._active_chat()
         target_prefix = self._active_prefix()
@@ -2459,6 +2551,8 @@ class GrabberManager:
             imdb_id=clean_imdb,
             poster_url=poster_url,
             storage=target_storage,
+            lang=norm_lang if norm_lang != "ru" else "",
+            voice=clean_voice if norm_lang != "ru" else "",
         )
 
         caption_lines = [
@@ -2472,6 +2566,9 @@ class GrabberManager:
             caption_lines.append(f"🎬 <b>IMDb:</b> <code>{html.escape(clean_imdb)}</code>")
         if poster_url:
             caption_lines.append(f"🖼 <b>Постер:</b> <code>{html.escape(poster_url)}</code>")
+        if norm_lang != "ru":
+            voice_tag = clean_voice or "[EN] Original"
+            caption_lines.append(f"🔊 <b>Озвучка:</b> <code>{html.escape(voice_tag)}</code>")
         caption_lines.append(f"🔗 <code>{html.escape(stream_url)}</code>")
         bin_caption = "\n".join(caption_lines)
 
@@ -2647,6 +2744,270 @@ class GrabberManager:
                 )
             except Exception as e:
                 logger.warning(f"Failed to send poster to PUBLIC_CHANNEL for '{title}': {e}")
+
+    # ------------------------------------------------------------------
+    # English ([EN] Original) Voice Scraper for Movies & <20-ep Titles
+    # ------------------------------------------------------------------
+    async def _scrape_english_version(
+        self,
+        *,
+        title: str,
+        category: str,
+        poster_url: str,
+        kp_id: int | None,
+        imdb_id: str | None,
+        first_msg: Any,
+        last_msg: Any,
+        chat_peer: Any,
+        seen_doc_ids: set[int],
+        ru_has_multi: bool,
+        ru_total_eps: int,
+    ) -> list[dict[str, Any]]:
+        """
+        Attempt to scrape [EN] Original audio track from SOURCE_BOT for movies
+        and short shows/cartoons strictly having < MAX_EPISODES_FOR_EN_AUDIO (20) episodes.
+        """
+        if ru_total_eps >= MAX_EPISODES_FOR_EN_AUDIO:
+            return []
+
+        start_msg = None
+        if not ru_has_multi and ru_total_eps == 1:
+            start_msg = last_msg or first_msg
+        else:
+            # Multi-episode (<20 eps): prefer an untouched S1E1 message or re-request by ID
+            if first_msg is not None and last_msg is not None and getattr(first_msg, "id", None) != getattr(last_msg, "id", None):
+                try:
+                    fresh_first = await self._call_with_flood_wait(
+                        lambda: self.user_client.get_messages(chat_peer, ids=first_msg.id)
+                    )
+                    if fresh_first and _find_button(fresh_first, _is_voice_menu_button) is not None:
+                        start_msg = fresh_first
+                except Exception:
+                    pass
+
+            if start_msg is None:
+                source_token = f"kp{int(kp_id)}" if kp_id else (parse_imdb_id(imdb_id or "") or "")
+                if source_token:
+                    try:
+                        start_msg, _ = await self._send_source_id_and_get_media(source_token)
+                    except Exception as re_err:
+                        logger.debug(f"Could not re-request {source_token} for EN voice check: {re_err}")
+
+            if start_msg is None:
+                start_msg = last_msg or first_msg
+
+        if start_msg is None:
+            return []
+
+        voice_btn = _find_button(start_msg, _is_voice_menu_button)
+        if not voice_btn:
+            try:
+                refreshed = await self._call_with_flood_wait(
+                    lambda: self.user_client.get_messages(chat_peer, ids=start_msg.id)
+                )
+                if refreshed:
+                    start_msg = refreshed
+                    voice_btn = _find_button(start_msg, _is_voice_menu_button)
+            except Exception:
+                pass
+        if not voice_btn:
+            return []
+
+        vr, vc, _ = voice_btn
+        voice_menu_msg = await self._click_and_wait_update(start_msg, vr, vc, chat_peer=chat_peer)
+
+        en_btn = _find_english_voice_button(voice_menu_msg)
+        if not en_btn:
+            all_voices_btn = _find_button(voice_menu_msg, _is_all_voices_button)
+            if all_voices_btn:
+                ar, ac, _ = all_voices_btn
+                voice_menu_msg = await self._click_and_wait_update(voice_menu_msg, ar, ac, chat_peer=chat_peer)
+                en_btn = _find_english_voice_button(voice_menu_msg)
+
+        if not en_btn:
+            return []
+
+        er, ec, raw_voice_text = en_btn
+        clean_voice = re.sub(r"^[✔️✅🔳☑️\s]+", "", raw_voice_text).strip() or "[EN] Original"
+        en_msg = await self._click_and_wait_update(voice_menu_msg, er, ec, chat_peer=chat_peer)
+
+        if not _has_video_media(en_msg):
+            first_ep_btn = _find_button(en_msg, _is_first_episode_button)
+            if first_ep_btn:
+                fr, fc, _ = first_ep_btn
+                en_msg = await self._click_and_wait_update(en_msg, fr, fc, chat_peer=chat_peer)
+
+        if not _has_video_media(en_msg):
+            logger.info(f"EN voice '{clean_voice}' did not return video media for '{title}'")
+            return []
+
+        en_doc_id = _get_doc_id(en_msg)
+        if en_doc_id is not None and en_doc_id in seen_doc_ids:
+            logger.info(f"EN voice '{clean_voice}' returned same file as RU for '{title}'; skipping duplicate")
+            return []
+        if en_doc_id is not None:
+            seen_doc_ids.add(en_doc_id)
+
+        en_has_fwd = _find_button(en_msg, _is_forward_button) is not None
+        en_has_season = _find_button(en_msg, _is_season_menu_button) is not None
+        is_multi = ru_has_multi or en_has_fwd or en_has_season
+
+        en_seasons_map: dict[int, list[dict[str, Any]]] = {}
+        current_season = 1
+        episode_num = 1
+        if is_multi:
+            ps, pe = _extract_season_episode(en_msg)
+            if ps is not None:
+                current_season = ps
+            if pe is not None:
+                episode_num = pe
+
+        first_display = (
+            f"{title} [EN Original] — {current_season} сезон {episode_num} серия"
+            if is_multi
+            else f"{title} [EN Original]"
+        )
+        _, first_en_url, _ = await self._forward_media_to_bin(
+            en_msg,
+            first_display,
+            kp_id=kp_id,
+            imdb_id=imdb_id,
+            poster_url=poster_url,
+            category=category,
+            lang="en",
+            voice_label=clean_voice,
+        )
+        en_seasons_map.setdefault(current_season, []).append(
+            {"number": episode_num, "url": first_en_url, "lang": "en", "voice": clean_voice}
+        )
+        en_count = 1
+
+        if is_multi:
+            while en_count < MAX_EPISODES_FOR_EN_AUDIO:
+                if self.stop_event.is_set():
+                    raise GrabCancelled()
+
+                while en_count < MAX_EPISODES_FOR_EN_AUDIO:
+                    if self.stop_event.is_set():
+                        raise GrabCancelled()
+                    fwd_btn = _find_button(en_msg, _is_forward_button)
+                    if not fwd_btn:
+                        break
+                    r_idx, c_idx, _ = fwd_btn
+                    en_msg = await self._click_and_wait_update(en_msg, r_idx, c_idx, chat_peer=chat_peer)
+                    if not _has_video_media(en_msg):
+                        break
+                    doc_id = _get_doc_id(en_msg)
+                    if doc_id is not None and doc_id in seen_doc_ids:
+                        break
+                    if doc_id is not None:
+                        seen_doc_ids.add(doc_id)
+
+                    parsed_s, parsed_e = _extract_season_episode(en_msg)
+                    if parsed_s is not None and parsed_s != current_season:
+                        current_season = parsed_s
+                        episode_num = parsed_e if parsed_e is not None else 1
+                    elif parsed_e is not None:
+                        episode_num = parsed_e
+                    else:
+                        episode_num += 1
+
+                    ep_display = f"{title} [EN Original] — {current_season} сезон {episode_num} серия"
+                    _, ep_en_url, _ = await self._forward_media_to_bin(
+                        en_msg,
+                        ep_display,
+                        kp_id=kp_id,
+                        imdb_id=imdb_id,
+                        poster_url=poster_url,
+                        category=category,
+                        lang="en",
+                        voice_label=clean_voice,
+                    )
+                    en_seasons_map.setdefault(current_season, []).append(
+                        {"number": episode_num, "url": ep_en_url, "lang": "en", "voice": clean_voice}
+                    )
+                    en_count += 1
+
+                if en_count >= MAX_EPISODES_FOR_EN_AUDIO:
+                    break
+
+                season_menu_btn = _find_button(en_msg, _is_season_menu_button)
+                if not season_menu_btn:
+                    break
+
+                sr_idx, sc_idx, _ = season_menu_btn
+                menu_msg = await self._click_and_wait_update(en_msg, sr_idx, sc_idx, chat_peer=chat_peer)
+
+                next_season = max(en_seasons_map.keys(), default=current_season) + 1
+                has_explicit_seasons = _find_button(menu_msg, _is_numbered_season_button) is not None
+                nested_season_btn = (
+                    None
+                    if has_explicit_seasons
+                    else _find_button(
+                        menu_msg,
+                        lambda t: ("сезон" in t.lower()) and not _is_numbered_season_button(t),
+                    )
+                )
+                if nested_season_btn and not _find_button(
+                    menu_msg,
+                    lambda t, ns=next_season: _is_target_season_button(t, ns) and not t.strip().isdigit(),
+                ):
+                    nr, nc, _ = nested_season_btn
+                    menu_msg = await self._click_and_wait_update(menu_msg, nr, nc, chat_peer=chat_peer)
+
+                next_season_btn = _find_button(
+                    menu_msg,
+                    lambda t, ns=next_season: _is_target_season_button(t, ns),
+                )
+                if not next_season_btn:
+                    break
+
+                sr, sc, _ = next_season_btn
+                en_msg = await self._click_and_wait_update(menu_msg, sr, sc, chat_peer=chat_peer)
+
+                first_ep_btn = _find_button(en_msg, _is_first_episode_button)
+                if first_ep_btn and (
+                    _find_button(en_msg, _is_forward_button) is None
+                    or not _has_video_media(en_msg)
+                    or _get_doc_id(en_msg) in seen_doc_ids
+                ):
+                    fer, fec, _ = first_ep_btn
+                    en_msg = await self._click_and_wait_update(en_msg, fer, fec, chat_peer=chat_peer)
+
+                if not _has_video_media(en_msg):
+                    break
+
+                doc_id = _get_doc_id(en_msg)
+                if doc_id is not None and doc_id in seen_doc_ids:
+                    break
+                if doc_id is not None:
+                    seen_doc_ids.add(doc_id)
+
+                parsed_s, parsed_e = _extract_season_episode(en_msg)
+                current_season = parsed_s if parsed_s is not None else next_season
+                episode_num = parsed_e if parsed_e is not None else 1
+                ep_display = f"{title} [EN Original] — {current_season} сезон {episode_num} серия"
+                _, ep_en_url, _ = await self._forward_media_to_bin(
+                    en_msg,
+                    ep_display,
+                    kp_id=kp_id,
+                    imdb_id=imdb_id,
+                    poster_url=poster_url,
+                    category=category,
+                    lang="en",
+                    voice_label=clean_voice,
+                )
+                en_seasons_map.setdefault(current_season, []).append(
+                    {"number": episode_num, "url": ep_en_url, "lang": "en", "voice": clean_voice}
+                )
+                en_count += 1
+                if current_season >= 50:
+                    break
+
+        return [
+            {"season": s_num, "episodes": eps}
+            for s_num, eps in sorted(en_seasons_map.items())
+        ]
 
     # ------------------------------------------------------------------
     # Core Episode / Season Scraper (Shared by KP ID, IMDb ID & Inline Modes)
@@ -2862,12 +3223,39 @@ class GrabberManager:
         if category == "Фильм" and (len(seasons_data) > 1 or total_eps > 1):
             category = "Сериал"
 
+        en_seasons_data: list[dict[str, Any]] = []
+        if not on_demand and total_eps < MAX_EPISODES_FOR_EN_AUDIO:
+            try:
+                en_seasons_data = await self._scrape_english_version(
+                    title=title,
+                    category=category,
+                    poster_url=poster_url,
+                    kp_id=kp_id,
+                    imdb_id=clean_imdb,
+                    first_msg=first_msg,
+                    last_msg=msg,
+                    chat_peer=chat_peer,
+                    seen_doc_ids=seen_doc_ids,
+                    ru_has_multi=bool(has_fwd or has_season_btn or total_eps > 1 or len(seasons_data) > 1),
+                    ru_total_eps=total_eps,
+                )
+            except GrabCancelled:
+                raise
+            except Exception as en_err:
+                logger.warning(f"English voice scrape failed for '{title}': {en_err}")
+        elif not on_demand and total_eps >= MAX_EPISODES_FOR_EN_AUDIO:
+            logger.info(
+                f"Skipping English voice for '{title}': {total_eps} episodes (>= {MAX_EPISODES_FOR_EN_AUDIO})"
+            )
+
         record = {
             "title": title,
             "type": category,
             "poster": poster_url,
             "seasons": seasons_data,
         }
+        if en_seasons_data:
+            record["en_seasons"] = en_seasons_data
         if kp_id:
             record["kp_id"] = int(kp_id)
         if clean_imdb:
@@ -3508,17 +3896,24 @@ class GrabberManager:
         category = record["type"]
         poster = record["poster"] or "не найден"
         seasons = record["seasons"]
+        en_seasons = record.get("en_seasons") or []
 
         total_eps = sum(len(s["episodes"]) for s in seasons)
         is_single_movie = len(seasons) == 1 and total_eps == 1 and category == "Фильм"
 
         if is_single_movie:
             single_url = seasons[0]["episodes"][0]["url"]
-            return (
-                f"Добавь {category} {title}\n"
-                f"постер {poster}\n\n"
-                f"{single_url}"
-            )
+            lines_movie = [
+                f"Добавь {category} {title}",
+                f"постер {poster}",
+                "",
+                single_url,
+            ]
+            if en_seasons and en_seasons[0].get("episodes"):
+                lines_movie.append("")
+                lines_movie.append("🔊 EN Original:")
+                lines_movie.append(en_seasons[0]["episodes"][0]["url"])
+            return "\n".join(lines_movie)
 
         lines: list[str] = [f"Добавь {category} {title}"]
         for idx, season_obj in enumerate(seasons):
@@ -3533,6 +3928,15 @@ class GrabberManager:
 
             for ep in season_obj["episodes"]:
                 lines.append(f"{ep['number']} серия {ep['url']}")
+
+        if en_seasons:
+            lines.append("")
+            lines.append("🔊 EN Original:")
+            for season_obj in en_seasons:
+                s_num = season_obj["season"]
+                lines.append(f"{s_num} сезон")
+                for ep in season_obj["episodes"]:
+                    lines.append(f"{ep['number']} серия {ep['url']}")
 
         return "\n".join(lines)
 

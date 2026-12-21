@@ -360,7 +360,7 @@ def extract_clean_title(message, fallback_filename: str) -> str:
         stripped = line.strip()
         if not stripped:
             continue
-        if stripped.startswith((DISABLED_MARKER, "🆔", "🔗", "🎞", "🖼", "📂", "🤝", "💬")):
+        if stripped.startswith((DISABLED_MARKER, "🆔", "🔗", "🎞", "🖼", "📂", "🤝", "💬", "🔊")):
             continue
         if stripped.lower().startswith("uploaded by user"):
             continue
@@ -552,6 +552,30 @@ DELIVERED_INLINE_CACHE: dict[tuple[int, str], float] = {}
 POSTER_TEXT_RE = re.compile(r"🖼\s*Постер:\s*(https?://\S+)", re.IGNORECASE)
 COLLAB_TEXT_RE = re.compile(r"🤝\s*Сотрудничество:\s*(.+)", re.IGNORECASE)
 DISCUSSION_TEXT_RE = re.compile(r"💬\s*Обсуждение:\s*(.+)", re.IGNORECASE)
+VOICE_TEXT_RE = re.compile(r"🔊\s*Озвучка:\s*(.+)", re.IGNORECASE)
+_EN_TITLE_TAG_RE = re.compile(r"\s*\[(?:EN(?:\s+Original)?|ENG)\]\s*", re.IGNORECASE)
+
+
+def _detect_voice_meta(title: str = "", raw_txt: str = "", entry: dict | None = None) -> tuple[str, str]:
+    lang = str((entry or {}).get("lang") or "").strip().lower()
+    voice = str((entry or {}).get("voice") or "").strip()
+    if not voice and raw_txt:
+        vm = VOICE_TEXT_RE.search(raw_txt)
+        if vm:
+            voice = vm.group(1).strip()
+    if not lang:
+        v_low = voice.lower()
+        if "[en]" in v_low or "[eng]" in v_low or "english" in v_low or "original" in v_low or "англий" in v_low:
+            lang = "en"
+        elif _EN_TITLE_TAG_RE.search(title or ""):
+            lang = "en"
+        else:
+            lang = "ru"
+    if lang == "en" and not voice:
+        voice = "[EN] Original"
+    elif lang == "ru" and not voice:
+        voice = "Русский"
+    return lang, voice
 
 TITLE_EXTRAS_FILE = "title_extras.json"
 _title_extras_version: int = 0
@@ -1597,6 +1621,8 @@ def upsert_catalog_entry(
     imdb_id: str | None = None,
     poster_url: str = "",
     storage: str = "bin",
+    lang: str = "",
+    voice: str = "",
 ) -> None:
     st = "forum" if (storage == "forum" and FORUM_GROUP) else "bin"
     s_key = make_storage_key(st, msg_id)
@@ -1609,13 +1635,26 @@ def upsert_catalog_entry(
         "size": size_str,
     }
     resolved_kp = int(kp_id) if kp_id else prev.get("kp_id")
+    norm_lang = (lang or "").strip().lower() or str(prev.get("lang") or "").strip().lower()
+    norm_voice = (voice or "").strip() or str(prev.get("voice") or "").strip()
+    if not norm_lang and _EN_TITLE_TAG_RE.search(title or ""):
+        norm_lang = "en"
+        if not norm_voice:
+            norm_voice = "[EN] Original"
+    if norm_lang and norm_lang != "ru":
+        entry["lang"] = norm_lang
+    if norm_voice and norm_lang != "ru":
+        entry["voice"] = norm_voice
+
     if resolved_kp:
         entry["kp_id"] = int(resolved_kp)
-        KP_STREAM_INDEX.setdefault(int(resolved_kp), s_key)
+        if norm_lang != "en":
+            KP_STREAM_INDEX.setdefault(int(resolved_kp), s_key)
     resolved_imdb = parse_imdb_id(imdb_id) or parse_imdb_id(prev.get("imdb_id"))
     if resolved_imdb:
         entry["imdb_id"] = resolved_imdb
-        IMDB_STREAM_INDEX.setdefault(resolved_imdb, s_key)
+        if norm_lang != "en":
+            IMDB_STREAM_INDEX.setdefault(resolved_imdb, s_key)
     resolved_poster = (poster_url or prev.get("poster") or "").strip()
     if resolved_poster:
         entry["poster"] = resolved_poster
@@ -1668,7 +1707,14 @@ def _extract_storage_keys_from_export_record(rec: dict) -> list[str]:
 def rebuild_kp_stream_index() -> None:
     KP_STREAM_INDEX.clear()
     IMDB_STREAM_INDEX.clear()
-    for s_key, item in sorted(CATALOG.items()):
+    for s_key, item in sorted(
+        CATALOG.items(),
+        key=lambda kv: (
+            1 if _detect_voice_meta(str(kv[1].get("title") or ""), entry=kv[1])[0] == "en" else 0,
+            0 if parse_storage_key(kv[0])[0] == "bin" else 1,
+            parse_storage_key(kv[0])[1],
+        ),
+    ):
         kid = item.get("kp_id")
         if kid and str(kid).isdigit():
             KP_STREAM_INDEX.setdefault(int(kid), s_key)
@@ -1858,7 +1904,15 @@ def _build_site_catalog_items(
         first_code = ""
         first_size = ""
         custom_title_val = ""
-        for st_i, mid_i, _, e in entries:
+        entries_sorted = sorted(
+            entries,
+            key=lambda row: (
+                1 if _detect_voice_meta(str(row[3].get("title") or ""), entry=row[3])[0] == "en" else 0,
+                0 if row[0] == "bin" else 1,
+                row[1],
+            ),
+        )
+        for st_i, mid_i, _, e in entries_sorted:
             u_at = str(e.get("updated_at") or "")
             if u_at > latest_updated:
                 latest_updated = u_at
@@ -1888,8 +1942,8 @@ def _build_site_catalog_items(
             or exp_year
         )
         t_ext = _lookup_title_extras_for_entry(
-            entries[0][3],
-            make_storage_key(entries[0][0], entries[0][1]),
+            entries_sorted[0][3],
+            make_storage_key(entries_sorted[0][0], entries_sorted[0][1]),
             clean_title=fallback_raw_title,
         )
         if not t_ext and kp_val is not None:
@@ -1908,53 +1962,94 @@ def _build_site_catalog_items(
         clean_title, year_val = _split_title_year_for_site(source_title, known_year=known_year)
         if not t_ext:
             t_ext = _lookup_title_extras_for_entry(
-                entries[0][3],
-                make_storage_key(entries[0][0], entries[0][1]),
+                entries_sorted[0][3],
+                make_storage_key(entries_sorted[0][0], entries_sorted[0][1]),
                 clean_title=clean_title,
             )
         orig_title = (kp_meta.original_title.strip() if kp_meta and kp_meta.original_title else "") or None
 
-        seasons_map: dict[int, dict[int, dict[str, Any]]] = {}
+        seasons_tracks: dict[int, dict[int, list[dict[str, Any]]]] = {}
+        occupied_by_lang: dict[int, dict[str, set[int]]] = {}
         has_explicit_se = False
         first_ep_collab: dict[str, str] | None = None
         first_ep_disc: dict[str, str] | None = None
-        for st, mid, stream_tok, e in entries:
+        lang_set: set[str] = set()
+
+        for st, mid, stream_tok, e in entries_sorted:
             e_title = str(e.get("title") or "")
+            ep_lang, ep_voice = _detect_voice_meta(e_title, entry=e)
+            lang_set.add(ep_lang)
             s_val, e_val = _parse_se_from_text(e_title, allow_nxnn=True)
             if s_val is not None or e_val is not None:
                 has_explicit_se = True
             s_num = s_val or 1
-            bucket = seasons_map.setdefault(s_num, {})
+            lang_occ = occupied_by_lang.setdefault(s_num, {}).setdefault(ep_lang, set())
             if e_val is not None:
                 ep_num = e_val
             else:
                 ep_num = 1
-                while ep_num in bucket:
+                while ep_num in lang_occ:
                     ep_num += 1
+            lang_occ.add(ep_num)
+
             ep_collab = _build_collab_obj(str(e.get("collab_text") or ""), str(e.get("collab_url") or ""))
             ep_disc = _build_discussion_obj(str(e.get("discussion_label") or ""), str(e.get("discussion_url") or ""))
             if ep_collab and first_ep_collab is None:
                 first_ep_collab = ep_collab
             if ep_disc and first_ep_disc is None:
                 first_ep_disc = ep_disc
-            bucket[ep_num] = {
-                "number": int(ep_num),
+
+            track_obj: dict[str, Any] = {
+                "lang": ep_lang,
+                "label": "English" if ep_lang == "en" else "Русский",
+                "voice": ep_voice,
                 "stream_id": stream_tok,
                 "code": str(e.get("code") or build_code_id(st, mid)),
                 "size": str(e.get("size") or "").strip() or None,
                 "url": f"{FQDN}{build_stream_path(st, mid)}",
-                "title": None,
                 "collab": ep_collab,
                 "discussion": ep_disc,
             }
+            ep_tracks = seasons_tracks.setdefault(s_num, {}).setdefault(ep_num, [])
+            if not any(t["stream_id"] == stream_tok for t in ep_tracks):
+                ep_tracks.append(track_obj)
 
-        seasons_list = [
-            {
-                "season": int(s_num),
-                "episodes": [ep for _, ep in sorted(eps.items())],
-            }
-            for s_num, eps in sorted(seasons_map.items())
-        ]
+        seasons_list: list[dict[str, Any]] = []
+        for s_num, eps_dict in sorted(seasons_tracks.items()):
+            eps_out: list[dict[str, Any]] = []
+            for ep_num, tracks in sorted(eps_dict.items()):
+                tracks_sorted = sorted(
+                    tracks,
+                    key=lambda t: (0 if t["lang"] == "ru" else (1 if t["lang"] == "en" else 2)),
+                )
+                primary = tracks_sorted[0]
+                ep_item: dict[str, Any] = {
+                    "number": int(ep_num),
+                    "stream_id": primary["stream_id"],
+                    "code": primary["code"],
+                    "size": primary["size"],
+                    "url": primary["url"],
+                    "lang": primary["lang"],
+                    "title": None,
+                    "collab": primary["collab"],
+                    "discussion": primary["discussion"],
+                }
+                if len(tracks_sorted) > 1 or primary["lang"] != "ru":
+                    ep_item["audio_tracks"] = [
+                        {
+                            "lang": t["lang"],
+                            "label": t["label"],
+                            "voice": t["voice"],
+                            "stream_id": t["stream_id"],
+                            "code": t["code"],
+                            "size": t["size"],
+                            "url": t["url"],
+                        }
+                        for t in tracks_sorted
+                    ]
+                eps_out.append(ep_item)
+            seasons_list.append({"season": int(s_num), "episodes": eps_out})
+
         total_eps = sum(len(s["episodes"]) for s in seasons_list)
 
         media_type = (
@@ -2089,6 +2184,8 @@ def _build_site_catalog_items(
                 "cast": cast_val,
                 "collab": title_collab,
                 "discussion": title_disc,
+                "languages": sorted(lang_set, key=lambda l: (0 if l == "ru" else 1)),
+                "has_en": ("en" in lang_set),
                 "updated_at": updated_at,
                 "seasons": seasons_list,
             }
@@ -2135,27 +2232,65 @@ def _build_site_item_from_grabber_record(rec: dict[str, Any], kp_meta=None) -> d
     if omdb_meta and not resolved_imdb:
         resolved_imdb = parse_imdb_id(omdb_meta.imdb_id)
 
+    en_by_se: dict[tuple[int, int], dict[str, Any]] = {}
+    for es in rec.get("en_seasons") or []:
+        es_num = int(es.get("season") or 1)
+        for eep in es.get("episodes") or []:
+            ee_num = int(eep.get("number") or 1)
+            raw_en_url = str(eep.get("url") or "")
+            parsed_en = extract_storage_from_url(raw_en_url)
+            en_url = f"{FQDN}{build_stream_path(*parsed_en)}" if (parsed_en and FQDN) else raw_en_url
+            en_tok = build_stream_token(*parsed_en) if parsed_en else str(ee_num)
+            en_code = build_code_id(*parsed_en) if parsed_en else None
+            en_by_se[(es_num, ee_num)] = {
+                "lang": "en",
+                "label": "English",
+                "voice": str(eep.get("voice") or "[EN] Original"),
+                "stream_id": en_tok,
+                "code": en_code,
+                "size": None,
+                "url": en_url,
+            }
+
     seasons_out: list[dict[str, Any]] = []
     first_tok = ""
     for s in rec.get("seasons") or []:
+        s_num_rec = int(s.get("season") or 1)
         eps_out: list[dict[str, Any]] = []
         for ep in s.get("episodes") or []:
+            ep_num_rec = int(ep.get("number") or 1)
             raw_ep_url = str(ep.get("url") or "")
             parsed = extract_storage_from_url(raw_ep_url)
             ep_url = f"{FQDN}{build_stream_path(*parsed)}" if (parsed and FQDN) else raw_ep_url
-            tok = build_stream_token(*parsed) if parsed else str(ep.get("number") or "")
+            tok = build_stream_token(*parsed) if parsed else str(ep_num_rec)
+            ep_code = build_code_id(*parsed) if parsed else None
             if not first_tok and parsed:
-                first_tok = build_code_id(*parsed)
-            eps_out.append(
-                {
-                    "number": int(ep.get("number") or 1),
-                    "stream_id": tok,
-                    "url": ep_url,
-                    "title": None,
-                }
-            )
+                first_tok = ep_code or ""
+            ep_item: dict[str, Any] = {
+                "number": ep_num_rec,
+                "stream_id": tok,
+                "code": ep_code,
+                "url": ep_url,
+                "lang": "ru",
+                "title": None,
+            }
+            en_track = en_by_se.get((s_num_rec, ep_num_rec))
+            if en_track:
+                ep_item["audio_tracks"] = [
+                    {
+                        "lang": "ru",
+                        "label": "Русский",
+                        "voice": "Русский",
+                        "stream_id": tok,
+                        "code": ep_code,
+                        "size": None,
+                        "url": ep_url,
+                    },
+                    en_track,
+                ]
+            eps_out.append(ep_item)
         if eps_out:
-            seasons_out.append({"season": int(s.get("season") or 1), "episodes": eps_out})
+            seasons_out.append({"season": s_num_rec, "episodes": eps_out})
 
     tmdb_fields = tmdb_meta.to_compact_dict(max_cast=12) if tmdb_meta else {}
     omdb_fields = omdb_meta.to_compact_dict(max_actors=12) if omdb_meta else {}
@@ -2338,6 +2473,10 @@ def _build_catalog_entry_from_msg(msg, file_name: str, file_size: int, storage: 
         "size": human_readable_size(file_size),
         "updated_at": updated_iso,
     }
+    ep_lang, ep_voice = _detect_voice_meta(clean_title, raw_txt=raw_txt)
+    if ep_lang != "ru":
+        entry["lang"] = ep_lang
+        entry["voice"] = ep_voice
     if kp_id:
         entry["kp_id"] = kp_id
     if imdb_id:
@@ -5566,6 +5705,7 @@ def _series_base_title(title: str) -> str:
         text,
         flags=re.IGNORECASE,
     ).strip()
+    text = re.sub(r"\s+", " ", _EN_TITLE_TAG_RE.sub(" ", text)).strip()
     return text
 
 
@@ -5589,6 +5729,8 @@ def _build_bin_caption(
     discussion_label: str = "",
     discussion_url: str = "",
     disabled: bool = False,
+    lang: str = "",
+    voice: str = "",
 ) -> str:
     clean_imdb = parse_imdb_id(imdb_id)
     code_id = build_code_id(storage, msg_id)
@@ -5606,6 +5748,9 @@ def _build_bin_caption(
         lines.append(f"🎬 <b>IMDb:</b> <code>{html.escape(clean_imdb)}</code>")
     if poster_url:
         lines.append(f"🖼 <b>Постер:</b> <code>{html.escape(poster_url)}</code>")
+    norm_lang, norm_voice = _detect_voice_meta(display_title, entry={"lang": lang, "voice": voice})
+    if norm_lang != "ru":
+        lines.append(f"🔊 <b>Озвучка:</b> <code>{html.escape(norm_voice)}</code>")
     collab_val = _format_collab_caption_value(collab_text, collab_url)
     if collab_val:
         lines.append(f"🤝 <b>Сотрудничество:</b> {html.escape(collab_val)}")
@@ -5838,6 +5983,7 @@ async def _edit_single_storage_entry(
         new_d_url = str(prev.get("discussion_url") or "")
 
     is_disabled = (DISABLED_MARKER in raw_text) or (s_key in DISABLED_IDS)
+    cur_lang, cur_voice = _detect_voice_meta(new_title_val, raw_txt=raw_text, entry=prev)
     new_caption = _build_bin_caption(
         msg_id,
         new_title_val,
@@ -5850,6 +5996,8 @@ async def _edit_single_storage_entry(
         discussion_label=new_d_label,
         discussion_url=new_d_url,
         disabled=is_disabled,
+        lang=cur_lang if cur_lang != "ru" else "",
+        voice=cur_voice if cur_lang != "ru" else "",
     )
 
     edited_ok = False
@@ -7086,9 +7234,11 @@ async def fix_seasons_in_channel(filter_text: str = "") -> dict:
                 doc_fname = _extract_document_filename(msg) or file_name
                 fn_s, fn_e = _parse_se_from_text(doc_fname, allow_nxnn=True)
 
+                ep_lang, ep_voice = _detect_voice_meta(clean_title, raw_txt=raw_text)
                 final_s, final_e = cap_s, cap_e
                 if fn_s is not None and fn_e is not None and (fn_s != cap_s or fn_e != cap_e):
-                    new_title = f"{series_base} — {fn_s} сезон {fn_e} серия"
+                    en_suffix = " [EN Original]" if ep_lang == "en" else ""
+                    new_title = f"{series_base}{en_suffix} — {fn_s} сезон {fn_e} серия"
                     new_caption = _build_bin_caption(
                         msg.id,
                         new_title,
@@ -7096,6 +7246,8 @@ async def fix_seasons_in_channel(filter_text: str = "") -> dict:
                         kp_id=kp_id,
                         poster_url=poster_url,
                         disabled=is_disabled,
+                        lang=ep_lang if ep_lang != "ru" else "",
+                        voice=ep_voice if ep_lang != "ru" else "",
                     )
                     try:
                         await bot.edit_message(
@@ -7122,6 +7274,9 @@ async def fix_seasons_in_channel(filter_text: str = "") -> dict:
                     "title": clean_title,
                     "size": human_readable_size(file_size),
                 }
+                if ep_lang != "ru":
+                    entry["lang"] = ep_lang
+                    entry["voice"] = ep_voice
                 if kp_id:
                     entry["kp_id"] = kp_id
                 if poster_url:

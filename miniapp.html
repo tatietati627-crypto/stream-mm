@@ -2588,6 +2588,58 @@
       color: var(--tg-theme-link-color);
     }
 
+    /* Audio Language Switcher */
+    .audio-track-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      margin: 12px 0 0;
+      padding: 8px 12px;
+      border-radius: 18px;
+      background: var(--tg-theme-secondary-bg-color);
+      border: 1px solid var(--hairline);
+    }
+
+    .audio-track-label {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--tg-theme-hint-color);
+      letter-spacing: 0.01em;
+    }
+
+    .audio-track-btns {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .audio-track-btn {
+      min-height: 40px;
+      padding: 0 14px;
+      border-radius: 12px;
+      border: 1px solid var(--hairline);
+      background: var(--tg-theme-bg-color);
+      color: var(--tg-theme-text-color);
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 220ms var(--ease-spring), background-color 240ms var(--ease-silk), color 240ms var(--ease-silk), border-color 240ms var(--ease-silk);
+    }
+
+    .audio-track-btn:active {
+      transform: scale(0.95);
+    }
+
+    .audio-track-btn.active {
+      background: var(--tg-theme-button-color);
+      color: var(--tg-theme-button-text-color);
+      border-color: var(--tg-theme-button-color);
+    }
+
     /* Smooth Collapsible Extra Info Drawer */
     .details-toggle-btn {
       width: 100%;
@@ -6274,6 +6326,12 @@
           </div>
         </div>
 
+        <!-- Audio Language Switcher (shown when item/episode has 2+ voices) -->
+        <div class="audio-track-bar" id="audioTrackBar" style="display:none;">
+          <span class="audio-track-label">Озвучка</span>
+          <div class="audio-track-btns" id="audioTrackBtns"></div>
+        </div>
+
         <!-- Primary 3-Button Row: Rating · KP ID · Our ID -->
         <div class="primary-facts-row" id="primaryFactsRow"></div>
 
@@ -6746,6 +6804,8 @@
         playerZoomed: false,
         selectedSeasonIdx: 0,
         selectedEpisodeIdx: 0,
+        selectedAudioLang: "ru",
+        pendingLangSeekTime: 0,
         deepLinkHandled: false,
         activeProfileId: initialActiveProfileId,
         childProfiles: loadJson(LS_LOCAL_PROFILES, []),
@@ -8720,6 +8780,10 @@
 
         state.selectedSeasonIdx = sIdx;
         state.selectedEpisodeIdx = eIdx;
+        state.selectedAudioLang = (opts && opts.audioLang)
+          ? String(opts.audioLang)
+          : ((prog && prog.audioLang) ? String(prog.audioLang) : "ru");
+        state.pendingLangSeekTime = 0;
 
         if (!isTelegramEnv && window.history && typeof window.history.replaceState === "function") {
           try {
@@ -9110,6 +9174,37 @@
         }
       }
 
+      function getEffectiveEpisodeTrack(epObj) {
+        if (!epObj) {
+          return { lang: "ru", label: "Русский", stream_id: "", code: "", size: "", url: "", tracks: [] };
+        }
+        const tracks = Array.isArray(epObj.audio_tracks) ? epObj.audio_tracks.filter(Boolean) : [];
+        if (tracks.length) {
+          const wanted = String(state.selectedAudioLang || "ru").toLowerCase();
+          const chosen = tracks.find(function (t) {
+            return String(t.lang || "ru").toLowerCase() === wanted;
+          }) || tracks[0];
+          return {
+            lang: String(chosen.lang || epObj.lang || "ru").toLowerCase(),
+            label: chosen.label || (String(chosen.lang || "").toLowerCase() === "en" ? "English" : "Русский"),
+            stream_id: chosen.stream_id || epObj.stream_id || "",
+            code: chosen.code || epObj.code || "",
+            size: chosen.size || epObj.size || "",
+            url: chosen.url || epObj.url || "",
+            tracks: tracks,
+          };
+        }
+        return {
+          lang: String(epObj.lang || "ru").toLowerCase(),
+          label: String(epObj.lang || "").toLowerCase() === "en" ? "English" : "Русский",
+          stream_id: epObj.stream_id || "",
+          code: epObj.code || "",
+          size: epObj.size || "",
+          url: epObj.url || "",
+          tracks: [],
+        };
+      }
+
       function renderDetail(autoplay) {
         const item = state.selectedItem;
         if (!item) return;
@@ -9269,11 +9364,54 @@
         const curSeason = seasons[state.selectedSeasonIdx] || seasons[0];
         const curEpisodes = (curSeason && Array.isArray(curSeason.episodes)) ? curSeason.episodes : [];
         const curEp = curEpisodes[state.selectedEpisodeIdx] || curEpisodes[0];
+        const curTrack = getEffectiveEpisodeTrack(curEp);
+        if (curTrack.tracks.length && curTrack.lang) {
+          state.selectedAudioLang = curTrack.lang;
+        }
 
-        const streamCode = (curEp && (curEp.code || curEp.stream_id)) || item.code || item.bot_id || "—";
+        const audioBar = document.getElementById("audioTrackBar");
+        const audioBtns = document.getElementById("audioTrackBtns");
+        if (audioBar && audioBtns) {
+          if (curTrack.tracks.length > 1) {
+            audioBtns.innerHTML = "";
+            curTrack.tracks.forEach(function (tr) {
+              const tLang = String(tr.lang || "ru").toLowerCase();
+              const isAct = tLang === curTrack.lang;
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "audio-track-btn" + (isAct ? " active" : "");
+              btn.textContent = tr.label || (tLang === "en" ? "English" : "Русский");
+              btn.addEventListener("click", function () {
+                if (tLang === state.selectedAudioLang) return;
+                haptic("light");
+                const vEl = document.getElementById("videoPlayer");
+                const wasPlayer = state.detailStageMode === "player";
+                const keepPlay = Boolean(wasPlayer && vEl && !vEl.paused);
+                if (wasPlayer && vEl && Number.isFinite(vEl.currentTime) && vEl.currentTime > 1) {
+                  state.pendingLangSeekTime = Math.floor(vEl.currentTime);
+                } else {
+                  state.pendingLangSeekTime = 0;
+                }
+                state.selectedAudioLang = tLang;
+                if (state.progressMap[item.bot_id]) {
+                  state.progressMap[item.bot_id].audioLang = tLang;
+                  saveActiveProgress();
+                }
+                renderDetail(wasPlayer ? (keepPlay || autoplay !== false) : false);
+              });
+              audioBtns.appendChild(btn);
+            });
+            audioBar.style.display = "flex";
+          } else {
+            audioBtns.innerHTML = "";
+            audioBar.style.display = "none";
+          }
+        }
+
+        const streamCode = curTrack.code || curTrack.stream_id || item.code || item.bot_id || "—";
         const kpLabel = item.kp_id ? ("kp" + item.kp_id) : "";
         const tmdbLabel = item.tmdb_id ? ("tmdb" + item.tmdb_id) : "";
-        const epSize = (curEp && curEp.size) || item.size || "—";
+        const epSize = curTrack.size || item.size || "—";
         const rtLabel = formatRuntimeLabel(item.runtime);
 
         // Primary 3-Button Row: Rating · KP ID · Our ID
@@ -9554,22 +9692,25 @@
 
         const playBtn = document.getElementById("playNowBtn");
         const prog = state.progressMap[item.bot_id];
-        const streamUrl = curEp ? normalizeStreamUrl(curEp.url) : "";
+        const streamUrl = curTrack.url ? normalizeStreamUrl(curTrack.url) : "";
+        const pendingSeek = Number(state.pendingLangSeekTime || 0);
         const canResume = Boolean(
-          prog &&
-          streamUrl &&
-          prog.url === streamUrl &&
-          prog.currentTime > 12 &&
-          (!prog.duration || prog.currentTime < prog.duration - 15)
+          pendingSeek > 1 ||
+          (prog &&
+            streamUrl &&
+            prog.url === streamUrl &&
+            prog.currentTime > 12 &&
+            (!prog.duration || prog.currentTime < prog.duration - 15))
         );
+        const effectiveResumeTime = pendingSeek > 1 ? pendingSeek : (canResume && prog ? prog.currentTime : 0);
         if (curEp && isSeriesView) {
           const epTag = (curSeason.season || state.selectedSeasonIdx + 1) + "с " + (curEp.number || state.selectedEpisodeIdx + 1) + "с";
-          playBtn.textContent = canResume
-            ? ("Продолжить " + epTag + " (" + formatDurationShort(prog.currentTime) + ")")
+          playBtn.textContent = (canResume && effectiveResumeTime > 0)
+            ? ("Продолжить " + epTag + " (" + formatDurationShort(effectiveResumeTime) + ")")
             : ("Смотреть · " + epTag);
         } else {
-          playBtn.textContent = canResume
-            ? ("Продолжить с " + formatDurationShort(prog.currentTime))
+          playBtn.textContent = (canResume && effectiveResumeTime > 0)
+            ? ("Продолжить с " + formatDurationShort(effectiveResumeTime))
             : "Смотреть";
         }
 
@@ -9623,8 +9764,9 @@
               playbackKey: playbackKey,
               poster: item.poster || "",
               canResume: canResume,
-              resumeTime: canResume ? prog.currentTime : 0,
+              resumeTime: effectiveResumeTime,
             };
+            state.pendingLangSeekTime = 0;
             setIntroUiVisible(true);
             hidePlayerOverlay();
             showPlayerLoading("Загрузка...");
@@ -9660,9 +9802,10 @@
               } else {
                 video.removeAttribute("poster");
               }
-              if (canResume) {
-                const resumeTime = prog.currentTime;
+              if (canResume && effectiveResumeTime > 0) {
+                const resumeTime = effectiveResumeTime;
                 const targetSrc = streamUrl;
+                state.pendingLangSeekTime = 0;
                 const seekHandler = function () {
                   video.removeEventListener("loadedmetadata", seekHandler);
                   if (video.getAttribute("data-src") !== targetSrc) return;
@@ -9773,8 +9916,9 @@
         const curSeason = seasons[state.selectedSeasonIdx] || seasons[0];
         const curEpisodes = (curSeason && Array.isArray(curSeason.episodes)) ? curSeason.episodes : [];
         const curEp = curEpisodes[state.selectedEpisodeIdx] || curEpisodes[0];
-        let streamId = (curEp && curEp.stream_id) || "";
-        const normUrl = (curEp && curEp.url) ? normalizeStreamUrl(curEp.url) : "";
+        const curTrack = getEffectiveEpisodeTrack(curEp);
+        let streamId = curTrack.stream_id || "";
+        const normUrl = curTrack.url ? normalizeStreamUrl(curTrack.url) : "";
         if (!streamId && normUrl) {
           const mStream = normUrl.match(/\/stream\/([^/?#]+)/);
           if (mStream) streamId = decodeURIComponent(mStream[1]);
@@ -10019,6 +10163,7 @@
         state.progressMap[item.bot_id] = {
           seasonIdx: state.selectedSeasonIdx,
           episodeIdx: state.selectedEpisodeIdx,
+          audioLang: state.selectedAudioLang || "ru",
           url: curSrc,
           currentTime: Math.floor(video.currentTime),
           duration: Math.floor(video.duration || 0),
@@ -10074,6 +10219,7 @@
 
         let matchedSeasonIdx = 0;
         let matchedEpIdx = 0;
+        let matchedAudioLang = "";
         const pImdb = pLow.replace(/^imdb_/, "");
         const pKpClean = pLow.replace(/^kp_?/, "");
         const found = state.items.find(function (it) {
@@ -10092,7 +10238,19 @@
                 if ((sid && (sid === pLow || sid === normStream)) || (scode && scode === pLow)) {
                   matchedSeasonIdx = sI;
                   matchedEpIdx = eI;
+                  matchedAudioLang = String(eps[eI].lang || "ru");
                   return true;
+                }
+                const trks = Array.isArray(eps[eI].audio_tracks) ? eps[eI].audio_tracks : [];
+                for (let tI = 0; tI < trks.length; tI++) {
+                  const tSid = String(trks[tI].stream_id || "").toLowerCase();
+                  const tCode = String(trks[tI].code || "").toLowerCase();
+                  if ((tSid && (tSid === pLow || tSid === normStream)) || (tCode && tCode === pLow)) {
+                    matchedSeasonIdx = sI;
+                    matchedEpIdx = eI;
+                    matchedAudioLang = String(trks[tI].lang || "ru");
+                    return true;
+                  }
                 }
               }
             }
@@ -10101,7 +10259,7 @@
         });
         state.deepLinkHandled = true;
         if (found) {
-          openDetail(found, { seasonIdx: matchedSeasonIdx, episodeIdx: matchedEpIdx });
+          openDetail(found, { seasonIdx: matchedSeasonIdx, episodeIdx: matchedEpIdx, audioLang: matchedAudioLang || undefined });
         }
       }
 
