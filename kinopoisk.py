@@ -40,6 +40,8 @@ class KinopoiskMedia:
     rating_kp: float | None
     description: str
     genres: list[str] = field(default_factory=list)
+    backdrop_url: str = ""
+    logo_url: str = ""
 
     def display_title(self) -> str:
         if self.year and f"({self.year})" not in self.title:
@@ -138,6 +140,8 @@ class KinopoiskClient:
                 rating_kp=raw.get("rating_kp"),
                 description=str(raw.get("description") or ""),
                 genres=list(raw.get("genres") or []),
+                backdrop_url=str(raw.get("backdrop_url") or ""),
+                logo_url=str(raw.get("logo_url") or ""),
             )
         except Exception:
             return None
@@ -221,6 +225,8 @@ class KinopoiskClient:
         else:
             category = "Фильм"
 
+        cover_url = str(raw.get("coverUrl") or "").strip()
+
         return KinopoiskMedia(
             kp_id=kp_id,
             title=title,
@@ -231,6 +237,7 @@ class KinopoiskClient:
             rating_kp=rating,
             description=desc,
             genres=genres_clean,
+            backdrop_url=cover_url,
         )
 
     def _parse_poiskkino_item(self, raw: dict[str, Any]) -> KinopoiskMedia | None:
@@ -278,6 +285,18 @@ class KinopoiskClient:
         else:
             category = "Фильм"
 
+        backdrop_obj = raw.get("backdrop")
+        if isinstance(backdrop_obj, dict):
+            backdrop_val = (backdrop_obj.get("url") or backdrop_obj.get("previewUrl") or "").strip()
+        else:
+            backdrop_val = ""
+
+        logo_obj = raw.get("logo")
+        if isinstance(logo_obj, dict):
+            logo_val = (logo_obj.get("url") or logo_obj.get("previewUrl") or "").strip()
+        else:
+            logo_val = ""
+
         return KinopoiskMedia(
             kp_id=kp_id,
             title=title,
@@ -288,6 +307,8 @@ class KinopoiskClient:
             rating_kp=rating,
             description=desc,
             genres=genres_clean,
+            backdrop_url=backdrop_val,
+            logo_url=logo_val,
         )
 
     def _is_excluded_doc_or_short(self, raw: dict[str, Any]) -> bool:

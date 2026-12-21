@@ -2081,7 +2081,8 @@ def _build_site_catalog_items(
                 "tagline": tmdb_fields.get("tagline"),
                 "countries": countries_val,
                 "poster": poster_val or None,
-                "backdrop": tmdb_fields.get("backdrop"),
+                "backdrop": tmdb_fields.get("backdrop") or (kp_meta.backdrop_url if kp_meta and kp_meta.backdrop_url else None),
+                "logo": tmdb_fields.get("logo") or (kp_meta.logo_url if kp_meta and kp_meta.logo_url else None),
                 "trailer_url": tmdb_fields.get("trailer_url"),
                 "description": desc_val,
                 "genres": genres_val,
@@ -2186,7 +2187,8 @@ def _build_site_item_from_grabber_record(rec: dict[str, Any], kp_meta=None) -> d
             or (omdb_meta.poster_url if omdb_meta else "")
             or None
         ),
-        "backdrop": tmdb_fields.get("backdrop"),
+        "backdrop": tmdb_fields.get("backdrop") or (kp_meta.backdrop_url if kp_meta and kp_meta.backdrop_url else None),
+        "logo": tmdb_fields.get("logo") or (kp_meta.logo_url if kp_meta and kp_meta.logo_url else None),
         "trailer_url": tmdb_fields.get("trailer_url"),
         "description": (
             (kp_meta.description.strip() if kp_meta and kp_meta.description else "")
@@ -11197,6 +11199,7 @@ async def handle_miniapp_tmdb(request):
             "runtime": tmdb_compact.get("runtime") or omdb_compact.get("runtime"),
             "tagline": tmdb_compact.get("tagline"),
             "backdrop": tmdb_compact.get("backdrop"),
+            "logo": tmdb_compact.get("logo"),
             "trailer_url": tmdb_compact.get("trailer_url"),
             "cast": tmdb_compact.get("cast") or omdb_compact.get("cast") or [],
             "poster": (tmdb_meta.poster_url if tmdb_meta and tmdb_meta.poster_url else None) or (omdb_meta.poster_url if omdb_meta else None),

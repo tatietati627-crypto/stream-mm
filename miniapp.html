@@ -1148,6 +1148,18 @@
       overflow: hidden;
     }
 
+    .featured-logo-img {
+      display: block;
+      max-width: min(300px, 74vw);
+      max-height: 78px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      object-position: left bottom;
+      margin: 2px 0 4px;
+      filter: drop-shadow(0 4px 18px rgba(0, 0, 0, 0.85));
+    }
+
     .featured-meta {
       font-size: 13.5px;
       font-weight: 500;
@@ -1256,6 +1268,10 @@
       }
       .featured-title {
         font-size: 36px;
+      }
+      .featured-logo-img {
+        max-width: min(380px, 42vw);
+        max-height: 104px;
       }
     }
 
@@ -1432,6 +1448,69 @@
       }
       .shelf-card:hover {
         transform: translate3d(0, -3px, 0);
+      }
+    }
+
+    /* Netflix-style Wide 16:9 Shelf Cards */
+    .shelf-scroller.wide-scroller {
+      gap: 12px;
+      padding: 2px 2px 10px;
+    }
+
+    @media (min-width: 600px) {
+      .shelf-scroller.wide-scroller {
+        gap: 14px;
+      }
+    }
+
+    .wide-shelf-card {
+      flex: 0 0 232px;
+      width: 232px;
+      scroll-snap-align: start;
+      display: block;
+      appearance: none;
+      -webkit-appearance: none;
+      background: transparent;
+      border: none;
+      padding: 0;
+      margin: 0;
+      text-align: left;
+      cursor: pointer;
+      min-width: 0;
+      transition: transform 260ms var(--ease-spring);
+    }
+
+    @media (min-width: 600px) {
+      .wide-shelf-card {
+        flex: 0 0 264px;
+        width: 264px;
+      }
+    }
+
+    @media (min-width: 960px) {
+      .wide-shelf-card {
+        flex: 0 0 296px;
+        width: 296px;
+      }
+    }
+
+    .wide-shelf-card:active {
+      transform: scale(0.96);
+    }
+
+    @media (hover: hover) {
+      .wide-shelf-card:hover .wide-backdrop-img.loaded {
+        transform: scale(1.045);
+      }
+      .wide-shelf-card:hover {
+        transform: translate3d(0, -3px, 0);
+      }
+      .shelf-scroller-wrap.is-wide-shelf .shelf-arrow-btn {
+        height: 68px;
+        transform: translateY(calc(-50% - 10px));
+      }
+      .shelf-scroller-wrap.is-wide-shelf .shelf-arrow-btn:active {
+        transform: translateY(calc(-50% - 10px)) scale(0.92);
       }
     }
 
@@ -1684,10 +1763,11 @@
       white-space: nowrap;
     }
 
-    /* Responsive Compact Uniform Library Grid */
+    /* Responsive Compact Library Grid (supports 2:3 posters + wide 16:9 spotlight cards) */
     .catalog-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-auto-flow: dense;
       gap: 12px;
       align-items: start;
     }
@@ -1753,6 +1833,171 @@
       .movie-card:hover {
         transform: translate3d(0, -2px, 0);
       }
+    }
+
+    .movie-card-wide {
+      grid-column: span 2;
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      appearance: none;
+      -webkit-appearance: none;
+      background: transparent;
+      border: none;
+      padding: 0;
+      margin: 0;
+      text-align: left;
+      cursor: pointer;
+      min-width: 0;
+      transition: transform 260ms var(--ease-spring);
+    }
+
+    .movie-card-wide:active {
+      transform: scale(0.97);
+    }
+
+    @media (hover: hover) {
+      .movie-card-wide:hover .wide-backdrop-img.loaded {
+        transform: scale(1.035);
+      }
+      .movie-card-wide:hover {
+        transform: translate3d(0, -2px, 0);
+      }
+    }
+
+    /* Wide 16:9 Banner Artwork Box (for wide shelves & catalog grid highlights) */
+    .wide-poster-box {
+      position: relative;
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: var(--radius-poster);
+      overflow: hidden;
+      background: #14141a;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+      margin-bottom: 8px;
+      transition: box-shadow 280ms var(--ease-silk);
+    }
+
+    :root[data-theme="light"] .wide-poster-box {
+      background: #1b1d24;
+      box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14), inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+    }
+
+    .wide-backdrop-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center 22%;
+      display: block;
+      opacity: 0;
+      transform: scale(1.025);
+      transition: opacity 420ms var(--ease-silk), transform 540ms var(--ease-silk);
+      will-change: transform, opacity;
+    }
+
+    .wide-backdrop-img.loaded {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .wide-poster-blur-bg {
+      position: absolute;
+      inset: -14%;
+      width: 128%;
+      height: 128%;
+      object-fit: cover;
+      filter: blur(18px) brightness(0.42) saturate(1.25);
+      pointer-events: none;
+    }
+
+    .wide-poster-mini {
+      position: absolute;
+      right: 12px;
+      top: 10px;
+      bottom: 10px;
+      aspect-ratio: 2 / 3;
+      border-radius: 7px;
+      overflow: hidden;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+      z-index: 1;
+    }
+
+    .wide-poster-mini img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .wide-scrim {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.04) 0%,
+        rgba(0, 0, 0, 0.18) 44%,
+        rgba(0, 0, 0, 0.86) 100%
+      );
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .wide-overlay-bottom {
+      position: absolute;
+      left: 12px;
+      right: 12px;
+      bottom: 10px;
+      z-index: 2;
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    .wide-overlay-brand {
+      min-width: 0;
+      flex: 1 1 auto;
+    }
+
+    .wide-logo-img {
+      display: block;
+      max-width: 72%;
+      max-height: 38px;
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      object-position: left bottom;
+      filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.9));
+    }
+
+    .wide-overlay-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      line-height: 1.18;
+      letter-spacing: -0.015em;
+      color: #ffffff;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .wide-play-badge {
+      width: 32px;
+      height: 32px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.94);
+      color: #09090b;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
     }
 
     .poster-box {
@@ -7028,6 +7273,174 @@
         }
       }
 
+      function appendWidePosterFallback(box, item) {
+        const posterUrl = safeAvatarUrl(item && item.poster);
+        if (posterUrl) {
+          const blurBg = document.createElement("img");
+          blurBg.className = "wide-poster-blur-bg";
+          blurBg.src = posterUrl;
+          blurBg.alt = "";
+          blurBg.loading = "lazy";
+          blurBg.referrerPolicy = "no-referrer";
+          box.appendChild(blurBg);
+
+          const mini = document.createElement("div");
+          mini.className = "wide-poster-mini";
+          const miniImg = document.createElement("img");
+          miniImg.src = posterUrl;
+          miniImg.alt = (item && item.title) || "Постер";
+          miniImg.loading = "lazy";
+          miniImg.referrerPolicy = "no-referrer";
+          mini.appendChild(miniImg);
+          box.appendChild(mini);
+        } else {
+          box.appendChild(createFallbackPoster(item));
+        }
+      }
+
+      function createWidePosterNode(item, opts) {
+        const options = opts || {};
+        const box = document.createElement("div");
+        box.className = "wide-poster-box";
+
+        const backdropUrl = safeAvatarUrl(item && item.backdrop);
+        if (backdropUrl) {
+          const img = document.createElement("img");
+          img.className = "wide-backdrop-img";
+          img.src = backdropUrl;
+          img.alt = (item && item.title) || "Баннер";
+          img.loading = "lazy";
+          img.decoding = "async";
+          img.referrerPolicy = "no-referrer";
+          img.onload = function () {
+            img.classList.add("loaded");
+          };
+          img.onerror = function () {
+            if (img.parentNode === box) img.remove();
+            appendWidePosterFallback(box, item);
+          };
+          box.appendChild(img);
+          if (img.complete && img.naturalWidth > 0) {
+            img.classList.add("loaded");
+          }
+        } else {
+          appendWidePosterFallback(box, item);
+        }
+
+        const scrim = document.createElement("div");
+        scrim.className = "wide-scrim";
+        box.appendChild(scrim);
+
+        const logoUrl = options.showLogo !== false ? safeAvatarUrl(item && item.logo) : "";
+        const wantTextFallback = Boolean(options.showOverlayTitle);
+        if (logoUrl || wantTextFallback || options.showPlayBadge) {
+          const bottom = document.createElement("div");
+          bottom.className = "wide-overlay-bottom";
+
+          const brandWrap = document.createElement("div");
+          brandWrap.className = "wide-overlay-brand";
+
+          if (logoUrl) {
+            const logoImg = document.createElement("img");
+            logoImg.className = "wide-logo-img";
+            logoImg.src = logoUrl;
+            logoImg.alt = (item && item.title) || "";
+            logoImg.loading = "lazy";
+            logoImg.decoding = "async";
+            logoImg.referrerPolicy = "no-referrer";
+            logoImg.onerror = function () {
+              logoImg.remove();
+              if (wantTextFallback) {
+                const tFallback = document.createElement("div");
+                tFallback.className = "wide-overlay-title";
+                tFallback.textContent = (item && item.title) || "Без названия";
+                brandWrap.appendChild(tFallback);
+              }
+            };
+            brandWrap.appendChild(logoImg);
+          } else if (wantTextFallback) {
+            const tEl = document.createElement("div");
+            tEl.className = "wide-overlay-title";
+            tEl.textContent = (item && item.title) || "Без названия";
+            brandWrap.appendChild(tEl);
+          }
+
+          bottom.appendChild(brandWrap);
+
+          if (options.showPlayBadge) {
+            const playBadge = document.createElement("span");
+            playBadge.className = "wide-play-badge";
+            playBadge.setAttribute("aria-hidden", "true");
+            playBadge.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+            bottom.appendChild(playBadge);
+          }
+          box.appendChild(bottom);
+        }
+
+        appendPosterOverlays(box, item);
+        return box;
+      }
+
+      function buildWideShelfCard(item, index, opts) {
+        const options = opts || {};
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "wide-shelf-card" + (index < 8 ? " anim-reveal" : "");
+        if (index < 8) {
+          card.style.animationDelay = Math.min(index * 28, 220) + "ms";
+        }
+        card.appendChild(createWidePosterNode(item, {
+          showOverlayTitle: true,
+          showLogo: true,
+          showPlayBadge: Boolean(options.showPlayBadge),
+        }));
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "card-meta";
+        const prog = options.showPlayBadge ? state.progressMap[item.bot_id] : null;
+        if (prog && typeof formatProgressInfo === "function") {
+          const info = formatProgressInfo(item, prog);
+          metaEl.textContent = info && info.label ? info.label : "Продолжить";
+        } else {
+          renderCardMeta(metaEl, item);
+        }
+        card.appendChild(metaEl);
+
+        card.addEventListener("click", function () {
+          openDetail(item, options.autoplay ? { autoplay: true } : undefined);
+        });
+        return card;
+      }
+
+      function buildWideGridCard(item, index) {
+        const card = document.createElement("button");
+        card.type = "button";
+        card.className = "movie-card-wide" + (index < 14 ? " anim-reveal" : "");
+        if (index < 14) {
+          card.style.animationDelay = Math.min(index * 22, 220) + "ms";
+        }
+        card.appendChild(createWidePosterNode(item, {
+          showOverlayTitle: false,
+          showLogo: true,
+          showPlayBadge: false,
+        }));
+
+        const titleEl = document.createElement("h3");
+        titleEl.className = "card-title";
+        titleEl.textContent = item.title || "Без названия";
+        card.appendChild(titleEl);
+
+        const metaEl = document.createElement("div");
+        metaEl.className = "card-meta";
+        renderCardMeta(metaEl, item);
+        card.appendChild(metaEl);
+
+        card.addEventListener("click", function () {
+          openDetail(item);
+        });
+        return card;
+      }
+
       function buildCardButton(item, className, index) {
         const card = document.createElement("button");
         card.type = "button";
@@ -7175,12 +7588,45 @@
             return ub - ua;
           });
         if (continueList.length) {
-          shelves.push({ title: "Продолжить просмотр", items: continueList.slice(0, 14), targetTab: "library", targetLibFilter: "history" });
+          shelves.push({
+            title: "Продолжить просмотр",
+            items: continueList.slice(0, 14),
+            targetTab: "library",
+            targetLibFilter: "history",
+            isWide: true,
+            showPlayBadge: true,
+            autoplayOnClick: true,
+          });
         }
 
         const top10 = buildTop10Shelf(allItems);
         if (top10) {
           shelves.push(top10);
+        }
+
+        const top10Ids = {};
+        if (top10 && Array.isArray(top10.items)) {
+          top10.items.slice(0, 4).forEach(function (it) {
+            if (it && it.bot_id) top10Ids[it.bot_id] = true;
+          });
+        }
+        const wideSpotlightItems = allItems
+          .filter(function (it) {
+            return Boolean(safeAvatarUrl(it && it.backdrop)) && !top10Ids[it.bot_id];
+          })
+          .sort(function (a, b) {
+            const logoBoostA = safeAvatarUrl(a.logo) ? 0.6 : 0;
+            const logoBoostB = safeAvatarUrl(b.logo) ? 0.6 : 0;
+            return (itemBestRating(b) + logoBoostB) - (itemBestRating(a) + logoBoostA);
+          });
+        if (wideSpotlightItems.length >= 3) {
+          shelves.push({
+            title: "В фокусе",
+            items: wideSpotlightItems.slice(0, 12),
+            targetCategory: "__high_rated",
+            targetSort: "rating",
+            isWide: true,
+          });
         }
 
         const isKid = isKidModeActive();
@@ -7953,10 +8399,32 @@
           kickerEl.textContent = kickerText;
           info.appendChild(kickerEl);
 
-          const titleEl = document.createElement("h2");
-          titleEl.className = "featured-title";
-          titleEl.textContent = heroItem.title || "";
-          info.appendChild(titleEl);
+          const heroLogoUrl = safeAvatarUrl(heroItem.logo);
+          const appendHeroTextTitle = function () {
+            const titleEl = document.createElement("h2");
+            titleEl.className = "featured-title";
+            titleEl.textContent = heroItem.title || "";
+            info.appendChild(titleEl);
+          };
+          if (heroLogoUrl) {
+            const heroLogoImg = document.createElement("img");
+            heroLogoImg.className = "featured-logo-img";
+            heroLogoImg.src = heroLogoUrl;
+            heroLogoImg.alt = heroItem.title || "";
+            heroLogoImg.referrerPolicy = "no-referrer";
+            heroLogoImg.decoding = "async";
+            heroLogoImg.onerror = function () {
+              const titleEl = document.createElement("h2");
+              titleEl.className = "featured-title";
+              titleEl.textContent = heroItem.title || "";
+              if (heroLogoImg.parentNode === info) {
+                info.replaceChild(titleEl, heroLogoImg);
+              }
+            };
+            info.appendChild(heroLogoImg);
+          } else {
+            appendHeroTextTitle();
+          }
 
           const metaTxt = itemMetaLine(heroItem, true);
           if (metaTxt) {
@@ -8054,12 +8522,17 @@
             block.appendChild(head);
 
             const scrollerWrap = document.createElement("div");
-            scrollerWrap.className = "shelf-scroller-wrap";
+            scrollerWrap.className = "shelf-scroller-wrap" + (shelf.isWide ? " is-wide-shelf" : "");
             const scroller = document.createElement("div");
-            scroller.className = "shelf-scroller" + (shelf.isTop10 ? " top10-scroller" : "");
+            scroller.className = "shelf-scroller" + (shelf.isTop10 ? " top10-scroller" : (shelf.isWide ? " wide-scroller" : ""));
             shelf.items.forEach(function (item, idx) {
               if (shelf.isTop10) {
                 scroller.appendChild(buildTop10Card(item, idx + 1, idx));
+              } else if (shelf.isWide) {
+                scroller.appendChild(buildWideShelfCard(item, idx, {
+                  showPlayBadge: Boolean(shelf.showPlayBadge),
+                  autoplay: Boolean(shelf.autoplayOnClick),
+                }));
               } else {
                 scroller.appendChild(buildCardButton(item, "shelf-card", idx));
               }
@@ -8072,8 +8545,17 @@
         }
 
         const slice = gridItems.slice(0, state.visibleCount);
+        const allowWideInGrid = slice.length >= 6;
+        let sinceLastWide = 3;
         slice.forEach(function (item, idx) {
-          grid.appendChild(buildCardButton(item, "movie-card", idx));
+          const canBeWide = allowWideInGrid && idx >= 3 && sinceLastWide >= 7 && Boolean(safeAvatarUrl(item && item.backdrop));
+          if (canBeWide) {
+            grid.appendChild(buildWideGridCard(item, idx));
+            sinceLastWide = 0;
+          } else {
+            grid.appendChild(buildCardButton(item, "movie-card", idx));
+            sinceLastWide += 1;
+          }
         });
 
         if (gridItems.length > slice.length) {
@@ -8307,6 +8789,7 @@
             if (data.tagline) item.tagline = data.tagline;
             if (Array.isArray(data.countries) && data.countries.length) item.countries = data.countries;
             if (data.backdrop) item.backdrop = data.backdrop;
+            if (data.logo) item.logo = data.logo;
             if (data.trailer_url) item.trailer_url = data.trailer_url;
             if (Array.isArray(data.cast) && data.cast.length) item.cast = data.cast;
             if (!item.poster && data.poster) item.poster = data.poster;

@@ -27,6 +27,7 @@ logger = logging.getLogger("telegram_streamer.tmdb")
 TMDB_API_BASE = "https://api.themoviedb.org/3"
 TMDB_IMG_POSTER = "https://image.tmdb.org/t/p/w500"
 TMDB_IMG_BACKDROP = "https://image.tmdb.org/t/p/w1280"
+TMDB_IMG_LOGO = "https://image.tmdb.org/t/p/w500"
 TMDB_IMG_PROFILE = "https://image.tmdb.org/t/p/w185"
 TMDB_CACHE_FILE = "tmdb_cache.json"
 MISS_TTL_SECONDS = 86400.0  # Retry unmatched items after 24 hours
@@ -47,6 +48,8 @@ class TmdbMedia:
     vote_count: int = 0
     poster_url: str = ""
     backdrop_url: str = ""
+    logo_url: str = ""
+    logo_checked: bool = False
     director: str = ""
     countries: list[str] = field(default_factory=list)
     genres: list[str] = field(default_factory=list)
@@ -65,6 +68,7 @@ class TmdbMedia:
             "tagline": self.tagline or None,
             "countries": self.countries[:4],
             "backdrop": self.backdrop_url or None,
+            "logo": self.logo_url or None,
             "trailer_url": self.trailer_url,
             "cast": self.cast[:max_cast],
         }
@@ -209,6 +213,8 @@ class TmdbClient:
                 vote_count=int(raw.get("vote_count") or 0),
                 poster_url=str(raw.get("poster_url") or ""),
                 backdrop_url=str(raw.get("backdrop_url") or ""),
+                logo_url=str(raw.get("logo_url") or ""),
+                logo_checked=bool(raw.get("logo_checked", False)),
                 director=str(raw.get("director") or ""),
                 countries=list(raw.get("countries") or []),
                 genres=list(raw.get("genres") or []),
@@ -386,13 +392,17 @@ class TmdbClient:
     async def get_details(self, media_type: str, tmdb_id: int, *, save_now: bool = True) -> TmdbMedia | None:
         mtype = "tv" if media_type == "tv" else "movie"
         cached = self.get_by_tmdb_cached(tmdb_id, mtype)
-        if cached and cached.cast:
+        if cached and cached.cast and cached.logo_checked:
             return cached
 
-        append = "aggregate_credits,credits,external_ids,videos" if mtype == "tv" else "credits,external_ids,videos"
+        append = "aggregate_credits,credits,external_ids,videos,images" if mtype == "tv" else "credits,external_ids,videos,images"
         status, data = await self._request_json(
             f"/{mtype}/{int(tmdb_id)}",
-            params={"language": "ru-RU", "append_to_response": append},
+            params={
+                "language": "ru-RU",
+                "append_to_response": append,
+                "include_image_language": "ru,en,null",
+            },
         )
         if status != 200 or not data or not data.get("id"):
             return cached
@@ -419,10 +429,41 @@ class TmdbClient:
         rating_tmdb = round(float(vote_avg), 1) if isinstance(vote_avg, (int, float)) and vote_avg > 0 else None
         vote_count = int(data.get("vote_count") or 0)
 
+        images_obj = data.get("images") if isinstance(data.get("images"), dict) else {}
         poster_path = str(data.get("poster_path") or "").strip()
         backdrop_path = str(data.get("backdrop_path") or "").strip()
+        if not backdrop_path:
+            best_bd_score = -1.0
+            for bd in images_obj.get("backdrops") or []:
+                if not isinstance(bd, dict) or not bd.get("file_path"):
+                    continue
+                lang = str(bd.get("iso_639_1") or "").lower()
+                sc = (40.0 if not lang or lang == "null" else (20.0 if lang == "ru" else 10.0)) + float(bd.get("vote_average") or 0.0) * 2.0
+                if sc > best_bd_score:
+                    best_bd_score = sc
+                    backdrop_path = str(bd["file_path"]).strip()
+
+        logo_path = ""
+        best_logo_score = -1.0
+        for lg in images_obj.get("logos") or []:
+            if not isinstance(lg, dict) or not lg.get("file_path"):
+                continue
+            fp = str(lg["file_path"]).strip()
+            lang = str(lg.get("iso_639_1") or "").lower()
+            sc = 100.0 if lang == "ru" else (60.0 if lang == "en" else 25.0)
+            if not fp.lower().endswith(".svg"):
+                sc += 25.0
+            ar = float(lg.get("aspect_ratio") or 1.0)
+            if 1.1 <= ar <= 6.5:
+                sc += 10.0
+            sc += min(20.0, float(lg.get("vote_average") or 0.0) * 2.5)
+            if sc > best_logo_score:
+                best_logo_score = sc
+                logo_path = fp
+
         poster_url = f"{TMDB_IMG_POSTER}{poster_path}" if poster_path else ""
         backdrop_url = f"{TMDB_IMG_BACKDROP}{backdrop_path}" if backdrop_path else ""
+        logo_url = f"{TMDB_IMG_LOGO}{logo_path}" if logo_path else ""
 
         ext = data.get("external_ids") if isinstance(data.get("external_ids"), dict) else {}
         imdb_id = str(ext.get("imdb_id") or data.get("imdb_id") or "").strip() or None
@@ -531,6 +572,8 @@ class TmdbClient:
             vote_count=vote_count,
             poster_url=poster_url,
             backdrop_url=backdrop_url,
+            logo_url=logo_url,
+            logo_checked=True,
             director=", ".join(directors[:2]),
             countries=countries[:4],
             genres=genres,
