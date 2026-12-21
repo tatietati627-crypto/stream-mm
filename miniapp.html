@@ -5020,6 +5020,207 @@
         gap: 16px;
       }
     }
+
+    /* Notification Bell, Full-Screen Feed & In-App Toast Banner */
+    .notif-bell-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--hairline);
+      background: var(--tg-theme-secondary-bg-color);
+      color: var(--tg-theme-text-color);
+      cursor: pointer;
+      padding: 0;
+      flex-shrink: 0;
+      transition: transform 240ms var(--ease-spring), background-color 220ms var(--ease-silk), border-color 220ms var(--ease-silk);
+    }
+
+    .notif-bell-btn:active {
+      transform: scale(0.92);
+    }
+
+    .app-shell.has-hero-top .top-bar:not(.is-scrolled) .notif-bell-btn {
+      background: rgba(18, 20, 26, 0.42);
+      border-color: rgba(255, 255, 255, 0.22);
+      color: #ffffff;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .notif-dot {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #e50914;
+      box-shadow: 0 0 0 2px var(--tg-theme-bg-color, #000000);
+      display: none;
+    }
+
+    .notif-bell-btn.has-unread .notif-dot {
+      display: block;
+    }
+
+    .notif-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 8px;
+    }
+
+    .notif-card {
+      width: 100%;
+      text-align: left;
+      padding: 14px 16px;
+      border-radius: 16px;
+      border: 1px solid var(--hairline);
+      background: var(--tg-theme-secondary-bg-color);
+      color: var(--tg-theme-text-color);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      transition: transform 180ms var(--ease-spring), border-color 200ms var(--ease-silk);
+    }
+
+    .notif-card:active {
+      transform: scale(0.985);
+    }
+
+    .notif-card.is-unread {
+      border-color: rgba(229, 9, 20, 0.55);
+    }
+
+    .notif-card-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--tg-theme-text-color);
+      line-height: 1.3;
+    }
+
+    .notif-card-body {
+      font-size: 13.5px;
+      color: var(--tg-theme-hint-color);
+      line-height: 1.45;
+      white-space: pre-line;
+      word-break: break-word;
+    }
+
+    .notif-card-meta {
+      margin-top: 2px;
+      font-size: 11.5px;
+      color: var(--tg-theme-hint-color);
+      opacity: 0.78;
+    }
+
+    .notif-empty {
+      padding: 40px 18px;
+      text-align: center;
+      color: var(--tg-theme-hint-color);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .notif-perm-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      margin-bottom: 12px;
+      border-radius: 14px;
+      border: 1px solid var(--hairline);
+      background: var(--tg-theme-secondary-bg-color);
+      font-size: 13px;
+      color: var(--tg-theme-text-color);
+    }
+
+    .notif-perm-btn {
+      padding: 7px 14px;
+      border-radius: 10px;
+      border: none;
+      background: #e50914;
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .notif-banner {
+      position: fixed;
+      top: calc(10px + var(--safe-top));
+      left: 12px;
+      right: 12px;
+      max-width: 480px;
+      margin: 0 auto;
+      z-index: 10050;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: rgba(20, 22, 28, 0.94);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      color: #ffffff;
+      cursor: pointer;
+      transform: translate3d(0, -140%, 0);
+      opacity: 0;
+      pointer-events: none;
+      transition: transform 280ms var(--ease-silk), opacity 220ms var(--ease-silk);
+    }
+
+    .notif-banner.visible {
+      transform: translate3d(0, 0, 0);
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .notif-banner-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 10px;
+      background: rgba(229, 9, 20, 0.2);
+      color: #ff4b55;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .notif-banner-content {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .notif-banner-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      line-height: 1.25;
+      color: #ffffff;
+    }
+
+    .notif-banner-body {
+      margin-top: 2px;
+      font-size: 12.5px;
+      line-height: 1.35;
+      color: rgba(255, 255, 255, 0.8);
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
   </style>
 </head>
 <body>
@@ -5146,6 +5347,13 @@
         <div class="top-right-controls">
           <button class="kid-top-pill" id="kidModeTopBadge" type="button" style="display:none;"></button>
           <span class="top-count" id="topCount"></span>
+          <button class="notif-bell-btn" id="notifBellBtn" type="button" aria-label="Уведомления">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+            </svg>
+            <span class="notif-dot" aria-hidden="true"></span>
+          </button>
           <button class="theme-toggle-btn" id="themeToggleBtn" type="button" aria-label="Переключить тему" style="display:none;"></button>
         </div>
       </div>
@@ -5388,6 +5596,35 @@
         </div>
         <h2 class="auth-screen-title" id="authSheetTitle">Вход</h2>
         <div class="auth-sheet-body" id="authSheetBody"></div>
+      </div>
+    </div>
+
+    <!-- Full-Screen Notifications Feed -->
+    <div class="auth-fullscreen" id="notifSheetBackdrop" role="dialog" aria-modal="true" aria-labelledby="notifSheetTitle">
+      <div class="auth-fullscreen-inner">
+        <div class="auth-topbar">
+          <button class="auth-back-btn" id="closeNotifSheetBtn" type="button" aria-label="Назад">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            <span>Назад</span>
+          </button>
+        </div>
+        <h2 class="auth-screen-title" id="notifSheetTitle">Уведомления</h2>
+        <div class="auth-sheet-body" id="notifSheetBody"></div>
+      </div>
+    </div>
+
+    <div class="notif-banner" id="notifBanner" role="button" tabindex="0" aria-live="polite">
+      <span class="notif-banner-icon" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path>
+          <path d="M13.73 21a2 2 0 0 1-3.46 0"></path>
+        </svg>
+      </span>
+      <div class="notif-banner-content">
+        <div class="notif-banner-title" id="notifBannerTitle"></div>
+        <div class="notif-banner-body" id="notifBannerBody"></div>
       </div>
     </div>
 
@@ -6988,6 +7225,25 @@
             screen.orientation.unlock();
           }
         } catch (e) {}
+        try {
+          if (window.KinoNative && typeof window.KinoNative.setImmersive === "function") {
+            window.KinoNative.setImmersive(false);
+          }
+          if (window.KinoNative && typeof window.KinoNative.lockOrientation === "function") {
+            window.KinoNative.lockOrientation("portrait");
+            setTimeout(function () {
+              try {
+                if (window.KinoNative && typeof window.KinoNative.lockOrientation === "function") {
+                  window.KinoNative.lockOrientation("unlock");
+                }
+              } catch (e2) {}
+            }, 350);
+          }
+          const capSO = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ScreenOrientation;
+          if (capSO && typeof capSO.unlock === "function") {
+            capSO.unlock().catch(function () {});
+          }
+        } catch (e) {}
         syncPlayerControlButtons();
       }
 
@@ -6998,6 +7254,18 @@
         if (tg && typeof tg.expand === "function") {
           try { tg.expand(); } catch (e) {}
         }
+        try {
+          if (window.KinoNative && typeof window.KinoNative.setImmersive === "function") {
+            window.KinoNative.setImmersive(true);
+          }
+          if (window.KinoNative && typeof window.KinoNative.lockOrientation === "function") {
+            window.KinoNative.lockOrientation("landscape");
+          }
+          const capSO = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.ScreenOrientation;
+          if (capSO && typeof capSO.lock === "function") {
+            capSO.lock({ orientation: "landscape" }).catch(function () {});
+          }
+        } catch (e) {}
         // Try native container fullscreen first (desktop & Android browsers);
         // fall back cleanly to CSS fixed pseudo-fullscreen when Android WebView / Telegram blocks it!
         const reqFs = stage.requestFullscreen || stage.webkitRequestFullscreen || stage.mozRequestFullScreen || stage.msRequestFullscreen;
@@ -12660,6 +12928,477 @@
         splashDataDone = true;
         maybeDismissSplash();
       });
+
+      // ------------------------------------------------------------------
+      // Android Native Bridge (Capacitor + KinoNative) & Notifications Hub
+      // ------------------------------------------------------------------
+      (function initAndroidNativeAndNotifications() {
+        const cap = window.Capacitor || null;
+        const capPlugins = (cap && cap.Plugins) || {};
+        const isNativeAndroid = Boolean(
+          (cap && typeof cap.isNativePlatform === "function" && cap.isNativePlatform()) ||
+          (window.KinoNative && typeof window.KinoNative.isAvailable === "function")
+        );
+
+        const NOTIF_LAST_READ_KEY = "kinoplus_notif_last_read_id";
+        const NOTIF_LAST_ALERT_KEY = "kinoplus_notif_last_alert_id";
+        const notifBellBtn = document.getElementById("notifBellBtn");
+        const notifSheetBackdrop = document.getElementById("notifSheetBackdrop");
+        const closeNotifSheetBtn = document.getElementById("closeNotifSheetBtn");
+        const notifSheetBody = document.getElementById("notifSheetBody");
+        const notifBanner = document.getElementById("notifBanner");
+        const notifBannerTitle = document.getElementById("notifBannerTitle");
+        const notifBannerBody = document.getElementById("notifBannerBody");
+
+        let notifItems = [];
+        let bannerTimer = null;
+        let bannerItem = null;
+        let lastBackPressTs = 0;
+
+        function getStoredInt(key) {
+          try {
+            const v = parseInt(localStorage.getItem(key) || "0", 10);
+            return Number.isFinite(v) && v > 0 ? v : 0;
+          } catch (e) {
+            return 0;
+          }
+        }
+
+        function setStoredInt(key, val) {
+          try {
+            localStorage.setItem(key, String(Math.max(0, Number(val) || 0)));
+          } catch (e) {}
+        }
+
+        function triggerHaptic() {
+          try {
+            if (window.KinoNative && typeof window.KinoNative.haptic === "function") {
+              window.KinoNative.haptic();
+              return;
+            }
+            if (capPlugins.Haptics && typeof capPlugins.Haptics.impact === "function") {
+              capPlugins.Haptics.impact({ style: "LIGHT" }).catch(function () {});
+            }
+          } catch (e) {}
+        }
+
+        function syncAndroidStatusBar() {
+          const sb = capPlugins.StatusBar;
+          if (!sb || !isNativeAndroid) return;
+          const themeAttr = document.documentElement.getAttribute("data-theme");
+          const isLight = themeAttr === "light";
+          try {
+            if (typeof sb.setStyle === "function") {
+              sb.setStyle({ style: isLight ? "LIGHT" : "DARK" }).catch(function () {});
+            }
+            if (typeof sb.setBackgroundColor === "function") {
+              sb.setBackgroundColor({ color: isLight ? "#f5f5f7" : "#000000" }).catch(function () {});
+            }
+          } catch (e) {}
+        }
+
+        syncAndroidStatusBar();
+        if (typeof MutationObserver === "function") {
+          try {
+            const themeObs = new MutationObserver(syncAndroidStatusBar);
+            themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+          } catch (e) {}
+        }
+
+        // Hide native splash smoothly once JS is ready
+        if (isNativeAndroid && capPlugins.SplashScreen && typeof capPlugins.SplashScreen.hide === "function") {
+          setTimeout(function () {
+            try { capPlugins.SplashScreen.hide().catch(function () {}); } catch (e) {}
+          }, 300);
+        }
+
+        // Keep screen awake + enable auto-PiP while video is actively playing
+        const vPlayer = document.getElementById("videoPlayer");
+        function setNativePlaying(playing) {
+          try {
+            if (window.KinoNative && typeof window.KinoNative.setVideoPlaying === "function") {
+              window.KinoNative.setVideoPlaying(Boolean(playing));
+            }
+          } catch (e) {}
+        }
+        if (vPlayer) {
+          vPlayer.addEventListener("play", function () { setNativePlaying(true); });
+          vPlayer.addEventListener("pause", function () { setNativePlaying(false); });
+          vPlayer.addEventListener("ended", function () { setNativePlaying(false); });
+          vPlayer.addEventListener("emptied", function () { setNativePlaying(false); });
+        }
+
+        function sanitizeTargetUrl(rawUrl) {
+          const val = String(rawUrl || "").trim();
+          if (!val) return "";
+          if (val.startsWith("/") && !val.startsWith("//")) return val;
+          try {
+            const parsed = new URL(val, window.location.origin);
+            if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+              return parsed.href;
+            }
+          } catch (e) {}
+          return "";
+        }
+
+        function openFilmOrUrl(filmId, rawUrl) {
+          const cleanId = String(filmId || "").trim().toLowerCase();
+          if (cleanId && Array.isArray(state.items) && state.items.length > 0) {
+            const found = state.items.find(function (it) {
+              if (String(it.bot_id || "").toLowerCase() === cleanId) return true;
+              if (it.code && String(it.code).toLowerCase() === cleanId) return true;
+              if (it.kp_id && String(it.kp_id) === cleanId) return true;
+              if (it.tmdb_id && String(it.tmdb_id) === cleanId) return true;
+              if (it.imdb_id && String(it.imdb_id).toLowerCase() === cleanId) return true;
+              return false;
+            });
+            if (found) {
+              closeNotifSheet();
+              openDetail(found);
+              return true;
+            }
+          }
+          const safeUrl = sanitizeTargetUrl(rawUrl);
+          if (safeUrl) {
+            try {
+              const parsed = new URL(safeUrl, window.location.origin);
+              if (parsed.origin === window.location.origin) {
+                const filmMatch = parsed.pathname.match(/^\/film\/([A-Za-z0-9_-]+)/);
+                if (filmMatch && filmMatch[1] && filmMatch[1].toLowerCase() !== cleanId) {
+                  return openFilmOrUrl(filmMatch[1], "");
+                }
+              }
+              closeNotifSheet();
+              if (parsed.origin === window.location.origin) {
+                window.location.href = parsed.pathname + parsed.search + parsed.hash;
+              } else {
+                window.location.href = parsed.href;
+              }
+              return true;
+            } catch (e) {}
+          }
+          return false;
+        }
+
+        function formatNotifTime(iso) {
+          if (!iso) return "";
+          try {
+            const d = new Date(iso);
+            if (Number.isNaN(d.getTime())) return "";
+            return d.toLocaleString("ru-RU", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+          } catch (e) {
+            return "";
+          }
+        }
+
+        function syncBellBadge() {
+          if (!notifBellBtn) return;
+          const lastRead = getStoredInt(NOTIF_LAST_READ_KEY);
+          const hasUnread = notifItems.some(function (it) { return Number(it.id) > lastRead; });
+          notifBellBtn.classList.toggle("has-unread", hasUnread);
+        }
+
+        function showInAppBanner(item) {
+          if (!notifBanner || !item) return;
+          bannerItem = item;
+          if (notifBannerTitle) notifBannerTitle.textContent = String(item.title || "Kino+");
+          if (notifBannerBody) notifBannerBody.textContent = String(item.body || "");
+          notifBanner.classList.add("visible");
+          if (bannerTimer) clearTimeout(bannerTimer);
+          bannerTimer = setTimeout(function () {
+            if (notifBanner) notifBanner.classList.remove("visible");
+          }, 5500);
+        }
+
+        if (notifBanner) {
+          notifBanner.addEventListener("click", function () {
+            notifBanner.classList.remove("visible");
+            if (bannerItem) {
+              setStoredInt(NOTIF_LAST_READ_KEY, Math.max(getStoredInt(NOTIF_LAST_READ_KEY), Number(bannerItem.id) || 0));
+              syncBellBadge();
+              openFilmOrUrl(bannerItem.film_id, bannerItem.url);
+            }
+          });
+        }
+
+        function renderNotifSheet() {
+          if (!notifSheetBody) return;
+          notifSheetBody.innerHTML = "";
+
+          if (isNativeAndroid && capPlugins.LocalNotifications) {
+            const permRow = document.createElement("div");
+            permRow.className = "notif-perm-row";
+            const permTxt = document.createElement("span");
+            permTxt.textContent = "Уведомления на телефоне";
+            const permBtn = document.createElement("button");
+            permBtn.type = "button";
+            permBtn.className = "notif-perm-btn";
+            permBtn.textContent = "Включить";
+            permBtn.addEventListener("click", function () {
+              triggerHaptic();
+              requestAndroidNotifications(true);
+            });
+            permRow.appendChild(permTxt);
+            permRow.appendChild(permBtn);
+            try {
+              capPlugins.LocalNotifications.checkPermissions().then(function (res) {
+                if (res && res.display === "granted") {
+                  permRow.remove();
+                } else {
+                  notifSheetBody.prepend(permRow);
+                }
+              }).catch(function () {});
+            } catch (e) {}
+          }
+
+          if (!notifItems.length) {
+            const empty = document.createElement("div");
+            empty.className = "notif-empty";
+            empty.textContent = "Пока уведомлений нет. Здесь будут появляться новые фильмы, серии и объявления от Kino+.";
+            notifSheetBody.appendChild(empty);
+            return;
+          }
+
+          const lastRead = getStoredInt(NOTIF_LAST_READ_KEY);
+          const list = document.createElement("div");
+          list.className = "notif-list";
+          notifItems.forEach(function (item) {
+            const card = document.createElement("button");
+            card.type = "button";
+            card.className = "notif-card" + (Number(item.id) > lastRead ? " is-unread" : "");
+
+            const titleEl = document.createElement("div");
+            titleEl.className = "notif-card-title";
+            titleEl.textContent = String(item.title || "Kino+");
+            card.appendChild(titleEl);
+
+            if (item.body) {
+              const bodyEl = document.createElement("div");
+              bodyEl.className = "notif-card-body";
+              bodyEl.textContent = String(item.body);
+              card.appendChild(bodyEl);
+            }
+
+            const metaEl = document.createElement("div");
+            metaEl.className = "notif-card-meta";
+            const tsLabel = formatNotifTime(item.created_at);
+            metaEl.textContent = tsLabel + (item.film_id || item.url ? " • Нажмите, чтобы открыть" : "");
+            card.appendChild(metaEl);
+
+            card.addEventListener("click", function () {
+              triggerHaptic();
+              openFilmOrUrl(item.film_id, item.url);
+            });
+            list.appendChild(card);
+          });
+          notifSheetBody.appendChild(list);
+        }
+
+        function openNotifSheet() {
+          if (!notifSheetBackdrop) return;
+          triggerHaptic();
+          renderNotifSheet();
+          notifSheetBackdrop.classList.add("visible");
+          const maxId = notifItems.reduce(function (m, it) { return Math.max(m, Number(it.id) || 0); }, 0);
+          if (maxId > 0) {
+            setStoredInt(NOTIF_LAST_READ_KEY, Math.max(getStoredInt(NOTIF_LAST_READ_KEY), maxId));
+            syncBellBadge();
+          }
+        }
+
+        function closeNotifSheet() {
+          if (notifSheetBackdrop) notifSheetBackdrop.classList.remove("visible");
+        }
+
+        if (notifBellBtn) notifBellBtn.addEventListener("click", openNotifSheet);
+        if (closeNotifSheetBtn) closeNotifSheetBtn.addEventListener("click", closeNotifSheet);
+
+        async function scheduleAndroidLocalNotif(item) {
+          const ln = capPlugins.LocalNotifications;
+          if (!isNativeAndroid || !ln || typeof ln.schedule !== "function") return;
+          try {
+            const perm = await ln.checkPermissions();
+            if (!perm || perm.display !== "granted") return;
+            await ln.schedule({
+              notifications: [
+                {
+                  id: Math.max(1, Number(item.id) % 2147483000),
+                  title: String(item.title || "Kino+"),
+                  body: String(item.body || ""),
+                  channelId: "kinoplus_default",
+                  extra: {
+                    film_id: String(item.film_id || ""),
+                    url: String(item.url || ""),
+                  },
+                },
+              ],
+            });
+          } catch (e) {}
+        }
+
+        async function registerPushToken(token) {
+          if (!token || typeof token !== "string") return;
+          try {
+            await fetch("/api/notifications/register", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                token: token,
+                platform: "android",
+                app_version: "1.1.0",
+              }),
+            });
+          } catch (e) {}
+        }
+
+        async function requestAndroidNotifications(showFeedback) {
+          if (!isNativeAndroid) return;
+          try {
+            const ln = capPlugins.LocalNotifications;
+            if (ln && typeof ln.requestPermissions === "function") {
+              const res = await ln.requestPermissions();
+              if (showFeedback) {
+                showToast(res && res.display === "granted" ? "Уведомления включены" : "Разрешение не выдано");
+              }
+              if (res && res.display === "granted") {
+                renderNotifSheet();
+              }
+            }
+          } catch (e) {}
+
+          try {
+            const pn = capPlugins.PushNotifications;
+            if (pn && typeof pn.requestPermissions === "function") {
+              const pres = await pn.requestPermissions();
+              if (pres && pres.receive === "granted" && typeof pn.register === "function") {
+                await pn.register().catch(function () {});
+              }
+            }
+          } catch (e) {}
+        }
+
+        if (isNativeAndroid) {
+          try {
+            const ln = capPlugins.LocalNotifications;
+            if (ln && typeof ln.addListener === "function") {
+              ln.addListener("localNotificationActionPerformed", function (ev) {
+                const extra = ev && ev.notification && ev.notification.extra;
+                if (extra) openFilmOrUrl(extra.film_id, extra.url);
+              });
+            }
+          } catch (e) {}
+
+          try {
+            const pn = capPlugins.PushNotifications;
+            if (pn && typeof pn.addListener === "function") {
+              pn.addListener("registration", function (tok) {
+                if (tok && tok.value) registerPushToken(tok.value);
+              });
+              pn.addListener("registrationError", function () {});
+              pn.addListener("pushNotificationReceived", function (notif) {
+                const data = (notif && notif.data) || {};
+                showInAppBanner({
+                  id: Number(data.id) || 0,
+                  title: (notif && notif.title) || "Kino+",
+                  body: (notif && notif.body) || "",
+                  film_id: data.film_id || "",
+                  url: data.url || "",
+                });
+              });
+              pn.addListener("pushNotificationActionPerformed", function (ev) {
+                const data = ev && ev.notification && ev.notification.data;
+                if (data) openFilmOrUrl(data.film_id, data.url);
+              });
+            }
+          } catch (e) {}
+
+          // Ask notification permission once shortly after first load
+          setTimeout(function () { requestAndroidNotifications(false); }, 1800);
+
+          // Hardware / gesture Back button handling
+          try {
+            const capApp = capPlugins.App;
+            if (capApp && typeof capApp.addListener === "function") {
+              capApp.addListener("backButton", function () {
+                if (notifSheetBackdrop && notifSheetBackdrop.classList.contains("visible")) {
+                  closeNotifSheet();
+                  return;
+                }
+                if (authSheetBackdrop && authSheetBackdrop.classList.contains("visible")) {
+                  closeAuthSheet();
+                  return;
+                }
+                if (isPlayerFullscreenActive()) {
+                  exitPlayerFullscreen();
+                  return;
+                }
+                const dv = document.getElementById("detailView");
+                if (dv && dv.classList.contains("active")) {
+                  closeDetail();
+                  return;
+                }
+                const now = Date.now();
+                if (now - lastBackPressTs < 2000) {
+                  if (typeof capApp.exitApp === "function") capApp.exitApp();
+                } else {
+                  lastBackPressTs = now;
+                  showToast("Нажмите «Назад» ещё раз для выхода");
+                }
+              });
+
+              capApp.addListener("appUrlOpen", function (ev) {
+                const urlStr = ev && ev.url;
+                if (!urlStr) return;
+                openFilmOrUrl("", urlStr);
+              });
+
+              capApp.addListener("appStateChange", function (ev) {
+                if (ev && ev.isActive) {
+                  pollNotifications(false);
+                }
+              });
+            }
+          } catch (e) {}
+        }
+
+        async function pollNotifications(isFirstRun) {
+          try {
+            const resp = await fetch("/api/notifications/latest?since_id=0", { cache: "no-store" });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            if (!data || !Array.isArray(data.items)) return;
+            notifItems = data.items;
+            const lastAlert = getStoredInt(NOTIF_LAST_ALERT_KEY);
+            const newestId = notifItems.reduce(function (m, it) { return Math.max(m, Number(it.id) || 0); }, 0);
+
+            if (isFirstRun && lastAlert === 0) {
+              // Seed baseline on very first visit so old broadcasts don't spam as popups
+              setStoredInt(NOTIF_LAST_ALERT_KEY, newestId);
+            } else if (newestId > lastAlert) {
+              const fresh = notifItems
+                .filter(function (it) { return Number(it.id) > lastAlert; })
+                .sort(function (a, b) { return Number(a.id) - Number(b.id); });
+              setStoredInt(NOTIF_LAST_ALERT_KEY, newestId);
+              const latestFresh = fresh[fresh.length - 1];
+              if (latestFresh) {
+                showInAppBanner(latestFresh);
+                scheduleAndroidLocalNotif(latestFresh);
+              }
+            }
+            syncBellBadge();
+            if (notifSheetBackdrop && notifSheetBackdrop.classList.contains("visible")) {
+              renderNotifSheet();
+            }
+          } catch (e) {}
+        }
+
+        setTimeout(function () { pollNotifications(true); }, 1200);
+        setInterval(function () {
+          if (document.visibilityState === "visible") {
+            pollNotifications(false);
+          }
+        }, 60000);
+      })();
     })();
   </script>
 </body>

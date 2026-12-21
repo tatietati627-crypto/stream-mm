@@ -1,6 +1,6 @@
 {
   "name": "kinoplus-android",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "private": true,
   "description": "Kino+ Android Capacitor wrapper loading https://ikino.plus",
   "scripts": {
@@ -9,7 +9,13 @@
   },
   "dependencies": {
     "@capacitor/app": "^6.0.2",
-    "@capacitor/core": "^6.2.0"
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/haptics": "^6.0.2",
+    "@capacitor/local-notifications": "^6.1.2",
+    "@capacitor/push-notifications": "^6.0.3",
+    "@capacitor/screen-orientation": "^6.0.3",
+    "@capacitor/splash-screen": "^6.0.3",
+    "@capacitor/status-bar": "^6.0.2"
   },
   "devDependencies": {
     "@capacitor/android": "^6.2.0",

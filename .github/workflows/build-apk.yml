@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version_name:
-        description: "Версия приложения (например 1.0.0)"
+        description: "Версия приложения (например 1.1.0)"
         required: false
-        default: "1.0.0"
+        default: "1.1.0"
       icon_theme:
         description: "Иконка приложения"
         type: choice
@@ -89,9 +89,20 @@ jobs:
           THEME="${{ github.event.inputs.icon_theme || 'dark' }}"
           python3 scripts/prepare-android-resources.py --theme "$THEME"
 
-      - name: Tune AndroidManifest and version
+      - name: Configure optional Firebase Push (google-services.json)
         env:
-          VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
+          GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_JSON_B64 }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_B64" ]; then
+            echo "Detected GOOGLE_SERVICES_JSON_B64 secret — enabling FCM push notifications."
+            echo "$GOOGLE_SERVICES_B64" | base64 -d > android/app/google-services.json
+          else
+            echo "No GOOGLE_SERVICES_JSON_B64 secret found — building with built-in app notifications."
+          fi
+
+      - name: Tune AndroidManifest, MainActivity native bridge, and version
+        env:
+          VERSION_NAME: ${{ github.event.inputs.version_name || '1.1.0' }}
           VERSION_CODE: ${{ github.run_number }}
         run: |
           python3 - <<'PY'
@@ -100,6 +111,19 @@ jobs:
 
           manifest = Path("android/app/src/main/AndroidManifest.xml")
           text = manifest.read_text(encoding="utf-8")
+
+          # Add required permissions safely (idempotent)
+          permissions = [
+              'android.permission.POST_NOTIFICATIONS',
+              'android.permission.WAKE_LOCK',
+              'android.permission.VIBRATE',
+              'android.permission.RECEIVE_BOOT_COMPLETED',
+          ]
+          for perm in permissions:
+              tag = f'<uses-permission android:name="{perm}" />'
+              if perm not in text:
+                  text = text.replace('<application', f'    {tag}\n\n    <application', 1)
+
           if 'android:supportsPictureInPicture=' not in text:
               text = text.replace(
                   'android:launchMode="singleTask"',
@@ -108,9 +132,197 @@ jobs:
           if 'android:hardwareAccelerated=' not in text:
               text = text.replace(
                   '<application',
-                  '<application\n        android:hardwareAccelerated="true"\n        android:usesCleartextTraffic="false"'
+                  '<application\n        android:hardwareAccelerated="true"\n        android:usesCleartextTraffic="false"',
+                  1
               )
+
+          # Add App Link intent-filter for https://ikino.plus links
+          if 'android:host="ikino.plus"' not in text:
+              applink_filter = (
+                  '\n            <intent-filter android:autoVerify="true">\n'
+                  '                <action android:name="android.intent.action.VIEW" />\n'
+                  '                <category android:name="android.intent.category.DEFAULT" />\n'
+                  '                <category android:name="android.intent.category.BROWSABLE" />\n'
+                  '                <data android:scheme="https" android:host="ikino.plus" />\n'
+                  '            </intent-filter>'
+              )
+              text = text.replace('</activity>', applink_filter + '\n        </activity>', 1)
+
+          # Add default notification icon & accent color metadata
+          if 'com.google.firebase.messaging.default_notification_color' not in text:
+              notif_meta = (
+                  '\n        <meta-data\n'
+                  '            android:name="com.google.firebase.messaging.default_notification_icon"\n'
+                  '            android:resource="@drawable/ic_stat_kino" />\n'
+                  '        <meta-data\n'
+                  '            android:name="com.google.firebase.messaging.default_notification_color"\n'
+                  '            android:resource="@color/ic_launcher_background" />\n'
+                  '        <meta-data\n'
+                  '            android:name="com.google.firebase.messaging.default_notification_channel_id"\n'
+                  '            android:value="kinoplus_default" />\n'
+              )
+              text = text.replace('</application>', notif_meta + '    </application>', 1)
+
           manifest.write_text(text, encoding="utf-8")
+
+          # Write MainActivity.java with native Kino+ helpers:
+          # - Keep screen awake during playback (FLAG_KEEP_SCREEN_ON)
+          # - Immersive system bars hide/show in fullscreen
+          # - Screen orientation lock/unlock
+          # - Picture-in-Picture on leaving app while playing
+          # - Haptic feedback & notification channel setup
+          main_activity_matches = list(Path("android/app/src/main/java").rglob("MainActivity.java"))
+          if main_activity_matches:
+              ma_path = main_activity_matches[0]
+              old_ma = ma_path.read_text(encoding="utf-8")
+              pkg_match = re.search(r'^package\s+([^;]+);', old_ma, re.MULTILINE)
+              pkg_name = pkg_match.group(1) if pkg_match else "plus.ikino.app"
+              ma_code = f"""package {pkg_name};
+
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PictureInPictureParams;
+          import android.content.pm.ActivityInfo;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.util.Rational;
+          import android.view.HapticFeedbackConstants;
+          import android.view.WindowManager;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebView;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {{
+              private volatile boolean kinoVideoPlaying = false;
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {{
+                  super.onCreate(savedInstanceState);
+                  createDefaultNotificationChannel();
+                  if (this.bridge != null && this.bridge.getWebView() != null) {{
+                      WebView webView = this.bridge.getWebView();
+                      webView.addJavascriptInterface(new KinoNativeBridge(), "KinoNative");
+                  }}
+              }}
+
+              private void createDefaultNotificationChannel() {{
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                      NotificationChannel channel = new NotificationChannel(
+                          "kinoplus_default",
+                          "Kino+ Уведомления",
+                          NotificationManager.IMPORTANCE_HIGH
+                      );
+                      channel.setDescription("Новые фильмы, серии и важные объявления Kino+");
+                      channel.enableVibration(true);
+                      NotificationManager manager = getSystemService(NotificationManager.class);
+                      if (manager != null) {{
+                          manager.createNotificationChannel(channel);
+                      }}
+                  }}
+              }}
+
+              private void enterKinoPiP() {{
+                  if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                      try {{
+                          PictureInPictureParams params = new PictureInPictureParams.Builder()
+                              .setAspectRatio(new Rational(16, 9))
+                              .build();
+                          enterPictureInPictureMode(params);
+                      }} catch (Exception ignored) {{}}
+                  }}
+              }}
+
+              @Override
+              protected void onUserLeaveHint() {{
+                  super.onUserLeaveHint();
+                  if (kinoVideoPlaying) {{
+                      enterKinoPiP();
+                  }}
+              }}
+
+              private class KinoNativeBridge {{
+                  @JavascriptInterface
+                  public boolean isAvailable() {{
+                      return true;
+                  }}
+
+                  @JavascriptInterface
+                  public void setVideoPlaying(boolean playing) {{
+                      kinoVideoPlaying = playing;
+                      runOnUiThread(() -> {{
+                          if (playing) {{
+                              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                          }} else {{
+                              getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                          }}
+                      }});
+                  }}
+
+                  @JavascriptInterface
+                  public void setKeepScreenOn(boolean keepOn) {{
+                      runOnUiThread(() -> {{
+                          if (keepOn) {{
+                              getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                          }} else {{
+                              getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                          }}
+                      }});
+                  }}
+
+                  @JavascriptInterface
+                  public void setImmersive(boolean immersive) {{
+                      runOnUiThread(() -> {{
+                          WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(
+                              getWindow(),
+                              getWindow().getDecorView()
+                          );
+                          if (controller == null) return;
+                          controller.setSystemBarsBehavior(
+                              WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                          );
+                          if (immersive) {{
+                              controller.hide(WindowInsetsCompat.Type.systemBars());
+                          }} else {{
+                              controller.show(WindowInsetsCompat.Type.systemBars());
+                          }}
+                      }});
+                  }}
+
+                  @JavascriptInterface
+                  public void lockOrientation(String mode) {{
+                      runOnUiThread(() -> {{
+                          if ("landscape".equals(mode)) {{
+                              setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                          }} else if ("portrait".equals(mode)) {{
+                              setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+                          }} else {{
+                              setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                          }}
+                      }});
+                  }}
+
+                  @JavascriptInterface
+                  public void enterPiP() {{
+                      runOnUiThread(MainActivity.this::enterKinoPiP);
+                  }}
+
+                  @JavascriptInterface
+                  public void haptic() {{
+                      runOnUiThread(() -> {{
+                          try {{
+                              getWindow().getDecorView().performHapticFeedback(
+                                  HapticFeedbackConstants.VIRTUAL_KEY
+                              );
+                          }} catch (Exception ignored) {{}}
+                      }});
+                  }}
+              }}
+          }}
+          """
+              ma_path.write_text(ma_code, encoding="utf-8")
 
           gradle = Path("android/app/build.gradle")
           gtext = gradle.read_text(encoding="utf-8")
@@ -162,8 +374,8 @@ jobs:
       - name: Publish GitHub Release with Kino+.apk
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ github.event.inputs.version_name || '1.0.0' }}-${{ github.run_number }}
-          name: Kino+ v${{ github.event.inputs.version_name || '1.0.0' }} (${{ steps.build.outputs.build_type }})
+          tag_name: v${{ github.event.inputs.version_name || '1.1.0' }}-${{ github.run_number }}
+          name: Kino+ v${{ github.event.inputs.version_name || '1.1.0' }} (${{ steps.build.outputs.build_type }})
           body: |
             Android APK для **https://ikino.plus** (`plus.ikino.app`).
             - Иконка: `${{ github.event.inputs.icon_theme || 'dark' }}`

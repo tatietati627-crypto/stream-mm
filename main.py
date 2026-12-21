@@ -134,9 +134,17 @@ TURNSTILE_SITE_KEY = os.getenv("TURNSTILE_SITE_KEY", "").strip()
 TURNSTILE_SECRET_KEY = os.getenv("TURNSTILE_SECRET_KEY", "").strip()
 TURNSTILE_ENABLED = bool(TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY)
 SUPPORT_USERNAME = os.getenv("SUPPORT_USERNAME", "").strip().lstrip("@")
+FCM_PROJECT_ID = os.getenv("FCM_PROJECT_ID", "").strip()
+FCM_SERVICE_ACCOUNT_PATH = os.getenv("FCM_SERVICE_ACCOUNT_PATH", "").strip()
+FCM_SERVICE_ACCOUNT_JSON = os.getenv("FCM_SERVICE_ACCOUNT_JSON", "").strip()
+NOTIFICATIONS_FILE = "notifications.json"
+PUSH_TOKENS_FILE = "push_tokens.json"
+BOT_USERS_FILE = "bot_users.json"
 VERIFY_COOKIE_NAME = "kinoplus_verified"
 VERIFY_COOKIE_TTL_DAYS = 30
 _FEEDBACK_RATE_LOG: dict[str, list[float]] = {}
+_PUSH_REG_RATE_LOG: dict[str, list[float]] = {}
+_PENDING_BROADCASTS: dict[str, dict[str, Any]] = {}
 _VERIFY_SIGNING_SECRET: bytes = (
     hashlib.sha256(
         f"kinoplus-verify:{AUTH_CODE_SECRET or ((BOT_TOKEN or '') + ':' + (API_HASH or ''))}".encode("utf-8")
@@ -3688,6 +3696,359 @@ def save_verified_users() -> None:
 VERIFIED_USERS: dict[int, str] = load_verified_users()
 
 
+def _load_int_dict(path: str) -> dict[int, str]:
+    result: dict[int, str] = {}
+    try:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if str(k).lstrip("-").isdigit():
+                        result[int(k)] = str(v)
+    except Exception as e:
+        logger.warning(f"Failed to load {path}: {e}")
+    return result
+
+
+def _save_json_atomic(path: str, data: Any) -> None:
+    try:
+        tmp_path = f"{path}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, path)
+    except Exception as e:
+        logger.warning(f"Failed to save {path}: {e}")
+
+
+BOT_USERS: dict[int, str] = _load_int_dict(BOT_USERS_FILE)
+for _v_uid, _v_ts in VERIFIED_USERS.items():
+    BOT_USERS.setdefault(int(_v_uid), str(_v_ts))
+
+
+def _record_bot_user(uid: int | None) -> None:
+    if not uid:
+        return
+    try:
+        u = int(uid)
+    except (TypeError, ValueError):
+        return
+    if u <= 0:
+        return
+    if u not in BOT_USERS:
+        BOT_USERS[u] = _utc_now_iso()
+        _save_json_atomic(BOT_USERS_FILE, {str(k): v for k, v in sorted(BOT_USERS.items())})
+
+
+def _load_notifications() -> list[dict[str, Any]]:
+    try:
+        if os.path.exists(NOTIFICATIONS_FILE):
+            with open(NOTIFICATIONS_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, list):
+                return [item for item in raw if isinstance(item, dict) and item.get("id")]
+    except Exception as e:
+        logger.warning(f"Failed to load {NOTIFICATIONS_FILE}: {e}")
+    return []
+
+
+def _load_push_tokens() -> dict[str, dict[str, Any]]:
+    try:
+        if os.path.exists(PUSH_TOKENS_FILE):
+            with open(PUSH_TOKENS_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                return {str(k): v for k, v in raw.items() if isinstance(v, dict)}
+    except Exception as e:
+        logger.warning(f"Failed to load {PUSH_TOKENS_FILE}: {e}")
+    return {}
+
+
+NOTIFICATIONS: list[dict[str, Any]] = _load_notifications()
+PUSH_TOKENS: dict[str, dict[str, Any]] = _load_push_tokens()
+
+
+def _sanitize_notification_url(raw_url: str) -> str:
+    val = (raw_url or "").strip()
+    if not val:
+        return ""
+    if val.startswith("/") and not val.startswith("//"):
+        return val[:300]
+    try:
+        parsed = urlparse(val)
+        if parsed.scheme in ("http", "https") and parsed.netloc:
+            return val[:500]
+    except Exception:
+        pass
+    return ""
+
+
+def _next_notification_id() -> int:
+    max_id = 0
+    for item in NOTIFICATIONS:
+        try:
+            nid = int(item.get("id") or 0)
+            if nid > max_id:
+                max_id = nid
+        except (TypeError, ValueError):
+            continue
+    return max_id + 1
+
+
+def _public_notification_dict(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": int(item.get("id") or 0),
+        "title": str(item.get("title") or "")[:120],
+        "body": str(item.get("body") or "")[:500],
+        "url": _sanitize_notification_url(str(item.get("url") or "")),
+        "film_id": str(item.get("film_id") or "")[:40],
+        "image_url": _sanitize_notification_url(str(item.get("image_url") or "")),
+        "created_at": str(item.get("created_at") or ""),
+    }
+
+
+def _create_app_notification(
+    title: str,
+    body: str,
+    *,
+    url: str = "",
+    film_id: str = "",
+    image_url: str = "",
+    audience: str = "all",
+) -> dict[str, Any]:
+    clean_url = _sanitize_notification_url(url)
+    clean_film_id = re.sub(r"[^A-Za-z0-9_-]", "", str(film_id or ""))[:40]
+    if clean_film_id and not clean_url:
+        clean_url = f"/film/{clean_film_id}"
+    entry: dict[str, Any] = {
+        "id": _next_notification_id(),
+        "title": (title or "Kino+").strip()[:120],
+        "body": (body or "").strip()[:500],
+        "url": clean_url,
+        "film_id": clean_film_id,
+        "image_url": _sanitize_notification_url(image_url),
+        "audience": audience if audience in ("all", "app") else "all",
+        "created_at": _utc_now_iso(),
+    }
+    NOTIFICATIONS.append(entry)
+    if len(NOTIFICATIONS) > 100:
+        del NOTIFICATIONS[:-100]
+    _save_json_atomic(NOTIFICATIONS_FILE, NOTIFICATIONS)
+    return entry
+
+
+def _get_fcm_access_token_sync() -> tuple[str | None, str]:
+    """Obtain an OAuth2 access token for FCM HTTP v1 if google-auth and credentials are configured."""
+    sa_info: dict[str, Any] | None = None
+    try:
+        if FCM_SERVICE_ACCOUNT_JSON:
+            parsed = json.loads(FCM_SERVICE_ACCOUNT_JSON)
+            if isinstance(parsed, dict):
+                sa_info = parsed
+        elif FCM_SERVICE_ACCOUNT_PATH and os.path.isfile(FCM_SERVICE_ACCOUNT_PATH):
+            with open(FCM_SERVICE_ACCOUNT_PATH, "r", encoding="utf-8") as f:
+                parsed = json.load(f)
+            if isinstance(parsed, dict):
+                sa_info = parsed
+    except Exception as e:
+        logger.warning(f"Failed to load FCM service account: {e}")
+        return None, ""
+    if not sa_info:
+        return None, ""
+    project_id = FCM_PROJECT_ID or str(sa_info.get("project_id") or "").strip()
+    if not project_id:
+        return None, ""
+    try:
+        from google.oauth2 import service_account  # type: ignore
+        from google.auth.transport.requests import Request as GoogleAuthRequest  # type: ignore
+
+        creds = service_account.Credentials.from_service_account_info(
+            sa_info,
+            scopes=["https://www.googleapis.com/auth/firebase.messaging"],
+        )
+        creds.refresh(GoogleAuthRequest())
+        return str(creds.token), project_id
+    except ImportError:
+        logger.info("FCM credentials set, but google-auth is not installed (skipping FCM push).")
+        return None, ""
+    except Exception as e:
+        logger.warning(f"Failed to refresh FCM token: {e}")
+        return None, ""
+
+
+async def _send_fcm_push_broadcast(entry: dict[str, Any]) -> tuple[int, int]:
+    """Send FCM HTTP v1 push notifications to registered Android tokens if configured."""
+    android_tokens = [
+        tok for tok, meta in list(PUSH_TOKENS.items())
+        if isinstance(meta, dict) and meta.get("platform") == "android"
+    ]
+    if not android_tokens:
+        return 0, 0
+    if not (FCM_SERVICE_ACCOUNT_JSON or FCM_SERVICE_ACCOUNT_PATH):
+        return 0, 0
+
+    access_token, project_id = await asyncio.to_thread(_get_fcm_access_token_sync)
+    if not access_token or not project_id:
+        return 0, 0
+
+    endpoint = f"https://fcm.googleapis.com/v1/projects/{project_id}/messages:send"
+    headers = {
+        "Authorization": f"Bearer {access_token}",
+        "Content-Type": "application/json",
+    }
+    sent = 0
+    failed = 0
+    stale_tokens: list[str] = []
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as session:
+        for tok in android_tokens:
+            payload: dict[str, Any] = {
+                "message": {
+                    "token": tok,
+                    "notification": {
+                        "title": entry["title"],
+                        "body": entry["body"],
+                    },
+                    "data": {
+                        "id": str(entry["id"]),
+                        "url": str(entry.get("url") or ""),
+                        "film_id": str(entry.get("film_id") or ""),
+                    },
+                    "android": {
+                        "priority": "HIGH",
+                        "notification": {
+                            "channel_id": "kinoplus_default",
+                            "sound": "default",
+                        },
+                    },
+                }
+            }
+            if entry.get("image_url"):
+                payload["message"]["notification"]["image"] = entry["image_url"]
+            try:
+                async with session.post(endpoint, headers=headers, json=payload) as resp:
+                    if resp.status == 200:
+                        sent += 1
+                    else:
+                        failed += 1
+                        if resp.status in (400, 404, 410):
+                            err_txt = await resp.text()
+                            if "UNREGISTERED" in err_txt or "NOT_FOUND" in err_txt:
+                                stale_tokens.append(tok)
+            except Exception:
+                failed += 1
+
+    if stale_tokens:
+        for tok in stale_tokens:
+            PUSH_TOKENS.pop(tok, None)
+        _save_json_atomic(PUSH_TOKENS_FILE, PUSH_TOKENS)
+
+    return sent, failed
+
+
+def _build_tg_notification_markup(entry: dict[str, Any]):
+    base_url = FQDN.rstrip("/")
+    target_url = entry.get("url") or ""
+    if target_url.startswith("/"):
+        full_url = f"{base_url}{target_url}"
+    elif target_url:
+        full_url = target_url
+    else:
+        full_url = f"{base_url}/app"
+    if BOT_USERNAME and MINIAPP_SHORT_NAME and not entry.get("url"):
+        btn_url = f"https://t.me/{BOT_USERNAME}/{MINIAPP_SHORT_NAME}"
+    else:
+        btn_url = full_url
+    label = "🎬 Смотреть" if entry.get("film_id") else "🍿 Открыть Kino+"
+    return [[Button.url(label, btn_url)]]
+
+
+def _format_tg_notification_html(entry: dict[str, Any]) -> str:
+    title_html = html.escape(str(entry.get("title") or "Kino+"))
+    body_html = html.escape(str(entry.get("body") or ""))
+    if body_html:
+        return f"🔔 <b>{title_html}</b>\n\n{body_html}"
+    return f"🔔 <b>{title_html}</b>"
+
+
+async def _send_telegram_broadcast(entry: dict[str, Any], *, only_admin: bool = False) -> tuple[int, int]:
+    """Send notification via Telegram bot to all known bot users (or only ADMIN_ID for preview)."""
+    text_html = _format_tg_notification_html(entry)
+    buttons = _build_tg_notification_markup(entry)
+    if only_admin:
+        if not ADMIN_ID:
+            return 0, 1
+        try:
+            await bot.send_message(ADMIN_ID, text_html, parse_mode="html", buttons=buttons, link_preview=False)
+            return 1, 0
+        except Exception as e:
+            logger.warning(f"Admin test notification failed: {e}")
+            return 0, 1
+
+    recipients = sorted({int(uid) for uid in list(BOT_USERS.keys()) + list(VERIFIED_USERS.keys()) if int(uid) > 0})
+    if ADMIN_ID and int(ADMIN_ID) not in recipients:
+        recipients.append(int(ADMIN_ID))
+
+    sent = 0
+    failed = 0
+    blocked: list[int] = []
+    for uid in recipients:
+        try:
+            await bot.send_message(uid, text_html, parse_mode="html", buttons=buttons, link_preview=False)
+            sent += 1
+            await asyncio.sleep(0.05)
+        except Exception as e:
+            err_name = type(e).__name__
+            if err_name == "FloodWaitError":
+                wait_s = min(int(getattr(e, "seconds", 3) or 3) + 1, 15)
+                await asyncio.sleep(wait_s)
+                try:
+                    await bot.send_message(uid, text_html, parse_mode="html", buttons=buttons, link_preview=False)
+                    sent += 1
+                    continue
+                except Exception:
+                    failed += 1
+            elif err_name in ("UserIsBlockedError", "InputUserDeactivatedError"):
+                blocked.append(uid)
+                failed += 1
+            else:
+                failed += 1
+
+    if blocked:
+        for uid in blocked:
+            BOT_USERS.pop(uid, None)
+        _save_json_atomic(BOT_USERS_FILE, {str(k): v for k, v in sorted(BOT_USERS.items())})
+
+    return sent, failed
+
+
+def _parse_notify_args(raw_args: str) -> tuple[str, str, str, str]:
+    """Parse 'Заголовок | Текст | film_id_или_ссылка' into (title, body, film_id, url)."""
+    parts = [p.strip() for p in (raw_args or "").split("|")]
+    title = parts[0][:120] if len(parts) >= 1 and parts[0] else ""
+    body = parts[1][:500] if len(parts) >= 2 and parts[1] else ""
+    target = parts[2].strip() if len(parts) >= 3 else ""
+    if title and not body:
+        body = title
+        title = "Kino+"
+    film_id = ""
+    url = ""
+    if target:
+        if re.match(r"^[A-Za-z0-9_-]{1,40}$", target) and not target.startswith(("http:", "https:")):
+            film_id = target
+            url = f"/film/{film_id}"
+        else:
+            url = _sanitize_notification_url(target)
+    return title, body, film_id, url
+
+
+def _cleanup_pending_broadcasts() -> None:
+    now = time.time()
+    stale = [k for k, v in _PENDING_BROADCASTS.items() if now - float(v.get("ts") or 0) > 1800]
+    for k in stale:
+        _PENDING_BROADCASTS.pop(k, None)
+
+
 _TV_UA_TOKENS = (
     "smart-tv",
     "smarttv",
@@ -4803,9 +5164,176 @@ async def handle_callbacks(event):
         await _handle_verifycfg_callback(event, data)
         return
 
+    if data.startswith("ntf:"):
+        if event.sender_id != ADMIN_ID:
+            await event.answer("Доступно только владельцу.", alert=True)
+            return
+        _cleanup_pending_broadcasts()
+        parts = data.split(":", 2)
+        if len(parts) != 3:
+            await event.answer("Некорректное действие.", alert=True)
+            return
+        action, draft_id = parts[1], parts[2]
+        draft = _PENDING_BROADCASTS.get(draft_id)
+        if not draft:
+            await event.answer("Черновик устарел. Создайте новый командой /notify.", alert=True)
+            return
+        if action == "cancel":
+            _PENDING_BROADCASTS.pop(draft_id, None)
+            await event.answer("Отменено")
+            await event.edit("❌ <b>Рассылка отменена.</b>", parse_mode="html")
+            return
+        if action == "test":
+            await event.answer("Отправляю тест…")
+            preview_entry = {
+                "id": 0,
+                "title": draft["title"],
+                "body": draft["body"],
+                "url": draft["url"],
+                "film_id": draft["film_id"],
+                "image_url": draft.get("image_url", ""),
+            }
+            await _send_telegram_broadcast(preview_entry, only_admin=True)
+            return
+        if action in ("all", "app"):
+            _PENDING_BROADCASTS.pop(draft_id, None)
+            await event.answer("Запускаю рассылку…")
+            await event.edit("⏳ <b>Отправляю уведомление…</b>", parse_mode="html")
+            entry = _create_app_notification(
+                draft["title"],
+                draft["body"],
+                url=draft["url"],
+                film_id=draft["film_id"],
+                image_url=draft.get("image_url", ""),
+                audience=action,
+            )
+            tg_sent = tg_failed = 0
+            if action == "all":
+                tg_sent, tg_failed = await _send_telegram_broadcast(entry, only_admin=False)
+            push_sent, push_failed = await _send_fcm_push_broadcast(entry)
+            lines = [
+                f"✅ <b>Уведомление #{entry['id']} отправлено!</b>",
+                "",
+                f"<b>{html.escape(entry['title'])}</b>",
+                html.escape(entry["body"]),
+                "",
+                f"📱 В ленте приложения Android: <b>добавлено</b>",
+            ]
+            if action == "all":
+                lines.append(f"💬 Telegram бот: <b>{tg_sent}</b> доставлено, <code>{tg_failed}</code> ошибок")
+            if push_sent or push_failed:
+                lines.append(f"🔔 FCM Push: <b>{push_sent}</b> доставлено, <code>{push_failed}</code> ошибок")
+            elif FCM_SERVICE_ACCOUNT_JSON or FCM_SERVICE_ACCOUNT_PATH:
+                lines.append("🔔 FCM Push: нет зарегистрированных токенов")
+            else:
+                lines.append("ℹ️ Уведомление придёт всем пользователям APK автоматически (для фонового push при закрытом приложении можно подключить FCM).")
+            await event.edit("\n".join(lines), parse_mode="html")
+            return
+
+@bot.on(events.NewMessage(pattern=r"^/(?:notify|broadcast|push)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_notify_command(event):
+    if not _is_admin_private(event):
+        return
+    raw = (event.raw_text or "").strip()
+    parts = raw.split(maxsplit=1)
+    cmd = parts[0].split("@", 1)[0].lower()
+    args = parts[1].strip() if len(parts) > 1 else ""
+
+    if not args:
+        tg_count = len({int(u) for u in list(BOT_USERS.keys()) + list(VERIFIED_USERS.keys()) if int(u) > 0})
+        tok_count = len(PUSH_TOKENS)
+        recent_lines = []
+        for item in reversed(NOTIFICATIONS[-3:]):
+            recent_lines.append(
+                f"• <code>#{item.get('id')}</code> — <b>{html.escape(str(item.get('title') or '')[:50])}</b>"
+            )
+        recent_block = "\n".join(recent_lines) if recent_lines else "<i>Пока пусто</i>"
+        fcm_state = "подключён" if (FCM_SERVICE_ACCOUNT_JSON or FCM_SERVICE_ACCOUNT_PATH) else "не задан (работают встроенные уведомления APK)"
+        await event.respond(
+            "📣 <b>Рассылка уведомлений Kino+</b>\n\n"
+            f"• Получателей в боте: <b>{tg_count}</b>\n"
+            f"• Устройств Push (FCM): <b>{tok_count}</b> ({fcm_state})\n\n"
+            "<b>Формат:</b>\n"
+            "<code>/notify Заголовок | Текст уведомления</code>\n"
+            "<code>/notify Новая серия! | Вышел 5 эпизод | 123456</code>\n\n"
+            "<i>Третий параметр — ID фильма (например, Кинопоиск ID) или ссылка https://ikino.plus/...</i>\n"
+            "<i>Удалить из ленты приложения:</i> <code>/notify_del ID</code>\n\n"
+            f"<b>Последние уведомления:</b>\n{recent_block}",
+            parse_mode="html",
+        )
+        return
+
+    title, body, film_id, url = _parse_notify_args(args)
+    if not title or not body:
+        await event.respond(
+            "Укажите заголовок и текст через <code>|</code>:\n"
+            "<code>/notify Заголовок | Текст уведомления</code>",
+            parse_mode="html",
+        )
+        return
+
+    _cleanup_pending_broadcasts()
+    draft_id = secrets.token_hex(4)
+    _PENDING_BROADCASTS[draft_id] = {
+        "title": title,
+        "body": body,
+        "film_id": film_id,
+        "url": url,
+        "image_url": "",
+        "ts": time.time(),
+    }
+    tg_count = len({int(u) for u in list(BOT_USERS.keys()) + list(VERIFIED_USERS.keys()) if int(u) > 0})
+    target_line = ""
+    if film_id:
+        target_line = f"\n🔗 Откроет фильм: <code>{html.escape(film_id)}</code>"
+    elif url:
+        target_line = f"\n🔗 Ссылка: <code>{html.escape(url)}</code>"
+
+    default_note = "\n<i>Режим: только в приложение</i>" if cmd == "/push" else f"\n👥 Получателей в Telegram: <b>{tg_count}</b>"
+    btns = [
+        [Button.inline("📱 Только в APK", f"ntf:app:{draft_id}".encode("utf-8"))],
+        [
+            Button.inline("🧪 Тест мне", f"ntf:test:{draft_id}".encode("utf-8")),
+            Button.inline("❌ Отмена", f"ntf:cancel:{draft_id}".encode("utf-8")),
+        ],
+    ]
+    if cmd != "/push":
+        btns.insert(0, [Button.inline("📣 Отправить всем (Telegram + APK)", f"ntf:all:{draft_id}".encode("utf-8"))])
+
+    await event.respond(
+        "📝 <b>Предпросмотр уведомления</b>\n\n"
+        f"🔔 <b>{html.escape(title)}</b>\n"
+        f"{html.escape(body)}"
+        f"{target_line}"
+        f"{default_note}",
+        parse_mode="html",
+        buttons=btns,
+    )
+
+
+@bot.on(events.NewMessage(pattern=r"^/notify_del(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_notify_del_command(event):
+    if not _is_admin_private(event):
+        return
+    parts = (event.raw_text or "").strip().split(maxsplit=1)
+    if len(parts) < 2 or not parts[1].strip().lstrip("#").isdigit():
+        await event.respond("Использование: <code>/notify_del 12</code>", parse_mode="html")
+        return
+    target_id = int(parts[1].strip().lstrip("#"))
+    before = len(NOTIFICATIONS)
+    NOTIFICATIONS[:] = [item for item in NOTIFICATIONS if int(item.get("id") or 0) != target_id]
+    if len(NOTIFICATIONS) == before:
+        await event.respond(f"Уведомление <code>#{target_id}</code> не найдено.", parse_mode="html")
+        return
+    _save_json_atomic(NOTIFICATIONS_FILE, NOTIFICATIONS)
+    await event.respond(f"🗑 Уведомление <code>#{target_id}</code> удалено из ленты приложения.", parse_mode="html")
+
+
 @bot.on(events.NewMessage(pattern=r"^/start(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_start(event):
     """Welcome handler + anti-bot verification + deep-link video delivery."""
+    if event.is_private:
+        _record_bot_user(event.sender_id)
     raw = (event.raw_text or "").strip()
     parts = raw.split(maxsplit=1)
     payload = parts[1].strip() if len(parts) > 1 else ""
@@ -9752,6 +10280,10 @@ async def handle_media(event):
     # Link previews (MessageMediaWebPage) are attached to plain text URLs and are NOT uploadable files
     has_real_media = bool(message.media) and type(message.media).__name__ != "MessageMediaWebPage"
 
+    # Track private Telegram user for bot broadcasts
+    if event.is_private:
+        _record_bot_user(event.sender_id)
+
     # Gate private DM interactions behind anti-bot check if unverified
     if event.is_private and not _is_user_verified(event.sender_id):
         pending_q = (message.raw_text or "").strip() if not has_real_media else ""
@@ -11868,6 +12400,67 @@ async def handle_tg_avatar(request):
     return web.Response(status=404)
 
 
+def _check_push_reg_rate_limit(ip: str) -> bool:
+    now = time.time()
+    recent = [ts for ts in _PUSH_REG_RATE_LOG.get(ip, []) if now - ts < 3600.0]
+    if len(recent) >= 30:
+        _PUSH_REG_RATE_LOG[ip] = recent
+        return False
+    recent.append(now)
+    _PUSH_REG_RATE_LOG[ip] = recent
+    return True
+
+
+async def handle_notifications_latest(request):
+    since_raw = (request.query.get("since_id") or "0").strip()
+    try:
+        since_id = max(0, int(since_raw))
+    except ValueError:
+        since_id = 0
+    items = [
+        _public_notification_dict(item)
+        for item in NOTIFICATIONS
+        if int(item.get("id") or 0) > since_id
+    ]
+    items.sort(key=lambda x: x["id"], reverse=True)
+    latest_id = max((int(i.get("id") or 0) for i in NOTIFICATIONS), default=0)
+    return _no_store_json(
+        {
+            "ok": True,
+            "latest_id": latest_id,
+            "items": items[:25],
+        }
+    )
+
+
+async def handle_notifications_register(request):
+    ip = _get_request_client_ip(request)
+    if not _check_push_reg_rate_limit(ip):
+        return _no_store_json({"error": "Too many requests"}, 429)
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Invalid JSON"}, 400)
+    token = str(body.get("token") or "").strip()
+    platform = str(body.get("platform") or "android").strip().lower()
+    app_version = str(body.get("app_version") or "").strip()[:32]
+    if len(token) < 20 or len(token) > 4096 or any(ch.isspace() for ch in token):
+        return _no_store_json({"error": "Invalid token"}, 400)
+    if platform not in ("android", "ios", "web"):
+        return _no_store_json({"error": "Invalid platform"}, 400)
+    user, _, _ = await _get_authenticated_user(request)
+    PUSH_TOKENS[token] = {
+        "platform": platform,
+        "app_version": app_version,
+        "user_id": str(user["id"]) if user and user.get("id") else "",
+        "updated_at": _utc_now_iso(),
+    }
+    if len(PUSH_TOKENS) > 5000:
+        oldest_key = min(PUSH_TOKENS.keys(), key=lambda k: str(PUSH_TOKENS[k].get("updated_at") or ""))
+        PUSH_TOKENS.pop(oldest_key, None)
+    _save_json_atomic(PUSH_TOKENS_FILE, PUSH_TOKENS)
+    return _no_store_json({"ok": True})
+
+
 _qr_frame_cache: Optional[bytes] = None
 _QR_FRAME_FALLBACK_URL = "https://i.postimg.cc/c1Kt0xNQ/1CE9BD54-407A-4342-BBA3-57F6BCFDE3F2.png"
 _poster_wall_cache: Optional[bytes] = None
@@ -11952,6 +12545,8 @@ def create_app():
     app.router.add_post("/api/profiles/save", handle_profiles_save)
     app.router.add_post("/api/profiles/delete", handle_profiles_delete)
     app.router.add_get("/api/avatar/tg/{telegram_id}", handle_tg_avatar)
+    app.router.add_get("/api/notifications/latest", handle_notifications_latest)
+    app.router.add_post("/api/notifications/register", handle_notifications_register)
     
     # Stream routes (add_get automatically handles HEAD requests in aiohttp)
     app.router.add_get("/stream/{message_id}", handle_stream)
