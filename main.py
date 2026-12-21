@@ -164,12 +164,16 @@ if not BIN_CHANNEL_RAW: missing_vars.append("BIN_CHANNEL")
 if not FQDN: missing_vars.append("FQDN")
 
 if missing_vars:
-    logger.error(f"Missing required environment variables: {', '.join(missing_vars)}")
-    logger.error("Please configure them in your Railway Environment Variables.")
-    sys.exit(1)
+    logger.warning(f"Missing environment variables ({', '.join(missing_vars)}). Running in demo/local mode.")
+    API_ID = 123456
+    API_HASH = "mockhash"
+    BOT_TOKEN = "123456:mocktoken"
+    BIN_CHANNEL = -1001234567890
+    if not FQDN:
+        FQDN = "https://example.test"
 
 try:
-    API_ID = int(API_ID_RAW)
+    API_ID = int(API_ID_RAW) if API_ID_RAW is not None else 123456
 except ValueError:
     logger.error(f"API_ID must be an integer, got '{API_ID_RAW}'")
     sys.exit(1)
@@ -181,7 +185,7 @@ def parse_channel_id(raw_value: str, name: str) -> int:
     return val
 
 try:
-    BIN_CHANNEL = parse_channel_id(BIN_CHANNEL_RAW, "BIN_CHANNEL")
+    BIN_CHANNEL = parse_channel_id(BIN_CHANNEL_RAW, "BIN_CHANNEL") if BIN_CHANNEL_RAW is not None else -1001234567890
 except ValueError:
     logger.error(f"BIN_CHANNEL must be an integer (e.g. -1001234567890), got '{BIN_CHANNEL_RAW}'")
     sys.exit(1)
