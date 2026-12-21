@@ -1789,6 +1789,35 @@ def _verify_api_bearer(request) -> web.Response | None:
         return web.json_response({"error": "Unauthorized"}, status=401)
     return None
 
+_SEO_SLUG_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _make_seo_slug(
+    title: str,
+    *,
+    year: int | None = None,
+    kp_id: int | None = None,
+    imdb_id: str | None = None,
+    code: str | None = None,
+    bot_id: str = "",
+) -> str:
+    translit = grabber._translit_to_snake(str(title or "")).replace("_", "-")
+    translit = _SEO_SLUG_NON_ALNUM_RE.sub("-", translit).strip("-")
+    base = translit[:56].strip("-") or "film"
+    if year and str(year) not in base:
+        base = f"{base}-{int(year)}"
+    if kp_id:
+        return f"{base}-kp{int(kp_id)}"
+    clean_imdb = parse_imdb_id(imdb_id)
+    if clean_imdb:
+        return f"{base}-{clean_imdb}"
+    clean_code = re.sub(r"[^a-z0-9_-]", "", str(code or "").lower())
+    if clean_code:
+        return f"{base}-{clean_code}"
+    clean_bot = re.sub(r"[^a-z0-9_-]", "", str(bot_id or "").lower())
+    return f"{base}-{clean_bot}" if clean_bot else base
+
+
 def _split_title_year_for_site(raw_title: str, known_year: int | None = None) -> tuple[str, int | None]:
     base = _series_base_title(str(raw_title or "")).strip()
     if not base:
@@ -2186,6 +2215,14 @@ def _build_site_catalog_items(
                 "discussion": title_disc,
                 "languages": sorted(lang_set, key=lambda l: (0 if l == "ru" else 1)),
                 "has_en": ("en" in lang_set),
+                "seo_slug": _make_seo_slug(
+                    clean_title,
+                    year=year_val,
+                    kp_id=kp_val,
+                    imdb_id=resolved_imdb,
+                    code=first_code,
+                    bot_id=bot_id,
+                ),
                 "updated_at": updated_at,
                 "seasons": seasons_list,
             }
@@ -2341,6 +2378,14 @@ def _build_site_item_from_grabber_record(rec: dict[str, Any], kp_meta=None) -> d
             )
         ),
         "cast": tmdb_fields.get("cast") or omdb_fields.get("cast") or [],
+        "seo_slug": _make_seo_slug(
+            clean_title,
+            year=year_val or tmdb_fields.get("year") or (omdb_meta.year if omdb_meta else None),
+            kp_id=kp_val,
+            imdb_id=resolved_imdb,
+            code=first_tok,
+            bot_id=f"kp_{kp_val}" if kp_val else (resolved_imdb or first_tok or f"title_{_normalize_key(clean_title)}"),
+        ),
         "updated_at": _utc_now_iso(),
         "seasons": seasons_out,
     }
@@ -10886,12 +10931,412 @@ def _verify_telegram_init_data(init_data: str, *, max_age_seconds: int = 7 * 864
 
 
 _MINIAPP_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "miniapp.html")
-_MINIAPP_HTML_CACHE: dict[str, Any] = {"mtime": 0.0, "raw": b"", "gz": b""}
+_MINIAPP_HTML_CACHE: dict[str, Any] = {"mtime": 0.0, "text": "", "raw": b"", "gz": b""}
 _MINIAPP_CATALOG_CACHE: dict[str, Any] = {"key": None, "raw": b"", "gz": b""}
+_SEO_ITEMS_CACHE: dict[str, Any] = {"key": None, "items": []}
+_SEO_HTML_CACHE: dict[tuple[Any, ...], tuple[bytes, bytes]] = {}
+_SITEMAP_CACHE: dict[tuple[Any, ...], bytes] = {}
+_SEO_META_MARKER_RE = re.compile(r"<!--\s*SEO_META_START\s*-->.*?<!--\s*SEO_META_END\s*-->", re.S)
+
+
+def _get_cached_site_items() -> list[dict[str, Any]]:
+    key = (_catalog_version, _title_extras_version, len(CATALOG), len(DISABLED_IDS))
+    if _SEO_ITEMS_CACHE["key"] != key:
+        _SEO_ITEMS_CACHE["items"] = _build_site_catalog_items(include_unbound=True)
+        _SEO_ITEMS_CACHE["key"] = key
+    return _SEO_ITEMS_CACHE["items"]
+
+
+def _request_base_url(request) -> str:
+    if FQDN:
+        return FQDN.rstrip("/")
+    scheme = "https" if _is_https_request(request) else (request.scheme or "https")
+    host = (request.headers.get("X-Forwarded-Host") or request.host or "localhost:8080").split(",")[0].strip()
+    return f"{scheme}://{host}"
+
+
+def _truncate_seo_desc(text: str, limit: int = 158) -> str:
+    clean = re.sub(r"\s+", " ", (text or "").strip())
+    if len(clean) <= limit:
+        return clean
+    cut = clean[: limit - 1].rsplit(" ", 1)[0].rstrip(" ,.;:-")
+    return f"{cut}…" if cut else clean[: limit - 1] + "…"
+
+
+def _resolve_seo_target(request) -> tuple[dict[str, Any] | None, int | None, str]:
+    raw_id = (
+        request.match_info.get("id")
+        or request.query.get("id")
+        or request.query.get("startapp")
+        or ""
+    ).strip()
+    raw_season = (request.match_info.get("season") or request.query.get("season") or "").strip()
+    season_num = int(raw_season) if raw_season.isdigit() and int(raw_season) > 0 else None
+
+    if not raw_id:
+        return None, None, ""
+
+    p_low = raw_id.lower()
+    if p_low.startswith("qr_"):
+        return None, None, ""
+
+    norm_stream = p_low
+    m_v = re.match(r"^v_(bin|forum)_(\d+)$", p_low)
+    if m_v:
+        norm_stream = f"g{m_v.group(2)}" if m_v.group(1) == "forum" else m_v.group(2)
+    else:
+        m_br = re.match(r"^br(\d+)$", p_low)
+        if m_br:
+            norm_stream = m_br.group(1)
+
+    slug_kp_m = re.search(r"-kp(\d+)$", p_low)
+    kp_cand = int(slug_kp_m.group(1)) if slug_kp_m else (
+        int(p_low[2:]) if re.fullmatch(r"kp_?\d+", p_low) else (int(p_low) if p_low.isdigit() else None)
+    )
+    slug_imdb_m = re.search(r"-(tt\d{6,10})$", p_low)
+    imdb_cand = slug_imdb_m.group(1) if slug_imdb_m else p_low.replace("imdb_", "")
+
+    items = _get_cached_site_items()
+    for it in items:
+        if str(it.get("seo_slug") or "").lower() == p_low:
+            return it, season_num, raw_id
+        if str(it.get("bot_id") or "").lower() == p_low:
+            return it, season_num, raw_id
+        if it.get("code") and str(it["code"]).lower() == p_low:
+            return it, season_num, raw_id
+        if kp_cand is not None and it.get("kp_id") and int(it["kp_id"]) == kp_cand:
+            return it, season_num, raw_id
+        if imdb_cand and it.get("imdb_id") and str(it["imdb_id"]).lower() == imdb_cand:
+            return it, season_num, raw_id
+        if it.get("tmdb_id") and (
+            f"tmdb{it['tmdb_id']}" == p_low or f"tmdb_{it['tmdb_id']}" == p_low or str(it["tmdb_id"]) == p_low
+        ):
+            return it, season_num, raw_id
+        for s_obj in it.get("seasons") or []:
+            for ep in s_obj.get("episodes") or []:
+                sid = str(ep.get("stream_id") or "").lower()
+                scode = str(ep.get("code") or "").lower()
+                if (sid and (sid == p_low or sid == norm_stream)) or (scode and scode == p_low):
+                    return it, season_num or int(s_obj.get("season") or 1), raw_id
+                for tr in ep.get("audio_tracks") or []:
+                    tsid = str(tr.get("stream_id") or "").lower()
+                    tcode = str(tr.get("code") or "").lower()
+                    if (tsid and (tsid == p_low or tsid == norm_stream)) or (tcode and tcode == p_low):
+                        return it, season_num or int(s_obj.get("season") or 1), raw_id
+
+    return None, season_num, raw_id
+
+
+def _build_seo_head_and_noscript(
+    request,
+    item: dict[str, Any] | None,
+    season_num: int | None,
+    all_items: list[dict[str, Any]],
+) -> tuple[str, str]:
+    base_url = _request_base_url(request)
+    is_dup_shell = request.path in ("/app", "/miniapp")
+    robots_val = "noindex, follow" if is_dup_shell else "index, follow, max-image-preview:large"
+    default_img = f"{base_url}/pwa-512x512.png"
+
+    if item is not None:
+        title = str(item.get("title") or "Фильм").strip()
+        year = item.get("year")
+        year_part = f" ({year})" if year else ""
+        seasons = item.get("seasons") or []
+        total_eps = sum(len(s.get("episodes") or []) for s in seasons)
+        is_series = (
+            len(seasons) > 1
+            or total_eps > 1
+            or str(item.get("type") or "") in ("Сериал", "Аниме")
+        )
+        slug = str(item.get("seo_slug") or item.get("bot_id") or "")
+        chosen_season_obj = None
+        if season_num is not None and seasons:
+            for s_obj in seasons:
+                if int(s_obj.get("season") or 0) == int(season_num):
+                    chosen_season_obj = s_obj
+                    break
+            if chosen_season_obj is None:
+                season_num = None
+
+        raw_desc = str(item.get("description") or "").strip()
+        genres_list = [str(g) for g in (item.get("genres") or []) if g]
+        genres_txt = ", ".join(genres_list[:4])
+
+        if is_series and season_num is not None and chosen_season_obj is not None:
+            ep_cnt = len(chosen_season_obj.get("episodes") or [])
+            page_title = f"{title} {season_num} сезон смотреть онлайн все серии — Kino+"
+            base_summary = f"Смотреть {title} {season_num} сезон ({ep_cnt} сер.) все серии онлайн в хорошем качестве на Kino+."
+            page_desc = _truncate_seo_desc(f"{base_summary} {raw_desc}" if raw_desc else base_summary)
+            canonical = f"{base_url}/film/{quote(slug, safe='-_.')}/season-{int(season_num)}"
+            og_type = "video.tv_show"
+        elif is_series:
+            page_title = f"{title}{year_part} смотреть онлайн все сезоны и серии — Kino+"
+            base_summary = f"Смотреть {title}{year_part} онлайн все сезоны и серии ({len(seasons)} сез., {total_eps} сер.) в хорошем качестве на Kino+."
+            page_desc = _truncate_seo_desc(f"{base_summary} {raw_desc}" if raw_desc else base_summary)
+            canonical = f"{base_url}/film/{quote(slug, safe='-_.')}"
+            og_type = "video.tv_show"
+        else:
+            page_title = f"{title}{year_part} смотреть онлайн в хорошем качестве — Kino+"
+            base_summary = f"Смотреть {title}{year_part} онлайн бесплатно в хорошем качестве на Kino+."
+            page_desc = _truncate_seo_desc(f"{base_summary} {raw_desc}" if raw_desc else base_summary)
+            canonical = f"{base_url}/film/{quote(slug, safe='-_.')}"
+            og_type = "video.movie"
+
+        og_image = str(item.get("backdrop") or item.get("poster") or default_img)
+        if og_image.startswith("/"):
+            og_image = f"{base_url}{og_image}"
+
+        ld_obj: dict[str, Any] = {
+            "@context": "https://schema.org",
+            "@type": "TVSeries" if is_series else "Movie",
+            "name": f"{title} {season_num} сезон" if (is_series and season_num) else title,
+            "url": canonical,
+            "description": page_desc,
+            "image": og_image,
+            "inLanguage": "ru",
+            "potentialAction": {
+                "@type": "WatchAction",
+                "target": canonical,
+            },
+        }
+        if item.get("original_title"):
+            ld_obj["alternateName"] = str(item["original_title"])
+        if year:
+            ld_obj["datePublished"] = str(year)
+        if genres_list:
+            ld_obj["genre"] = genres_list[:5]
+        if item.get("director"):
+            ld_obj["director"] = {"@type": "Person", "name": str(item["director"])}
+        actors = [str(c.get("name") or "") for c in (item.get("cast") or [])[:8] if c.get("name")]
+        if actors:
+            ld_obj["actor"] = [{"@type": "Person", "name": nm} for nm in actors]
+        if is_series:
+            ld_obj["numberOfSeasons"] = len(seasons)
+            ld_obj["numberOfEpisodes"] = total_eps
+            if chosen_season_obj is not None:
+                s_eps = chosen_season_obj.get("episodes") or []
+                ld_obj["containsSeason"] = {
+                    "@type": "TVSeason",
+                    "seasonNumber": int(chosen_season_obj.get("season") or 1),
+                    "numberOfEpisodes": len(s_eps),
+                    "url": canonical,
+                    "episode": [
+                        {
+                            "@type": "TVEpisode",
+                            "episodeNumber": int(ep.get("number") or 1),
+                            "name": f"{title} {season_num} сезон {int(ep.get('number') or 1)} серия",
+                        }
+                        for ep in s_eps[:50]
+                    ],
+                }
+
+        nos_parts = [
+            f"<noscript><main data-seo-ssr='1'>",
+            f"<h1>{html.escape(title)}{f' — {int(season_num)} сезон все серии' if (is_series and season_num) else ''}</h1>",
+            f"<p>{html.escape(page_desc)}</p>",
+        ]
+        if raw_desc:
+            nos_parts.append(f"<p>{html.escape(raw_desc)}</p>")
+        if genres_txt:
+            nos_parts.append(f"<p>Жанры: {html.escape(genres_txt)}</p>")
+        if actors:
+            nos_parts.append(f"<p>В ролях: {html.escape(', '.join(actors))}</p>")
+        if is_series and seasons:
+            nos_parts.append("<nav aria-label='Сезоны'><ul>")
+            for s_obj in seasons:
+                sn = int(s_obj.get("season") or 1)
+                ep_cnt_s = len(s_obj.get("episodes") or [])
+                s_url = f"/film/{quote(slug, safe='-_.')}/season-{sn}"
+                nos_parts.append(
+                    f"<li><a href='{html.escape(s_url)}'>{html.escape(title)} {sn} сезон смотреть все серии ({ep_cnt_s} сер.)</a></li>"
+                )
+            nos_parts.append("</ul></nav>")
+            target_s = chosen_season_obj or seasons[0]
+            ts_num = int(target_s.get("season") or 1)
+            nos_parts.append("<ul>")
+            for ep in (target_s.get("episodes") or [])[:60]:
+                en = int(ep.get("number") or 1)
+                nos_parts.append(f"<li>{html.escape(title)} {ts_num} сезон {en} серия</li>")
+            nos_parts.append("</ul>")
+        nos_parts.append("<p><a href='/'>Все фильмы и сериалы на Kino+</a></p></main></noscript>")
+        noscript_html = "\n".join(nos_parts)
+    else:
+        page_title = "Kino+ — Смотреть фильмы и сериалы онлайн бесплатно"
+        page_desc = (
+            "Онлайн-кинотеатр Kino+: смотреть фильмы, сериалы, все сезоны и серии, "
+            "мультфильмы и аниме онлайн в хорошем качестве."
+        )
+        canonical = f"{base_url}/"
+        og_type = "website"
+        og_image = default_img
+
+        ld_items = []
+        nos_links = [
+            "<noscript><main data-seo-ssr='1'>",
+            "<h1>Kino+ — Смотреть фильмы и сериалы онлайн бесплатно</h1>",
+            f"<p>{html.escape(page_desc)}</p>",
+            "<ul>",
+        ]
+        for idx, it in enumerate(all_items[:250], start=1):
+            t_it = str(it.get("title") or "").strip()
+            if not t_it:
+                continue
+            slug_it = str(it.get("seo_slug") or it.get("bot_id") or "")
+            url_it = f"{base_url}/film/{quote(slug_it, safe='-_.')}"
+            if idx <= 40:
+                ld_items.append({"@type": "ListItem", "position": idx, "url": url_it, "name": t_it})
+            y_it = f" ({it['year']})" if it.get("year") else ""
+            nos_links.append(f"<li><a href='/film/{html.escape(quote(slug_it, safe='-_.'))}'>{html.escape(t_it)}{html.escape(y_it)} смотреть онлайн</a>")
+            it_seasons = it.get("seasons") or []
+            if len(it_seasons) > 1 or (len(it_seasons) == 1 and len(it_seasons[0].get("episodes") or []) > 1):
+                s_links = " · ".join(
+                    f"<a href='/film/{html.escape(quote(slug_it, safe='-_.'))}/season-{int(so.get('season') or 1)}'>{int(so.get('season') or 1)} сезон</a>"
+                    for so in it_seasons[:15]
+                )
+                if s_links:
+                    nos_links.append(f" ({s_links})")
+            nos_links.append("</li>")
+        nos_links.append("</ul></main></noscript>")
+        noscript_html = "\n".join(nos_links)
+
+        ld_obj = {
+            "@context": "https://schema.org",
+            "@graph": [
+                {
+                    "@type": "WebSite",
+                    "name": "Kino+",
+                    "url": canonical,
+                    "description": page_desc,
+                    "inLanguage": "ru",
+                    "potentialAction": {
+                        "@type": "SearchAction",
+                        "target": f"{base_url}/?q={{search_term_string}}",
+                        "query-input": "required name=search_term_string",
+                    },
+                },
+                {
+                    "@type": "WebApplication",
+                    "name": "Kino+",
+                    "applicationCategory": "EntertainmentApplication",
+                    "operatingSystem": "All",
+                    "url": canonical,
+                    "description": page_desc,
+                },
+                *(
+                    [{"@type": "ItemList", "itemListElement": ld_items}]
+                    if ld_items
+                    else []
+                ),
+            ],
+        }
+
+    ld_json = json.dumps(ld_obj, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
+    e_title = html.escape(page_title, quote=True)
+    e_desc = html.escape(page_desc, quote=True)
+    e_canon = html.escape(canonical, quote=True)
+    e_img = html.escape(og_image, quote=True)
+    e_type = html.escape(og_type, quote=True)
+    e_robots = html.escape(robots_val, quote=True)
+
+    meta_block = "\n".join(
+        [
+            f'  <title>{e_title}</title>',
+            f'  <meta name="description" content="{e_desc}" />',
+            f'  <meta name="robots" content="{e_robots}" />',
+            f'  <link rel="canonical" id="canonicalLink" href="{e_canon}" />',
+            f'  <meta property="og:site_name" content="Kino+" />',
+            f'  <meta property="og:locale" content="ru_RU" />',
+            f'  <meta property="og:type" content="{e_type}" />',
+            f'  <meta property="og:title" content="{e_title}" />',
+            f'  <meta property="og:description" content="{e_desc}" />',
+            f'  <meta property="og:url" content="{e_canon}" />',
+            f'  <meta property="og:image" content="{e_img}" />',
+            f'  <meta name="twitter:card" content="summary_large_image" />',
+            f'  <meta name="twitter:title" content="{e_title}" />',
+            f'  <meta name="twitter:description" content="{e_desc}" />',
+            f'  <meta name="twitter:image" content="{e_img}" />',
+            f'  <script type="application/ld+json">{ld_json}</script>',
+        ]
+    )
+    return meta_block, noscript_html
+
+
+async def handle_robots_txt(request):
+    base_url = _request_base_url(request)
+    body = "\n".join(
+        [
+            "User-agent: *",
+            "Allow: /",
+            "Disallow: /api/",
+            "Disallow: /stream/",
+            "Disallow: /watch/",
+            "Disallow: /app",
+            "Disallow: /miniapp",
+            "",
+            f"Sitemap: {base_url}/sitemap.xml",
+            "",
+        ]
+    )
+    return web.Response(
+        status=200,
+        text=body,
+        content_type="text/plain",
+        charset="utf-8",
+        headers={"Cache-Control": "public, max-age=3600"},
+    )
+
+
+async def handle_sitemap_xml(request):
+    base_url = _request_base_url(request)
+    cache_key = (_catalog_version, _title_extras_version, len(CATALOG), len(DISABLED_IDS), base_url)
+    cached_xml = _SITEMAP_CACHE.get(cache_key)
+    if cached_xml is None:
+        items = _get_cached_site_items()
+        today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        urls_xml: list[str] = [
+            f"<url><loc>{html.escape(base_url + '/', quote=True)}</loc><lastmod>{today_iso}</lastmod><changefreq>daily</changefreq><priority>1.0</priority></url>"
+        ]
+        for it in items:
+            slug = str(it.get("seo_slug") or it.get("bot_id") or "").strip()
+            if not slug:
+                continue
+            lastmod = str(it.get("updated_at") or "")[:10] or today_iso
+            film_loc = f"{base_url}/film/{quote(slug, safe='-_.')}"
+            urls_xml.append(
+                f"<url><loc>{html.escape(film_loc, quote=True)}</loc><lastmod>{html.escape(lastmod, quote=True)}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>"
+            )
+            seasons = it.get("seasons") or []
+            total_eps = sum(len(s.get("episodes") or []) for s in seasons)
+            is_series = len(seasons) > 1 or total_eps > 1 or str(it.get("type") or "") in ("Сериал", "Аниме")
+            if is_series:
+                for s_obj in seasons:
+                    sn = int(s_obj.get("season") or 1)
+                    s_loc = f"{film_loc}/season-{sn}"
+                    urls_xml.append(
+                        f"<url><loc>{html.escape(s_loc, quote=True)}</loc><lastmod>{html.escape(lastmod, quote=True)}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>"
+                    )
+        xml_doc = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+            + "\n".join(urls_xml)
+            + "\n</urlset>\n"
+        ).encode("utf-8")
+        if len(_SITEMAP_CACHE) > 8:
+            _SITEMAP_CACHE.clear()
+        _SITEMAP_CACHE[cache_key] = xml_doc
+        cached_xml = xml_doc
+    return web.Response(
+        status=200,
+        body=cached_xml,
+        content_type="application/xml",
+        charset="utf-8",
+        headers={"Cache-Control": "public, max-age=1800"},
+    )
 
 
 async def handle_miniapp(request):
-    """Serve the Telegram Mini App HTML page (cached + gzipped)."""
+    """Serve the Telegram Mini App / Web Cinema HTML with per-route SSR SEO metadata."""
     try:
         st = os.stat(_MINIAPP_HTML_PATH)
     except FileNotFoundError:
@@ -10902,13 +11347,49 @@ async def handle_miniapp(request):
             raw_bytes = f.read()
         _MINIAPP_HTML_CACHE["mtime"] = st.st_mtime
         _MINIAPP_HTML_CACHE["raw"] = raw_bytes
+        _MINIAPP_HTML_CACHE["text"] = raw_bytes.decode("utf-8", errors="replace")
         _MINIAPP_HTML_CACHE["gz"] = gzip.compress(raw_bytes, compresslevel=5)
+        _SEO_HTML_CACHE.clear()
+
+    html_tpl = _MINIAPP_HTML_CACHE["text"]
+    has_markers = ("<!-- SEO_META_START -->" in html_tpl) and ("<!-- SEO_META_END -->" in html_tpl)
+
+    if has_markers:
+        base_url = _request_base_url(request)
+        target_item, season_num, raw_id = _resolve_seo_target(request)
+        seo_key = (
+            st.st_mtime,
+            _catalog_version,
+            _title_extras_version,
+            base_url,
+            request.path,
+            target_item.get("bot_id") if target_item else "",
+            season_num or 0,
+            raw_id if target_item is None else "",
+        )
+        cached_pair = _SEO_HTML_CACHE.get(seo_key)
+        if cached_pair is None:
+            all_items = _get_cached_site_items()
+            meta_block, noscript_block = _build_seo_head_and_noscript(request, target_item, season_num, all_items)
+            rendered_html = _SEO_META_MARKER_RE.sub(lambda _: meta_block, html_tpl, count=1)
+            if "<!-- SEO_NOSCRIPT_MOUNT -->" in rendered_html:
+                rendered_html = rendered_html.replace("<!-- SEO_NOSCRIPT_MOUNT -->", noscript_block, 1)
+            raw_out = rendered_html.encode("utf-8")
+            gz_out = gzip.compress(raw_out, compresslevel=5)
+            if len(_SEO_HTML_CACHE) > 256:
+                _SEO_HTML_CACHE.clear()
+            _SEO_HTML_CACHE[seo_key] = (raw_out, gz_out)
+        else:
+            raw_out, gz_out = cached_pair
+    else:
+        raw_out = _MINIAPP_HTML_CACHE["raw"]
+        gz_out = _MINIAPP_HTML_CACHE["gz"]
 
     accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
     if "gzip" in accept_enc:
         return web.Response(
             status=200,
-            body=_MINIAPP_HTML_CACHE["gz"],
+            body=gz_out,
             content_type="text/html",
             charset="utf-8",
             headers={
@@ -10919,7 +11400,7 @@ async def handle_miniapp(request):
         )
     return web.Response(
         status=200,
-        body=_MINIAPP_HTML_CACHE["raw"],
+        body=raw_out,
         content_type="text/html",
         charset="utf-8",
         headers={
@@ -12116,9 +12597,12 @@ def create_app():
     app = web.Application(middlewares=[_http_error_safety_middleware])
     app.router.add_get("/", handle_index)
     app.router.add_get("/health", handle_health)
+    app.router.add_get("/robots.txt", handle_robots_txt)
+    app.router.add_get("/sitemap.xml", handle_sitemap_xml)
     app.router.add_get("/app", handle_miniapp)
     app.router.add_get("/miniapp", handle_miniapp)
     app.router.add_get("/film/{id}", handle_miniapp)
+    app.router.add_get(r"/film/{id}/season-{season:\d+}", handle_miniapp)
     app.router.add_get("/watch/{message_id}", handle_watch)
     app.router.add_get("/assets/qr_frame.png", handle_qr_frame_asset)
     app.router.add_get("/assets/poster_wall.jpg", handle_poster_wall_asset)

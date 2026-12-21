@@ -3,8 +3,6 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
-  <title>Kino+ — Кино и сериалы</title>
-  <meta name="description" content="Онлайн-кинотеатр Kino+: фильмы, сериалы, мультфильмы и аниме." />
   <meta name="theme-color" content="#000000" id="themeColorMeta" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -15,10 +13,23 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
   <link rel="shortcut icon" href="/favicon.ico" />
   <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-  <meta property="og:title" content="Kino+ — Кино и сериалы" />
-  <meta property="og:description" content="Онлайн-кинотеатр Kino+: фильмы, сериалы, мультфильмы и аниме." />
-  <meta property="og:image" content="/pwa-512x512.png" />
+  <!-- SEO_META_START -->
+  <title>Kino+ — Смотреть фильмы и сериалы онлайн бесплатно</title>
+  <meta name="description" content="Онлайн-кинотеатр Kino+: смотреть фильмы, сериалы, все сезоны и серии, мультфильмы и аниме онлайн в хорошем качестве." />
+  <meta name="robots" content="index, follow, max-image-preview:large" />
+  <link rel="canonical" id="canonicalLink" href="/" />
+  <meta property="og:site_name" content="Kino+" />
+  <meta property="og:locale" content="ru_RU" />
   <meta property="og:type" content="website" />
+  <meta property="og:title" content="Kino+ — Смотреть фильмы и сериалы онлайн бесплатно" />
+  <meta property="og:description" content="Онлайн-кинотеатр Kino+: смотреть фильмы, сериалы, все сезоны и серии, мультфильмы и аниме онлайн в хорошем качестве." />
+  <meta property="og:url" content="/" />
+  <meta property="og:image" content="/pwa-512x512.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Kino+ — Смотреть фильмы и сериалы онлайн бесплатно" />
+  <meta name="twitter:description" content="Онлайн-кинотеатр Kino+: смотреть фильмы, сериалы, все сезоны и серии, мультфильмы и аниме онлайн в хорошем качестве." />
+  <meta name="twitter:image" content="/pwa-512x512.png" />
+  <!-- SEO_META_END -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&display=swap" rel="stylesheet" />
@@ -6529,6 +6540,7 @@
       </div>
     </nav>
   </div>
+  <!-- SEO_NOSCRIPT_MOUNT -->
 
   <script>
     (function () {
@@ -6797,6 +6809,7 @@
         category: "all",
         sortBy: "recent",
         query: "",
+        searchTargetSeason: 0,
         visibleCount: PAGE_SIZE,
         selectedItem: null,
         detailStageMode: "preview", // "preview" (Poster + Info first) | "player"
@@ -7199,10 +7212,25 @@
         }
 
         const q = state.query.trim().toLowerCase();
+        state.searchTargetSeason = 0;
         if (q) {
+          const sMatch = q.match(/(?:^|\s)(\d{1,2})\s*сезон\b/);
+          if (sMatch) {
+            state.searchTargetSeason = parseInt(sMatch[1], 10) || 0;
+          }
+          const cleanQ = q
+            .replace(/\b\d{1,2}\s*сезон\b/g, " ")
+            .replace(/\b\d{1,4}\s*сери[яийю]\b/g, " ")
+            .replace(/\b(смотреть|онлайн|бесплатно|в\s+хорошем\s+качестве|все\s+серии|все\s+сезоны|сериал|фильм|мультфильм)\b/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          const tokens = cleanQ ? cleanQ.split(" ").filter(Boolean) : [];
           list = list.filter(function (it) {
             const castStr = Array.isArray(it.cast)
               ? it.cast.map(function (c) { return (c && c.name) || ""; }).join(" ")
+              : "";
+            const seasonsWords = Array.isArray(it.seasons)
+              ? it.seasons.map(function (s) { return (s.season || 1) + " сезон"; }).join(" ")
               : "";
             const hay = [
               it.title || "",
@@ -7215,11 +7243,19 @@
               it.director || "",
               it.year ? String(it.year) : "",
               it.type || "",
+              seasonsWords,
               Array.isArray(it.countries) ? it.countries.join(" ") : "",
               Array.isArray(it.genres) ? it.genres.join(" ") : "",
               castStr,
             ].join(" ").toLowerCase();
-            return hay.indexOf(q) !== -1;
+            if (hay.indexOf(q) !== -1) return true;
+            if (!tokens.length) return false;
+            const titleAndAlt = ((it.title || "") + " " + (it.original_title || "") + " " + (it.year || "") + " " + hay).toLowerCase();
+            if (!tokens.every(function (tk) { return titleAndAlt.indexOf(tk) !== -1; })) return false;
+            if (state.searchTargetSeason > 0 && Array.isArray(it.seasons) && it.seasons.length) {
+              return it.seasons.some(function (s) { return Number(s.season) === state.searchTargetSeason; });
+            }
+            return true;
           });
         }
 
@@ -8769,6 +8805,15 @@
         if (opts && typeof opts.seasonIdx === "number") {
           sIdx = opts.seasonIdx;
           eIdx = opts.episodeIdx || 0;
+        } else if (state.searchTargetSeason > 0 && Array.isArray(item.seasons)) {
+          const foundSIdx = item.seasons.findIndex(function (s) { return Number(s.season) === state.searchTargetSeason; });
+          if (foundSIdx !== -1) {
+            sIdx = foundSIdx;
+            eIdx = 0;
+          } else if (prog && typeof prog.seasonIdx === "number") {
+            sIdx = prog.seasonIdx;
+            eIdx = prog.episodeIdx || 0;
+          }
         } else if (prog && typeof prog.seasonIdx === "number") {
           sIdx = prog.seasonIdx;
           eIdx = prog.episodeIdx || 0;
@@ -8785,15 +8830,7 @@
           : ((prog && prog.audioLang) ? String(prog.audioLang) : "ru");
         state.pendingLangSeekTime = 0;
 
-        if (!isTelegramEnv && window.history && typeof window.history.replaceState === "function") {
-          try {
-            const shareParam = getFilmShareToken(item);
-            if (shareParam) {
-              window.history.replaceState(null, "", "/?id=" + encodeURIComponent(shareParam));
-            }
-          } catch (e) {}
-        }
-        document.title = (item.title ? (item.title + " — Kino+") : "Kino+");
+        syncDetailSeoHead(item, seasons[sIdx] || null);
 
         document.getElementById("catalogView").classList.add("hidden");
         const lvOnOpen = document.getElementById("libraryView");
@@ -9106,6 +9143,88 @@
         setIntroUiVisible(false);
       }
 
+      function getSeoPathFor(item, seasonObj) {
+        if (!item) return "/";
+        const slug = String(item.seo_slug || item.bot_id || "").trim();
+        if (!slug) return "/";
+        const seasons = Array.isArray(item.seasons) ? item.seasons : [];
+        const totalEps = countEpisodes(item);
+        const isSeries = seasons.length > 1 || totalEps > 1 || item.type === "Сериал" || item.type === "Аниме";
+        const basePath = "/film/" + encodeURIComponent(slug);
+        if (isSeries && seasonObj && Number(seasonObj.season) > 0) {
+          return basePath + "/season-" + Number(seasonObj.season);
+        }
+        return basePath;
+      }
+
+      function setSeoHeadMeta(pageTitle, pageDesc, canonicalUrl) {
+        document.title = pageTitle;
+        try {
+          const descEl = document.querySelector('meta[name="description"]');
+          if (descEl) descEl.setAttribute("content", pageDesc);
+          const canonEl = document.getElementById("canonicalLink") || document.querySelector('link[rel="canonical"]');
+          if (canonEl) canonEl.setAttribute("href", canonicalUrl);
+          const ogTitle = document.querySelector('meta[property="og:title"]');
+          if (ogTitle) ogTitle.setAttribute("content", pageTitle);
+          const ogDesc = document.querySelector('meta[property="og:description"]');
+          if (ogDesc) ogDesc.setAttribute("content", pageDesc);
+          const ogUrl = document.querySelector('meta[property="og:url"]');
+          if (ogUrl) ogUrl.setAttribute("content", canonicalUrl);
+          const twTitle = document.querySelector('meta[name="twitter:title"]');
+          if (twTitle) twTitle.setAttribute("content", pageTitle);
+          const twDesc = document.querySelector('meta[name="twitter:description"]');
+          if (twDesc) twDesc.setAttribute("content", pageDesc);
+        } catch (e) {}
+      }
+
+      function syncHomeSeoHead() {
+        const homeTitle = "Kino+ — Смотреть фильмы и сериалы онлайн бесплатно";
+        const homeDesc = "Онлайн-кинотеатр Kino+: смотреть фильмы, сериалы, все сезоны и серии, мультфильмы и аниме онлайн в хорошем качестве.";
+        setSeoHeadMeta(homeTitle, homeDesc, window.location.origin + "/");
+      }
+
+      function syncDetailSeoHead(item, seasonObj) {
+        if (!item) return;
+        const title = String(item.title || "Фильм").trim();
+        const yearPart = item.year ? (" (" + item.year + ")") : "";
+        const seasons = Array.isArray(item.seasons) ? item.seasons : [];
+        const totalEps = countEpisodes(item);
+        const isSeries = seasons.length > 1 || totalEps > 1 || item.type === "Сериал" || item.type === "Аниме";
+        const targetSeason = seasonObj || seasons[state.selectedSeasonIdx] || seasons[0] || null;
+        const seoPath = getSeoPathFor(item, isSeries ? targetSeason : null);
+        const canonicalUrl = window.location.origin + seoPath;
+
+        let pageTitle = "";
+        let baseSummary = "";
+        if (isSeries && targetSeason && Number(targetSeason.season) > 0) {
+          const sn = Number(targetSeason.season);
+          const epCnt = Array.isArray(targetSeason.episodes) ? targetSeason.episodes.length : 0;
+          pageTitle = title + " " + sn + " сезон смотреть онлайн все серии — Kino+";
+          baseSummary = "Смотреть " + title + " " + sn + " сезон (" + epCnt + " сер.) все серии онлайн в хорошем качестве на Kino+.";
+        } else if (isSeries) {
+          pageTitle = title + yearPart + " смотреть онлайн все сезоны и серии — Kino+";
+          baseSummary = "Смотреть " + title + yearPart + " онлайн все сезоны и серии (" + seasons.length + " сез., " + totalEps + " сер.) в хорошем качестве на Kino+.";
+        } else {
+          pageTitle = title + yearPart + " смотреть онлайн в хорошем качестве — Kino+";
+          baseSummary = "Смотреть " + title + yearPart + " онлайн бесплатно в хорошем качестве на Kino+.";
+        }
+
+        const rawDesc = String(item.description || "").replace(/\s+/g, " ").trim();
+        let pageDesc = rawDesc ? (baseSummary + " " + rawDesc) : baseSummary;
+        if (pageDesc.length > 165) {
+          pageDesc = pageDesc.slice(0, 162).replace(/\s+\S*$/, "") + "...";
+        }
+
+        if (!isTelegramEnv && seoPath !== "/" && window.history && typeof window.history.replaceState === "function") {
+          try {
+            if (window.location.pathname !== seoPath || window.location.search) {
+              window.history.replaceState(null, "", seoPath);
+            }
+          } catch (e) {}
+        }
+        setSeoHeadMeta(pageTitle, pageDesc, canonicalUrl);
+      }
+
       function closeDetail(instant) {
         exitPlayerFullscreen();
         state.playerZoomed = false;
@@ -9165,7 +9284,7 @@
             }
           } catch (e) {}
         }
-        document.title = "Kino+";
+        syncHomeSeoHead();
 
         if (tg && tg.BackButton) {
           try {
@@ -9362,6 +9481,7 @@
         episodesPanel.style.display = isSeriesView ? "block" : "none";
 
         const curSeason = seasons[state.selectedSeasonIdx] || seasons[0];
+        syncDetailSeoHead(item, curSeason);
         const curEpisodes = (curSeason && Array.isArray(curSeason.episodes)) ? curSeason.episodes : [];
         const curEp = curEpisodes[state.selectedEpisodeIdx] || curEpisodes[0];
         const curTrack = getEffectiveEpisodeTrack(curEp);
@@ -9930,8 +10050,8 @@
           watchUrl = normUrl.replace("/stream/", "/watch/");
         }
         const filmToken = getFilmShareToken(item, curEp);
-        let siteFilmUrl = window.location.origin + "/";
-        if (filmToken) {
+        let siteFilmUrl = window.location.origin + getSeoPathFor(item, curSeason);
+        if (siteFilmUrl === window.location.origin + "/" && filmToken) {
           siteFilmUrl = window.location.origin + "/?id=" + encodeURIComponent(filmToken);
         }
         let startParam = "";
@@ -10176,14 +10296,23 @@
       function handleDeepLinkIfNeeded() {
         if (state.deepLinkHandled || state.requiresVerification || state.requiresAuth || !state.profileGateDismissed || !state.items.length) return;
         const urlParams = new URLSearchParams(window.location.search);
+        const urlSearchQ = (urlParams.get("q") || "").trim();
         let pathId = "";
-        const filmPathMatch = window.location.pathname.match(/^\/film\/([^/?#]+)/);
+        let pathSeasonNum = 0;
+        const filmPathMatch = window.location.pathname.match(/^\/film\/([^/?#]+?)(?:\/season-(\d+))?\/?$/i);
         if (filmPathMatch) {
           try {
             pathId = decodeURIComponent(filmPathMatch[1]);
           } catch (e) {
             pathId = filmPathMatch[1];
           }
+          if (filmPathMatch[2]) {
+            pathSeasonNum = parseInt(filmPathMatch[2], 10) || 0;
+          }
+        }
+        const qSeasonParam = urlParams.get("season");
+        if (!pathSeasonNum && qSeasonParam && /^\d+$/.test(qSeasonParam)) {
+          pathSeasonNum = parseInt(qSeasonParam, 10) || 0;
         }
         const rawStartParam =
           (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) ||
@@ -10194,6 +10323,14 @@
           "";
         if (!rawStartParam) {
           state.deepLinkHandled = true;
+          if (urlSearchQ) {
+            state.query = urlSearchQ;
+            if (typeof searchInput !== "undefined" && searchInput) {
+              searchInput.value = urlSearchQ;
+              if (typeof clearSearchBtn !== "undefined" && clearSearchBtn) clearSearchBtn.classList.add("visible");
+            }
+            renderCatalog();
+          }
           return;
         }
         const rawTrimmed = String(rawStartParam).trim();
@@ -10220,12 +10357,15 @@
         let matchedSeasonIdx = 0;
         let matchedEpIdx = 0;
         let matchedAudioLang = "";
-        const pImdb = pLow.replace(/^imdb_/, "");
-        const pKpClean = pLow.replace(/^kp_?/, "");
+        const slugKpMatch = pLow.match(/-kp(\d+)$/);
+        const slugImdbMatch = pLow.match(/-(tt\d{6,10})$/);
+        const pImdb = slugImdbMatch ? slugImdbMatch[1] : pLow.replace(/^imdb_/, "");
+        const pKpClean = slugKpMatch ? slugKpMatch[1] : pLow.replace(/^kp_?/, "");
         const found = state.items.find(function (it) {
+          if (it.seo_slug && String(it.seo_slug).toLowerCase() === pLow) return true;
           if (String(it.bot_id).toLowerCase() === pLow) return true;
           if (it.code && String(it.code).toLowerCase() === pLow) return true;
-          if (it.kp_id && String(it.kp_id) === pKpClean && /^kp/.test(pLow)) return true;
+          if (it.kp_id && String(it.kp_id) === pKpClean && (slugKpMatch || /^kp/.test(pLow))) return true;
           if (it.kp_id && String(it.kp_id) === pLow) return true;
           if (it.tmdb_id && ("tmdb" + it.tmdb_id === pLow || "tmdb_" + it.tmdb_id === pLow || String(it.tmdb_id) === pLow)) return true;
           if (it.imdb_id && String(it.imdb_id).toLowerCase() === pImdb) return true;
@@ -10259,6 +10399,15 @@
         });
         state.deepLinkHandled = true;
         if (found) {
+          if (pathSeasonNum > 0 && Array.isArray(found.seasons)) {
+            const targetSIdx = found.seasons.findIndex(function (sObj) {
+              return Number(sObj.season) === pathSeasonNum;
+            });
+            if (targetSIdx !== -1) {
+              matchedSeasonIdx = targetSIdx;
+              matchedEpIdx = 0;
+            }
+          }
           openDetail(found, { seasonIdx: matchedSeasonIdx, episodeIdx: matchedEpIdx, audioLang: matchedAudioLang || undefined });
         }
       }
