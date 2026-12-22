@@ -71,6 +71,7 @@ from developer_api import (
     serialize_public_title,
 )
 from tmdb import TmdbClient, parse_tmdb_id
+from watch_party import WatchPartyManager
 
 load_dotenv(override=True)
 
@@ -183,6 +184,28 @@ dev_api = DeveloperAPIManager(
     business_price_usd=BUSINESS_PRICE_USD,
     embed_secret=EMBED_TOKEN_SECRET,
     max_concurrent_viewers=PRO_MAX_CONCURRENT_VIEWERS,
+)
+
+
+async def _wp_resolve_display_name(request) -> str:
+    try:
+        user, _sess_id, _ok = await _get_authenticated_user(request)
+        if not user:
+            return ""
+        for k in ("display_name", "first_name", "tg_first_name", "username", "tg_username"):
+            val = str(user.get(k) or "").strip()
+            if val:
+                return val
+    except Exception:
+        pass
+    return ""
+
+
+watch_party = WatchPartyManager(
+    get_base_url=lambda: FQDN,
+    get_miniapp_base_url=lambda: build_miniapp_deep_link(""),
+    get_display_name=_wp_resolve_display_name,
+    get_client_ip=lambda req: _get_request_client_ip(req),
 )
 _DEVELOPER_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "developer.html")
 _DEVELOPER_HTML_CACHE: dict[str, Any] = {"mtime": 0.0, "raw": b"", "gz": b""}
@@ -14244,6 +14267,11 @@ def create_app():
     app.router.add_post("/api/profiles/delete", handle_profiles_delete)
     app.router.add_get("/api/avatar/tg/{telegram_id}", handle_tg_avatar)
     
+    # Watch Party (synchronized WebSocket rooms)
+    app.router.add_post("/api/watch-party/create", watch_party.handle_create)
+    app.router.add_get("/api/watch-party/{code}", watch_party.handle_info)
+    app.router.add_get("/ws/watch-party/{code}", watch_party.handle_ws)
+
     # Stream routes (add_get automatically handles HEAD requests in aiohttp)
     app.router.add_get("/stream/{message_id}", handle_stream)
     app.router.add_options("/stream/{message_id}", handle_options)
@@ -14420,6 +14448,7 @@ async def main():
         if grabber.is_running() and grabber.current_task:
             grabber.stop_event.set()
             grabber.current_task.cancel()
+        await watch_party.close_all()
         await dev_api.close()
         await runner.cleanup()
         await auth_manager.close()

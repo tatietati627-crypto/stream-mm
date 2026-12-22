@@ -6352,6 +6352,355 @@
       }
     }
 
+    /* Watch Party («Смотреть вместе») */
+    .wp-reaction-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 6;
+    }
+
+    .wp-float-emoji {
+      position: absolute;
+      bottom: 18%;
+      font-size: 32px;
+      line-height: 1;
+      filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.55));
+      animation: wpFloatUp 1.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+      will-change: transform, opacity;
+      pointer-events: none;
+    }
+
+    @keyframes wpFloatUp {
+      0% { opacity: 0; transform: translate(-50%, 10px) scale(0.55); }
+      14% { opacity: 1; transform: translate(-50%, -18px) scale(1.18); }
+      72% { opacity: 0.95; transform: translate(-50%, -105px) scale(1); }
+      100% { opacity: 0; transform: translate(-50%, -155px) scale(0.82); }
+    }
+
+    .wp-bar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 10px 12px;
+      margin: 8px 0 10px;
+      border-radius: 18px;
+      border: 1px solid color-mix(in srgb, var(--tg-theme-hint-color) 20%, transparent);
+      background: color-mix(in srgb, var(--tg-theme-secondary-bg-color) 92%, transparent);
+    }
+
+    .wp-bar.visible {
+      display: flex;
+    }
+
+    .wp-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .wp-live-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      background: #22c55e;
+      box-shadow: 0 0 0 4px rgba(34, 197, 94, 0.2);
+      flex-shrink: 0;
+    }
+
+    .wp-live-dot.reconnecting {
+      background: #f59e0b;
+      box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.2);
+    }
+
+    .wp-bar-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--tg-theme-text-color);
+      white-space: nowrap;
+    }
+
+    .wp-bar-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--tg-theme-button-color) 16%, transparent);
+      color: var(--tg-theme-text-color);
+    }
+
+    .wp-bar-count {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--tg-theme-hint-color);
+      white-space: nowrap;
+    }
+
+    .wp-bar-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .wp-bar-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      min-height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--tg-theme-hint-color) 22%, transparent);
+      background: color-mix(in srgb, var(--tg-theme-bg-color) 70%, transparent);
+      color: var(--tg-theme-text-color);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .wp-bar-btn.primary {
+      border-color: transparent;
+      background: var(--tg-theme-button-color);
+      color: var(--tg-theme-button-text-color);
+    }
+
+    .wp-bar-btn:active {
+      transform: scale(0.96);
+    }
+
+    .wp-unread-dot {
+      position: absolute;
+      top: 4px;
+      right: 5px;
+      width: 7px;
+      height: 7px;
+      border-radius: 999px;
+      background: #ef4444;
+      display: none;
+    }
+
+    .wp-unread-dot.visible {
+      display: block;
+    }
+
+    .wp-sheet-body {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-height: min(72dvh, 560px);
+      overflow-y: auto;
+      padding-bottom: 6px;
+    }
+
+    .wp-code-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 18px;
+      background: color-mix(in srgb, var(--tg-theme-bg-color) 65%, transparent);
+      border: 1px solid color-mix(in srgb, var(--tg-theme-hint-color) 18%, transparent);
+    }
+
+    .wp-code-meta {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .wp-code-label {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--tg-theme-hint-color);
+    }
+
+    .wp-code-value {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 20px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      color: var(--tg-theme-text-color);
+    }
+
+    .wp-share-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .wp-pill-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      min-height: 42px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--tg-theme-hint-color) 22%, transparent);
+      background: color-mix(in srgb, var(--tg-theme-bg-color) 75%, transparent);
+      color: var(--tg-theme-text-color);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .wp-pill-btn.primary {
+      border-color: transparent;
+      background: var(--tg-theme-button-color);
+      color: var(--tg-theme-button-text-color);
+    }
+
+    .wp-pill-btn.danger {
+      border-color: rgba(239, 68, 68, 0.28);
+      background: rgba(239, 68, 68, 0.12);
+      color: #f87171;
+    }
+
+    .wp-members-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .wp-member-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--tg-theme-bg-color) 72%, transparent);
+      border: 1px solid color-mix(in srgb, var(--tg-theme-hint-color) 16%, transparent);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--tg-theme-text-color);
+    }
+
+    .wp-member-chip.host {
+      border-color: color-mix(in srgb, var(--tg-theme-button-color) 45%, transparent);
+      background: color-mix(in srgb, var(--tg-theme-button-color) 14%, transparent);
+    }
+
+    .wp-lock-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 16px;
+      background: color-mix(in srgb, var(--tg-theme-bg-color) 55%, transparent);
+      border: 1px solid color-mix(in srgb, var(--tg-theme-hint-color) 16%, transparent);
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--tg-theme-text-color);
+    }
+
+    .wp-reactions-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .wp-react-btn {
+      flex: 1 1 0;
+      height: 40px;
+      border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--tg-theme-hint-color) 18%, transparent);
+      background: color-mix(in srgb, var(--tg-theme-bg-color) 65%, transparent);
+      font-size: 19px;
+      line-height: 1;
+      cursor: pointer;
+    }
+
+    .wp-react-btn:active {
+      transform: scale(0.9);
+    }
+
+    .wp-chat-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 120px;
+      max-height: 200px;
+      overflow-y: auto;
+      padding: 10px;
+      border-radius: 18px;
+      background: color-mix(in srgb, var(--tg-theme-bg-color) 55%, transparent);
+      border: 1px solid color-mix(in srgb, var(--tg-theme-hint-color) 16%, transparent);
+    }
+
+    .wp-chat-empty {
+      font-size: 12px;
+      color: var(--tg-theme-hint-color);
+      text-align: center;
+      margin: auto 0;
+    }
+
+    .wp-chat-msg {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 13px;
+      line-height: 1.35;
+      color: var(--tg-theme-text-color);
+      word-break: break-word;
+    }
+
+    .wp-chat-msg-head {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--tg-theme-hint-color);
+    }
+
+    .wp-chat-form {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .wp-chat-input {
+      flex: 1 1 auto;
+      min-width: 0;
+      height: 42px;
+      padding: 0 14px;
+      border-radius: 999px;
+      border: 1px solid color-mix(in srgb, var(--tg-theme-hint-color) 24%, transparent);
+      background: color-mix(in srgb, var(--tg-theme-bg-color) 80%, transparent);
+      color: var(--tg-theme-text-color);
+      font-size: 14px;
+      outline: none;
+    }
+
+    .wp-chat-send {
+      height: 42px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: none;
+      background: var(--tg-theme-button-color);
+      color: var(--tg-theme-button-text-color);
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    @media (max-width: 420px) {
+      .wp-share-row {
+        grid-template-columns: 1fr;
+      }
+    }
+
   </style>
 </head>
 <body>
@@ -6590,6 +6939,14 @@
               <div class="detail-actions">
                 <div class="detail-cta-main">
                   <button class="primary-btn" id="playNowBtn" type="button">Смотреть</button>
+                  <button class="fav-btn" id="heroWatchPartyBtn" type="button" aria-label="Смотреть вместе" title="Смотреть вместе">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                      <circle cx="9" cy="7" r="4"></circle>
+                      <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                      <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                    </svg>
+                  </button>
                   <button class="fav-btn" id="favToggleBtn" type="button" aria-label="Добавить в избранное" title="В избранное">
                     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <line x1="12" y1="5" x2="12" y2="19"></line>
@@ -6629,6 +6986,7 @@
             <div class="player-audio-menu" id="playerAudioMenu" role="menu" aria-label="Выбор озвучки"></div>
           </div>
           <button class="skip-intro-btn" id="skipIntroBtn" type="button">Пропустить заставку ›</button>
+          <div class="wp-reaction-layer" id="wpReactionLayer" aria-hidden="true"></div>
           <div class="player-overlay" id="playerOverlay"></div>
         </div>
 
@@ -6638,9 +6996,27 @@
           <div class="audio-track-btns" id="audioTrackBtns"></div>
         </div>
 
+        <!-- Live Watch Party Control Bar -->
+        <div class="wp-bar" id="wpBar" aria-live="polite">
+          <div class="wp-bar-left">
+            <span class="wp-live-dot" id="wpLiveDot"></span>
+            <span class="wp-bar-title">Вместе</span>
+            <span class="wp-bar-code" id="wpBarCode">------</span>
+            <span class="wp-bar-count" id="wpBarCount">1</span>
+          </div>
+          <div class="wp-bar-actions">
+            <button class="wp-bar-btn primary" id="wpOpenSheetBtn" type="button">
+              Чат и друзья
+              <span class="wp-unread-dot" id="wpUnreadDot"></span>
+            </button>
+            <button class="wp-bar-btn" id="wpSyncBtn" type="button">Синхр.</button>
+          </div>
+        </div>
+
         <div class="player-fallback-bar" id="playerFallbackBar">
           <span class="player-fallback-hint">Не играет или удобнее в браузере?</span>
           <div class="player-fallback-btns">
+            <button class="mini-pill-btn" id="watchPartyBtn" type="button">Смотреть вместе</button>
             <button class="mini-pill-btn" id="openWatchBtn" type="button">Открыть в браузере</button>
             <button class="mini-pill-btn" id="openInBotBtn" type="button">Смотреть в чате бота</button>
             <button class="mini-pill-btn" id="reportVideoBtn" type="button">Пожаловаться</button>
@@ -6780,6 +7156,54 @@
             </button>
           </div>
           <div class="share-actions-list" id="shareActionsList"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Watch Party Edge-to-Edge Bottom Sheet -->
+    <div class="share-backdrop" id="wpBackdrop" role="dialog" aria-modal="true" aria-labelledby="wpSheetTitle">
+      <div class="share-sheet" id="wpSheet">
+        <div class="share-sheet-inner">
+          <div class="share-handle"></div>
+          <div class="share-sheet-head">
+            <h3 class="share-sheet-title" id="wpSheetTitle">Смотреть вместе</h3>
+            <button class="share-close-btn" id="wpCloseSheetBtn" type="button" aria-label="Закрыть">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+          <div class="wp-sheet-body">
+            <div class="wp-code-card">
+              <div class="wp-code-meta">
+                <span class="wp-code-label">Код комнаты</span>
+                <span class="wp-code-value" id="wpSheetCode">------</span>
+              </div>
+              <span class="wp-bar-count" id="wpSheetStatus">Подключение…</span>
+            </div>
+            <div class="wp-share-row">
+              <button class="wp-pill-btn primary" id="wpShareTgBtn" type="button">Отправить в Telegram</button>
+              <button class="wp-pill-btn" id="wpCopyLinkBtn" type="button">Копировать ссылку</button>
+            </div>
+            <div class="wp-lock-row" id="wpLockRow" style="display:none;">
+              <span>Только я управляю плеером</span>
+              <input type="checkbox" id="wpHostLockToggle" />
+            </div>
+            <div>
+              <div class="wp-code-label" style="margin-bottom:6px;">В комнате</div>
+              <div class="wp-members-wrap" id="wpMembersWrap"></div>
+            </div>
+            <div class="wp-reactions-row" id="wpReactionsRow"></div>
+            <div class="wp-chat-box" id="wpChatBox">
+              <div class="wp-chat-empty">Напишите сообщение или отправьте реакцию</div>
+            </div>
+            <form class="wp-chat-form" id="wpChatForm" autocomplete="off">
+              <input class="wp-chat-input" id="wpChatInput" type="text" maxlength="200" placeholder="Сообщение..." />
+              <button class="wp-chat-send" type="submit">Отправить</button>
+            </form>
+            <button class="wp-pill-btn danger" id="wpLeaveBtn" type="button">Выйти из комнаты</button>
+          </div>
         </div>
       </div>
     </div>
@@ -9623,6 +10047,7 @@
         exitPlayerFullscreen();
         state.playerZoomed = false;
         syncPlayerControlButtons();
+        if (typeof wpLeaveRoom === "function") wpLeaveRoom(true);
         const video = document.getElementById("videoPlayer");
         savePlaybackProgress();
         clearIntroPlaybackState();
@@ -9767,6 +10192,7 @@
           saveActiveProgress();
         }
         renderDetail(wasPlayer ? keepPlay : false);
+        if (typeof wpNotifyMediaChange === "function") wpNotifyMediaChange(true);
       }
 
       function renderAudioTrackButtonsInto(btnsEl, curTrack, item, _autoplay, btnClassName) {
@@ -10288,6 +10714,7 @@
               state.selectedEpisodeIdx = idx;
               state.detailStageMode = "player";
               renderDetail(true);
+              if (typeof wpNotifyMediaChange === "function") wpNotifyMediaChange(false);
               window.scrollTo({ top: 0, behavior: "instant" });
             });
             episodesGrid.appendChild(btn);
@@ -10904,6 +11331,12 @@
           pathId ||
           "";
         if (!rawStartParam) {
+          const urlRoomOnly = (urlParams.get("room") || "").trim();
+          if (urlRoomOnly && /^[a-z0-9]{6,10}$/i.test(urlRoomOnly)) {
+            state.deepLinkHandled = true;
+            if (typeof joinWatchPartyRoom === "function") joinWatchPartyRoom(urlRoomOnly.toUpperCase());
+            return;
+          }
           state.deepLinkHandled = true;
           if (urlSearchQ) {
             state.query = urlSearchQ;
@@ -10916,6 +11349,18 @@
           return;
         }
         const rawTrimmed = String(rawStartParam).trim();
+        const urlRoomParam = (urlParams.get("room") || "").trim();
+        if (urlRoomParam && /^[a-z0-9]{6,10}$/i.test(urlRoomParam)) {
+          state.deepLinkHandled = true;
+          if (typeof joinWatchPartyRoom === "function") joinWatchPartyRoom(urlRoomParam.toUpperCase());
+          return;
+        }
+        const wpStartMatch = rawTrimmed.match(/^wp_([a-z0-9]{6,10})$/i);
+        if (wpStartMatch) {
+          state.deepLinkHandled = true;
+          if (typeof joinWatchPartyRoom === "function") joinWatchPartyRoom(wpStartMatch[1].toUpperCase());
+          return;
+        }
         if (/^qr_/i.test(rawTrimmed)) {
           state.deepLinkHandled = true;
           openQrConfirmSheet(rawTrimmed.slice(3));
@@ -11502,6 +11947,7 @@
       document.addEventListener("keydown", function (e) {
         if (e.key === "Escape") {
           closeShareSheet();
+          if (typeof wpCloseSheet === "function") wpCloseSheet();
           if (isPlayerFullscreenActive()) exitPlayerFullscreen();
         }
       });
@@ -11621,6 +12067,18 @@
         }
       });
       videoEl.addEventListener("pause", savePlaybackProgress);
+      videoEl.addEventListener("play", function () {
+        if (typeof wpEmitControl === "function") wpEmitControl("play");
+      });
+      videoEl.addEventListener("pause", function () {
+        if (typeof wpEmitControl === "function") wpEmitControl("pause");
+      });
+      videoEl.addEventListener("seeked", function () {
+        if (typeof wpEmitControl === "function") wpEmitControl("seek");
+      });
+      videoEl.addEventListener("loadedmetadata", function () {
+        if (typeof wpApplyPendingSeek === "function") wpApplyPendingSeek();
+      });
       videoEl.addEventListener("ended", function () {
         if (state.playingIntro) {
           finishIntroAndPlayMovie(true);
@@ -11633,6 +12091,7 @@
           state.selectedEpisodeIdx = next.episodeIdx;
           state.detailStageMode = "player";
           renderDetail(true);
+          if (typeof wpNotifyMediaChange === "function") wpNotifyMediaChange(false);
         }
       });
 
@@ -15561,6 +16020,609 @@
           });
         }
       })();
+
+      // ------------------------------------------------------------------
+      // Watch Party («Смотреть вместе») — native WebSocket sync controller
+      // ------------------------------------------------------------------
+      const wpState = {
+        code: "",
+        hostToken: "",
+        isHost: false,
+        hostOnly: false,
+        ws: null,
+        wsReady: false,
+        seq: 0,
+        reconnectAttempts: 0,
+        reconnectTimer: null,
+        isRemoteUpdate: false,
+        remoteTimer: null,
+        pendingSeek: null,
+        pendingPlay: null,
+        webUrl: "",
+        miniappUrl: "",
+        members: [],
+        reactions: ["❤️", "😂", "🔥", "😮", "👏", "🍿"],
+        chat: [],
+        unread: false,
+        lastSeekEmitAt: 0,
+        manualClose: false,
+      };
+
+      function wpGetViewerName() {
+        try {
+          const prof = (typeof getActiveProfile === "function") ? getActiveProfile() : null;
+          if (prof && prof.name) return String(prof.name).trim().slice(0, 32);
+          if (state.user) {
+            const uName = state.user.display_name || state.user.first_name || state.user.tg_first_name || state.user.username || "";
+            if (uName) return String(uName).trim().slice(0, 32);
+          }
+          const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+          if (tgUser && (tgUser.first_name || tgUser.username)) {
+            return String(tgUser.first_name || tgUser.username).trim().slice(0, 32);
+          }
+        } catch (e) {}
+        return "";
+      }
+
+      function wpCurrentMediaPayload() {
+        const item = state.selectedItem;
+        if (!item) return null;
+        return {
+          bot_id: String(item.bot_id || ""),
+          title: String(item.title || ""),
+          poster: String(item.poster || ""),
+          season_idx: Number(state.selectedSeasonIdx || 0),
+          episode_idx: Number(state.selectedEpisodeIdx || 0),
+          audio_lang: String(state.selectedAudioLang || "ru"),
+          audio_stream_id: String(state.selectedAudioStreamId || ""),
+        };
+      }
+
+      function wpMarkRemoteUpdate(ms) {
+        wpState.isRemoteUpdate = true;
+        if (wpState.remoteTimer) clearTimeout(wpState.remoteTimer);
+        wpState.remoteTimer = setTimeout(function () {
+          wpState.isRemoteUpdate = false;
+          wpState.remoteTimer = null;
+        }, ms || 500);
+      }
+
+      function wpUpdateUi() {
+        const bar = document.getElementById("wpBar");
+        const dot = document.getElementById("wpLiveDot");
+        const codeEl = document.getElementById("wpBarCode");
+        const countEl = document.getElementById("wpBarCount");
+        const unreadEl = document.getElementById("wpUnreadDot");
+        const sheetCode = document.getElementById("wpSheetCode");
+        const sheetStatus = document.getElementById("wpSheetStatus");
+        const lockRow = document.getElementById("wpLockRow");
+        const lockToggle = document.getElementById("wpHostLockToggle");
+        const membersWrap = document.getElementById("wpMembersWrap");
+        const playerBtn = document.getElementById("watchPartyBtn");
+
+        const active = Boolean(wpState.code);
+        if (bar) bar.classList.toggle("visible", active && state.detailStageMode === "player");
+        if (playerBtn) playerBtn.textContent = active ? ("Комната " + wpState.code) : "Смотреть вместе";
+        if (!active) return;
+
+        if (dot) dot.classList.toggle("reconnecting", !wpState.wsReady);
+        if (codeEl) codeEl.textContent = wpState.code;
+        if (sheetCode) sheetCode.textContent = wpState.code;
+        const cnt = wpState.members.length || 1;
+        if (countEl) countEl.textContent = cnt + " зр.";
+        if (sheetStatus) {
+          sheetStatus.textContent = wpState.wsReady
+            ? ("Онлайн: " + cnt)
+            : "Переподключение…";
+        }
+        if (unreadEl) unreadEl.classList.toggle("visible", wpState.unread);
+        if (lockRow) lockRow.style.display = wpState.isHost ? "flex" : "none";
+        if (lockToggle) lockToggle.checked = Boolean(wpState.hostOnly);
+
+        if (membersWrap) {
+          membersWrap.innerHTML = "";
+          wpState.members.forEach(function (m) {
+            const chip = document.createElement("span");
+            chip.className = "wp-member-chip" + (m.is_host ? " host" : "");
+            chip.textContent = (m.is_host ? "👑 " : "") + (m.name || "Зритель");
+            membersWrap.appendChild(chip);
+          });
+        }
+      }
+
+      function wpRenderReactions() {
+        const row = document.getElementById("wpReactionsRow");
+        if (!row) return;
+        row.innerHTML = "";
+        wpState.reactions.forEach(function (emoji) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "wp-react-btn";
+          btn.textContent = emoji;
+          btn.addEventListener("click", function () {
+            haptic("light");
+            if (wpState.ws && wpState.wsReady) {
+              try {
+                wpState.ws.send(JSON.stringify({ type: "reaction", emoji: emoji }));
+              } catch (e) {}
+            }
+          });
+          row.appendChild(btn);
+        });
+      }
+
+      function wpSpawnFloatingEmoji(emoji) {
+        const layer = document.getElementById("wpReactionLayer");
+        if (!layer || !emoji) return;
+        const el = document.createElement("span");
+        el.className = "wp-float-emoji";
+        el.textContent = String(emoji);
+        el.style.left = (16 + Math.random() * 68).toFixed(1) + "%";
+        layer.appendChild(el);
+        setTimeout(function () {
+          if (el.parentNode) el.parentNode.removeChild(el);
+        }, 2000);
+      }
+
+      function wpRenderChat() {
+        const box = document.getElementById("wpChatBox");
+        if (!box) return;
+        box.innerHTML = "";
+        if (!wpState.chat.length) {
+          const empty = document.createElement("div");
+          empty.className = "wp-chat-empty";
+          empty.textContent = "Напишите сообщение или отправьте реакцию";
+          box.appendChild(empty);
+          return;
+        }
+        wpState.chat.forEach(function (msg) {
+          const row = document.createElement("div");
+          row.className = "wp-chat-msg";
+          const head = document.createElement("div");
+          head.className = "wp-chat-msg-head";
+          head.textContent = (msg.is_host ? "👑 " : "") + (msg.from_name || "Зритель");
+          const body = document.createElement("div");
+          body.textContent = String(msg.text || "");
+          row.appendChild(head);
+          row.appendChild(body);
+          box.appendChild(row);
+        });
+        box.scrollTop = box.scrollHeight;
+      }
+
+      function wpOpenSheet() {
+        if (!wpState.code) return;
+        wpState.unread = false;
+        wpRenderReactions();
+        wpRenderChat();
+        wpUpdateUi();
+        const bd = document.getElementById("wpBackdrop");
+        if (bd) bd.classList.add("visible");
+      }
+
+      function wpCloseSheet() {
+        const bd = document.getElementById("wpBackdrop");
+        if (bd) bd.classList.remove("visible");
+      }
+
+      function wpApplyPendingSeek() {
+        if (wpState.pendingSeek === null && wpState.pendingPlay === null) return;
+        const vEl = document.getElementById("videoPlayer");
+        if (!vEl || state.playingIntro) return;
+        wpMarkRemoteUpdate(650);
+        if (wpState.pendingSeek !== null && Number.isFinite(wpState.pendingSeek)) {
+          try {
+            if (Math.abs((vEl.currentTime || 0) - wpState.pendingSeek) > 1.8) {
+              vEl.currentTime = Math.max(0, wpState.pendingSeek);
+            }
+          } catch (e) {}
+          wpState.pendingSeek = null;
+        }
+        if (wpState.pendingPlay !== null) {
+          const wantPlay = wpState.pendingPlay;
+          wpState.pendingPlay = null;
+          if (wantPlay) {
+            const pr = vEl.play();
+            if (pr && typeof pr.catch === "function") {
+              pr.catch(function (err) {
+                if (err && err.name === "NotAllowedError") showPlayerTapToPlay();
+              });
+            }
+          } else {
+            try { vEl.pause(); } catch (e) {}
+          }
+        }
+      }
+
+      function wpApplyMediaAndPlayback(media, position, playing, forceOpen) {
+        if (!media || !media.bot_id) return;
+        const found = state.items.find(function (it) {
+          return String(it.bot_id) === String(media.bot_id);
+        });
+        if (!found) {
+          showToast("Фильм из комнаты не найден в каталоге");
+          return;
+        }
+        const sameItem = state.selectedItem && String(state.selectedItem.bot_id) === String(found.bot_id);
+        const sameEp = sameItem &&
+          Number(state.selectedSeasonIdx || 0) === Number(media.season_idx || 0) &&
+          Number(state.selectedEpisodeIdx || 0) === Number(media.episode_idx || 0);
+        const sameAudio = sameEp &&
+          String(state.selectedAudioLang || "ru") === String(media.audio_lang || "ru") &&
+          String(state.selectedAudioStreamId || "") === String(media.audio_stream_id || "");
+
+        wpState.pendingSeek = Number.isFinite(Number(position)) ? Math.max(0, Number(position)) : 0;
+        wpState.pendingPlay = Boolean(playing);
+        state.skipIntroOnce = true;
+
+        if (!sameItem || forceOpen || state.detailStageMode !== "player") {
+          wpMarkRemoteUpdate(900);
+          openDetail(found, {
+            autoplay: Boolean(playing),
+            seasonIdx: Number(media.season_idx || 0),
+            episodeIdx: Number(media.episode_idx || 0),
+            audioLang: media.audio_lang || "ru",
+            audioStreamId: media.audio_stream_id || "",
+          });
+          setTimeout(wpApplyPendingSeek, 250);
+          return;
+        }
+        if (!sameEp || !sameAudio) {
+          wpMarkRemoteUpdate(900);
+          state.selectedSeasonIdx = Number(media.season_idx || 0);
+          state.selectedEpisodeIdx = Number(media.episode_idx || 0);
+          state.selectedAudioLang = String(media.audio_lang || "ru");
+          state.selectedAudioStreamId = String(media.audio_stream_id || "");
+          state.detailStageMode = "player";
+          renderDetail(Boolean(playing));
+          setTimeout(wpApplyPendingSeek, 250);
+          return;
+        }
+        wpApplyPendingSeek();
+      }
+
+      function wpBuildWsUrl(code) {
+        const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const name = wpGetViewerName();
+        const q = name ? ("?name=" + encodeURIComponent(name)) : "";
+        return proto + "//" + window.location.host + "/ws/watch-party/" + encodeURIComponent(code) + q;
+      }
+
+      function wpConnectWs() {
+        if (!wpState.code || wpState.manualClose) return;
+        if (wpState.ws) {
+          try { wpState.ws.close(); } catch (e) {}
+          wpState.ws = null;
+        }
+        let ws;
+        try {
+          ws = new WebSocket(wpBuildWsUrl(wpState.code));
+        } catch (e) {
+          wpScheduleReconnect();
+          return;
+        }
+        wpState.ws = ws;
+        wpState.wsReady = false;
+        wpUpdateUi();
+
+        ws.addEventListener("open", function () {
+          if (wpState.ws !== ws) return;
+          wpState.wsReady = true;
+          wpState.reconnectAttempts = 0;
+          try {
+            ws.send(JSON.stringify({
+              type: "join",
+              name: wpGetViewerName(),
+              host_token: wpState.hostToken || "",
+            }));
+          } catch (e) {}
+          wpUpdateUi();
+        });
+
+        ws.addEventListener("message", function (ev) {
+          if (wpState.ws !== ws) return;
+          let msg;
+          try { msg = JSON.parse(ev.data); } catch (e) { return; }
+          if (!msg || !msg.type) return;
+
+          if (msg.type === "state") {
+            if (Array.isArray(msg.allowed_reactions) && msg.allowed_reactions.length) {
+              wpState.reactions = msg.allowed_reactions;
+            }
+            if (typeof msg.seq === "number") wpState.seq = msg.seq;
+            wpState.hostOnly = Boolean(msg.host_only);
+            wpState.members = Array.isArray(msg.members) ? msg.members : [];
+            if (msg.you && typeof msg.you.is_host === "boolean") {
+              wpState.isHost = msg.you.is_host;
+            }
+            if (Array.isArray(msg.chat)) {
+              wpState.chat = msg.chat;
+              wpRenderChat();
+            }
+            wpUpdateUi();
+            if (msg.media && msg.media.bot_id) {
+              wpApplyMediaAndPlayback(msg.media, msg.position, msg.playing, false);
+            }
+          } else if (msg.type === "playback") {
+            if (typeof msg.seq === "number" && msg.seq <= wpState.seq) return;
+            if (typeof msg.seq === "number") wpState.seq = msg.seq;
+            wpState.pendingSeek = Number(msg.position || 0);
+            wpState.pendingPlay = Boolean(msg.playing);
+            wpApplyPendingSeek();
+            if (msg.by_name && (msg.action === "pause" || msg.action === "play" || msg.action === "seek")) {
+              const label = msg.action === "pause" ? "пауза" : (msg.action === "play" ? "продолжение" : "перемотка");
+              showToast(msg.by_name + ": " + label);
+            }
+          } else if (msg.type === "media") {
+            if (typeof msg.seq === "number" && msg.seq <= wpState.seq) return;
+            if (typeof msg.seq === "number") wpState.seq = msg.seq;
+            if (msg.media) {
+              wpApplyMediaAndPlayback(msg.media, msg.position, msg.playing, true);
+              if (msg.by_name) showToast(msg.by_name + " переключил(а) видео");
+            }
+          } else if (msg.type === "members") {
+            wpState.members = Array.isArray(msg.members) ? msg.members : [];
+            wpUpdateUi();
+          } else if (msg.type === "reaction") {
+            wpSpawnFloatingEmoji(msg.emoji);
+          } else if (msg.type === "chat") {
+            wpState.chat.push(msg);
+            if (wpState.chat.length > 30) wpState.chat.shift();
+            const bd = document.getElementById("wpBackdrop");
+            if (!bd || !bd.classList.contains("visible")) wpState.unread = true;
+            wpRenderChat();
+            wpUpdateUi();
+          } else if (msg.type === "error" && msg.message) {
+            showToast(String(msg.message));
+          }
+        });
+
+        ws.addEventListener("close", function () {
+          if (wpState.ws !== ws) return;
+          wpState.wsReady = false;
+          wpUpdateUi();
+          if (!wpState.manualClose && wpState.code) {
+            wpScheduleReconnect();
+          }
+        });
+      }
+
+      function wpScheduleReconnect() {
+        if (wpState.reconnectTimer || wpState.manualClose || !wpState.code) return;
+        const delay = Math.min(8000, 1000 * Math.pow(2, wpState.reconnectAttempts));
+        wpState.reconnectAttempts += 1;
+        wpState.reconnectTimer = setTimeout(function () {
+          wpState.reconnectTimer = null;
+          wpConnectWs();
+        }, delay);
+      }
+
+      function wpEmitControl(action) {
+        if (!wpState.code || !wpState.wsReady || !wpState.ws) return;
+        if (wpState.isRemoteUpdate || state.playingIntro) return;
+        if (wpState.hostOnly && !wpState.isHost) return;
+        const vEl = document.getElementById("videoPlayer");
+        if (!vEl || state.detailStageMode !== "player") return;
+        const now = Date.now();
+        if (action === "seek" && now - wpState.lastSeekEmitAt < 350) return;
+        if (action === "seek") wpState.lastSeekEmitAt = now;
+        try {
+          wpState.ws.send(JSON.stringify({
+            type: "control",
+            action: action,
+            position: Number.isFinite(vEl.currentTime) ? Number(vEl.currentTime.toFixed(2)) : 0,
+          }));
+        } catch (e) {}
+      }
+
+      function wpNotifyMediaChange(keepPosition) {
+        if (!wpState.code || !wpState.wsReady || !wpState.ws || wpState.isRemoteUpdate) return;
+        if (wpState.hostOnly && !wpState.isHost) return;
+        const media = wpCurrentMediaPayload();
+        if (!media) return;
+        const vEl = document.getElementById("videoPlayer");
+        const pos = (keepPosition && vEl && Number.isFinite(vEl.currentTime)) ? Number(vEl.currentTime.toFixed(2)) : 0;
+        try {
+          wpState.ws.send(JSON.stringify({
+            type: "media",
+            media: media,
+            position: pos,
+            playing: true,
+          }));
+        } catch (e) {}
+      }
+
+      function wpLeaveRoom(silent) {
+        if (!wpState.code && !wpState.ws) return;
+        wpState.manualClose = true;
+        if (wpState.reconnectTimer) {
+          clearTimeout(wpState.reconnectTimer);
+          wpState.reconnectTimer = null;
+        }
+        if (wpState.ws) {
+          try { wpState.ws.close(); } catch (e) {}
+          wpState.ws = null;
+        }
+        wpState.code = "";
+        wpState.hostToken = "";
+        wpState.isHost = false;
+        wpState.hostOnly = false;
+        wpState.wsReady = false;
+        wpState.members = [];
+        wpState.chat = [];
+        wpState.unread = false;
+        wpState.pendingSeek = null;
+        wpState.pendingPlay = null;
+        wpCloseSheet();
+        wpUpdateUi();
+        try {
+          const u = new URL(window.location.href);
+          if (u.searchParams.has("room")) {
+            u.searchParams.delete("room");
+            window.history.replaceState(null, "", u.pathname + u.search + u.hash);
+          }
+        } catch (e) {}
+        if (!silent) showToast("Вы вышли из комнаты");
+      }
+
+      async function createWatchPartyRoom() {
+        if (wpState.code) {
+          wpOpenSheet();
+          return;
+        }
+        const item = state.selectedItem;
+        if (!item) return;
+        haptic("light");
+        const vEl = document.getElementById("videoPlayer");
+        const media = wpCurrentMediaPayload();
+        const curPos = (state.detailStageMode === "player" && !state.playingIntro && vEl && Number.isFinite(vEl.currentTime))
+          ? Number(vEl.currentTime.toFixed(2))
+          : 0;
+        try {
+          const resp = await fetch("/api/watch-party/create", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ media: media, position: curPos }),
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            showToast((data && data.error) || "Не удалось создать комнату");
+            return;
+          }
+          wpState.manualClose = false;
+          wpState.code = String(data.code || "").toUpperCase();
+          wpState.hostToken = String(data.host_token || "");
+          wpState.isHost = true;
+          wpState.webUrl = String(data.web_url || (window.location.origin + "/?room=" + wpState.code));
+          wpState.miniappUrl = String(data.miniapp_url || "");
+          wpState.chat = [];
+          wpState.unread = false;
+          wpState.seq = (data.state && data.state.seq) || 1;
+          if (state.detailStageMode !== "player") {
+            state.skipIntroOnce = true;
+            state.detailStageMode = "player";
+            renderDetail(false);
+          }
+          wpUpdateUi();
+          wpConnectWs();
+          wpOpenSheet();
+        } catch (e) {
+          showToast("Ошибка сети при создании комнаты");
+        }
+      }
+
+      async function joinWatchPartyRoom(code) {
+        const cleanCode = String(code || "").trim().toUpperCase();
+        if (!/^[A-Z0-9]{6,10}$/.test(cleanCode)) return;
+        try {
+          const resp = await fetch("/api/watch-party/" + encodeURIComponent(cleanCode));
+          const data = await resp.json();
+          if (!resp.ok || !data.ok || !data.state) {
+            showToast((data && data.error) || "Комната не найдена или уже закрыта");
+            return;
+          }
+          wpState.manualClose = false;
+          wpState.code = cleanCode;
+          wpState.hostToken = "";
+          wpState.isHost = false;
+          wpState.webUrl = String(data.web_url || (window.location.origin + "/?room=" + cleanCode));
+          wpState.miniappUrl = String(data.miniapp_url || "");
+          wpState.seq = Number(data.state.seq || 0);
+          wpState.hostOnly = Boolean(data.state.host_only);
+          wpState.members = Array.isArray(data.state.members) ? data.state.members : [];
+          if (data.state.media && data.state.media.bot_id) {
+            wpApplyMediaAndPlayback(data.state.media, data.state.position, data.state.playing, true);
+          }
+          wpUpdateUi();
+          wpConnectWs();
+          showToast("Вы в комнате " + cleanCode);
+        } catch (e) {
+          showToast("Не удалось подключиться к комнате");
+        }
+      }
+
+      function wpBestShareUrl() {
+        return wpState.miniappUrl || wpState.webUrl || (window.location.origin + "/?room=" + wpState.code);
+      }
+
+      const heroWpBtn = document.getElementById("heroWatchPartyBtn");
+      if (heroWpBtn) heroWpBtn.addEventListener("click", createWatchPartyRoom);
+      const playerWpBtn = document.getElementById("watchPartyBtn");
+      if (playerWpBtn) playerWpBtn.addEventListener("click", createWatchPartyRoom);
+      const wpOpenSheetBtn = document.getElementById("wpOpenSheetBtn");
+      if (wpOpenSheetBtn) wpOpenSheetBtn.addEventListener("click", wpOpenSheet);
+      const wpCloseSheetBtn = document.getElementById("wpCloseSheetBtn");
+      if (wpCloseSheetBtn) wpCloseSheetBtn.addEventListener("click", wpCloseSheet);
+      const wpBackdropEl = document.getElementById("wpBackdrop");
+      if (wpBackdropEl) {
+        wpBackdropEl.addEventListener("click", function (e) {
+          if (e.target === wpBackdropEl) wpCloseSheet();
+        });
+      }
+      const wpSyncBtn = document.getElementById("wpSyncBtn");
+      if (wpSyncBtn) {
+        wpSyncBtn.addEventListener("click", function () {
+          haptic("light");
+          if (wpState.ws && wpState.wsReady) {
+            try { wpState.ws.send(JSON.stringify({ type: "sync_req" })); } catch (e) {}
+            showToast("Синхронизировано");
+          }
+        });
+      }
+      const wpShareTgBtn = document.getElementById("wpShareTgBtn");
+      if (wpShareTgBtn) {
+        wpShareTgBtn.addEventListener("click", function () {
+          const shareUrl = wpBestShareUrl();
+          const title = (state.selectedItem && state.selectedItem.title) ? ("«" + state.selectedItem.title + "»") : "фильм";
+          const txt = "Смотрим вместе " + title + " в Kino+ (комната " + wpState.code + ")";
+          openTelegramUrl("https://t.me/share/url?url=" + encodeURIComponent(shareUrl) + "&text=" + encodeURIComponent(txt));
+        });
+      }
+      const wpCopyLinkBtn = document.getElementById("wpCopyLinkBtn");
+      if (wpCopyLinkBtn) {
+        wpCopyLinkBtn.addEventListener("click", function () {
+          const shareUrl = wpState.webUrl || wpBestShareUrl();
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(shareUrl).then(function () {
+              showToast("Ссылка скопирована");
+            }).catch(function () {
+              showToast("Код комнаты: " + wpState.code);
+            });
+          } else {
+            showToast("Код комнаты: " + wpState.code);
+          }
+        });
+      }
+      const wpHostLockToggle = document.getElementById("wpHostLockToggle");
+      if (wpHostLockToggle) {
+        wpHostLockToggle.addEventListener("change", function () {
+          if (!wpState.ws || !wpState.wsReady || !wpState.isHost) return;
+          try {
+            wpState.ws.send(JSON.stringify({ type: "host_lock", host_only: wpHostLockToggle.checked }));
+          } catch (e) {}
+        });
+      }
+      const wpChatForm = document.getElementById("wpChatForm");
+      if (wpChatForm) {
+        wpChatForm.addEventListener("submit", function (e) {
+          e.preventDefault();
+          const input = document.getElementById("wpChatInput");
+          if (!input || !wpState.ws || !wpState.wsReady) return;
+          const text = input.value.trim();
+          if (!text) return;
+          try {
+            wpState.ws.send(JSON.stringify({ type: "chat", text: text }));
+            input.value = "";
+          } catch (err) {}
+        });
+      }
+      const wpLeaveBtn = document.getElementById("wpLeaveBtn");
+      if (wpLeaveBtn) {
+        wpLeaveBtn.addEventListener("click", function () {
+          haptic("light");
+          wpLeaveRoom(false);
+        });
+      }
     })();
   </script>
 </body>
