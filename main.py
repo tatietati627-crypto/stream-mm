@@ -11489,6 +11489,7 @@ async def handle_sitemap_xml(request):
     if cached_xml is None:
         items = _get_cached_site_items()
         today_iso = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        seen_locs: set[str] = {base_url + "/"}
         urls_xml: list[str] = [
             f"<url><loc>{html.escape(base_url + '/', quote=True)}</loc><lastmod>{today_iso}</lastmod><changefreq>daily</changefreq><priority>1.0</priority></url>"
         ]
@@ -11498,9 +11499,11 @@ async def handle_sitemap_xml(request):
                 continue
             lastmod = str(it.get("updated_at") or "")[:10] or today_iso
             film_loc = f"{base_url}/film/{quote(slug, safe='-_.')}"
-            urls_xml.append(
-                f"<url><loc>{html.escape(film_loc, quote=True)}</loc><lastmod>{html.escape(lastmod, quote=True)}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>"
-            )
+            if film_loc not in seen_locs:
+                seen_locs.add(film_loc)
+                urls_xml.append(
+                    f"<url><loc>{html.escape(film_loc, quote=True)}</loc><lastmod>{html.escape(lastmod, quote=True)}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>"
+                )
             seasons = it.get("seasons") or []
             total_eps = sum(len(s.get("episodes") or []) for s in seasons)
             is_series = len(seasons) > 1 or total_eps > 1 or str(it.get("type") or "") in ("Сериал", "Аниме")
@@ -11508,9 +11511,11 @@ async def handle_sitemap_xml(request):
                 for s_obj in seasons:
                     sn = int(s_obj.get("season") or 1)
                     s_loc = f"{film_loc}/season-{sn}"
-                    urls_xml.append(
-                        f"<url><loc>{html.escape(s_loc, quote=True)}</loc><lastmod>{html.escape(lastmod, quote=True)}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>"
-                    )
+                    if s_loc not in seen_locs:
+                        seen_locs.add(s_loc)
+                        urls_xml.append(
+                            f"<url><loc>{html.escape(s_loc, quote=True)}</loc><lastmod>{html.escape(lastmod, quote=True)}</lastmod><changefreq>weekly</changefreq><priority>0.8</priority></url>"
+                        )
         xml_doc = (
             '<?xml version="1.0" encoding="UTF-8"?>\n'
             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
@@ -11526,7 +11531,10 @@ async def handle_sitemap_xml(request):
         body=cached_xml,
         content_type="application/xml",
         charset="utf-8",
-        headers={"Cache-Control": "public, max-age=1800"},
+        headers={
+            "Cache-Control": "public, max-age=1800, no-transform",
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 
