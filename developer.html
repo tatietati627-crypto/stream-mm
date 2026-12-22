@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-  <title>Kino+ Developers — Публичное API и плеер</title>
-  <meta name="description" content="Документация, получение API-ключей и подключение Pro-тарифа с защищённым embed-плеером Kino+." />
+  <title>Kino+ Developers</title>
+  <meta name="description" content="API v1 и embed-плеер Kino+." />
   <style>
     :root {
       --bg: #08080c;
-      --surface: #101017;
-      --surface-2: #171720;
-      --surface-3: #1f1f2b;
+      --surface: #111118;
+      --surface-2: #181822;
+      --surface-3: #222230;
       --line: rgba(255, 255, 255, 0.085);
       --line-strong: rgba(255, 255, 255, 0.16);
       --text: #f5f5f7;
@@ -24,12 +24,12 @@
       --amber-soft: rgba(245, 158, 11, 0.14);
       --red: #ef4444;
       --red-soft: rgba(239, 68, 68, 0.14);
-      --blue: #38bdf8;
-      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
-      --radius: 16px;
-      --radius-sm: 10px;
-      --container: 1120px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Arial, sans-serif;
+      --radius: 20px;
+      --radius-sm: 14px;
+      --pill: 999px;
+      --container: 1080px;
     }
 
     * { box-sizing: border-box; }
@@ -37,13 +37,12 @@
     body {
       margin: 0;
       background:
-        radial-gradient(900px 420px at 85% -6%, rgba(238, 80, 135, 0.12), transparent 60%),
-        radial-gradient(700px 360px at 10% 0%, rgba(56, 189, 248, 0.06), transparent 60%),
+        radial-gradient(880px 380px at 84% -6%, rgba(238, 80, 135, 0.13), transparent 60%),
         var(--bg);
       color: var(--text);
       font-family: var(--sans);
       font-size: 15px;
-      line-height: 1.55;
+      line-height: 1.5;
       -webkit-font-smoothing: antialiased;
       min-height: 100vh;
     }
@@ -62,41 +61,38 @@
       position: sticky;
       top: 0;
       z-index: 40;
-      background: rgba(8, 8, 12, 0.82);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
+      background: rgba(8, 8, 12, 0.8);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
       border-bottom: 1px solid var(--line);
     }
     .topbar-inner {
       display: flex;
       align-items: center;
-      gap: 20px;
+      gap: 18px;
       height: 64px;
     }
     .brand {
       display: inline-flex;
       align-items: center;
       gap: 10px;
-      font-weight: 800;
-      letter-spacing: -0.02em;
-      font-size: 17px;
       white-space: nowrap;
+      flex-shrink: 0;
     }
-    .brand-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 99px;
-      background: var(--accent);
-      box-shadow: 0 0 18px rgba(238, 80, 135, 0.75);
+    .brand-logo-svg {
+      height: 26px;
+      width: auto;
+      display: block;
     }
     .brand-sub {
       color: var(--muted);
-      font-weight: 600;
-      font-size: 12px;
-      letter-spacing: 0.02em;
-      padding: 2px 7px;
+      font-weight: 700;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 3px 9px;
       border: 1px solid var(--line-strong);
-      border-radius: 6px;
+      border-radius: var(--pill);
     }
     .nav {
       display: flex;
@@ -109,43 +105,43 @@
     }
     .nav::-webkit-scrollbar { display: none; }
     .nav a {
-      padding: 7px 12px;
-      border-radius: 8px;
+      padding: 7px 14px;
+      border-radius: var(--pill);
       color: var(--muted);
       font-size: 13.5px;
       font-weight: 600;
       white-space: nowrap;
       transition: color .15s, background .15s;
     }
-    .nav a:hover { color: var(--text); background: rgba(255,255,255,0.05); }
+    .nav a:hover { color: var(--text); background: rgba(255,255,255,0.06); }
     .topbar-actions {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 8px;
       white-space: nowrap;
     }
 
-    /* Buttons */
+    /* Buttons (all rounded pills) */
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
       gap: 8px;
-      height: 40px;
-      padding: 0 16px;
-      border-radius: 10px;
+      height: 44px;
+      padding: 0 22px;
+      border-radius: var(--pill);
       border: 1px solid var(--line-strong);
       background: var(--surface-2);
       color: var(--text);
-      font-size: 13.5px;
+      font-size: 14px;
       font-weight: 650;
       cursor: pointer;
       transition: transform .12s, background .15s, border-color .15s, opacity .15s;
       white-space: nowrap;
     }
     .btn:hover:not(:disabled) { background: var(--surface-3); border-color: rgba(255,255,255,0.24); }
-    .btn:active:not(:disabled) { transform: scale(0.985); }
-    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn:active:not(:disabled) { transform: scale(0.975); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
     .btn-primary {
       background: var(--accent);
       border-color: var(--accent);
@@ -155,7 +151,7 @@
     .btn-light {
       background: #f5f5f7;
       border-color: #f5f5f7;
-      color: #0b0b10;
+      color: #09090d;
     }
     .btn-light:hover:not(:disabled) { background: #ffffff; border-color: #ffffff; }
     .btn-ghost {
@@ -163,71 +159,50 @@
       border-color: transparent;
       color: var(--muted);
     }
-    .btn-ghost:hover:not(:disabled) { color: var(--text); background: rgba(255,255,255,0.06); border-color: transparent; }
+    .btn-ghost:hover:not(:disabled) { color: var(--text); background: rgba(255,255,255,0.07); border-color: transparent; }
     .btn-danger {
       background: var(--red-soft);
       border-color: rgba(239, 68, 68, 0.28);
       color: #fca5a5;
     }
     .btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.24); }
-    .btn-sm { height: 32px; padding: 0 11px; font-size: 12.5px; border-radius: 8px; }
+    .btn-sm { height: 34px; padding: 0 14px; font-size: 12.5px; }
 
     /* Sections */
-    section { padding: 64px 0; border-bottom: 1px solid var(--line); }
+    section { padding: 56px 0; border-bottom: 1px solid var(--line); }
     section:last-of-type { border-bottom: 0; }
-    .section-eyebrow {
-      font-family: var(--mono);
-      font-size: 12px;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      color: var(--accent);
-      font-weight: 700;
-      margin-bottom: 10px;
-    }
     .section-title {
-      font-size: clamp(26px, 3.6vw, 34px);
+      font-size: clamp(24px, 3.4vw, 32px);
       font-weight: 800;
       letter-spacing: -0.025em;
-      margin: 0 0 10px;
+      margin: 0 0 22px;
       line-height: 1.15;
-    }
-    .section-sub {
-      margin: 0 0 28px;
-      color: var(--muted);
-      max-width: 660px;
-      font-size: 15.5px;
     }
 
     /* Hero */
-    .hero { padding: 68px 0 64px; }
+    .hero { padding: 62px 0 56px; }
     .hero-grid {
       display: grid;
-      grid-template-columns: 1.15fr 0.85fr;
-      gap: 36px;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 32px;
       align-items: center;
     }
     .hero h1 {
-      font-size: clamp(32px, 5vw, 50px);
+      font-size: clamp(32px, 5vw, 48px);
       line-height: 1.07;
       letter-spacing: -0.035em;
       margin: 0 0 16px;
       font-weight: 850;
     }
     .hero h1 span { color: var(--accent); }
-    .hero p {
-      margin: 0 0 26px;
-      color: var(--muted);
-      font-size: 16.5px;
-      max-width: 520px;
-    }
-    .hero-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
+    .hero-cta { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 18px; }
     .base-url-line {
       display: inline-flex;
       align-items: center;
       gap: 10px;
-      padding: 8px 12px;
+      padding: 8px 14px;
       border: 1px solid var(--line);
-      border-radius: 10px;
+      border-radius: var(--pill);
       background: var(--surface);
       font-family: var(--mono);
       font-size: 12.5px;
@@ -235,7 +210,6 @@
       max-width: 100%;
       overflow-x: auto;
     }
-    .base-url-label { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
 
     /* Code blocks */
     .code-card {
@@ -260,8 +234,8 @@
       color: var(--muted);
       font-size: 12px;
       font-weight: 650;
-      padding: 5px 10px;
-      border-radius: 6px;
+      padding: 6px 12px;
+      border-radius: var(--pill);
       cursor: pointer;
     }
     .code-tab.active { background: var(--surface-3); color: var(--text); }
@@ -273,21 +247,20 @@
       font-size: 12.5px;
       line-height: 1.6;
       color: #e4e4e7;
-      tab-size: 2;
     }
     .code-inline {
       font-family: var(--mono);
       font-size: 12.5px;
-      padding: 2px 6px;
-      border-radius: 6px;
+      padding: 2px 7px;
+      border-radius: 7px;
       background: var(--surface-2);
       border: 1px solid var(--line);
       color: #f4f4f5;
     }
 
     /* Cards & grids */
-    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
-    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
     .card {
       background: var(--surface);
       border: 1px solid var(--line);
@@ -298,11 +271,10 @@
       display: flex;
       flex-direction: column;
       gap: 16px;
-      position: relative;
     }
     .plan-card.is-pro {
-      background: linear-gradient(180deg, rgba(238, 80, 135, 0.08) 0%, var(--surface) 45%);
-      border-color: rgba(238, 80, 135, 0.35);
+      background: linear-gradient(180deg, rgba(238, 80, 135, 0.09) 0%, var(--surface) 48%);
+      border-color: rgba(238, 80, 135, 0.36);
     }
     .plan-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
     .plan-name { font-size: 20px; font-weight: 800; }
@@ -319,7 +291,7 @@
       color: #d4d4dc;
       flex: 1;
     }
-    .plan-list li { display: flex; align-items: flex-start; gap: 9px; }
+    .plan-list li { display: flex; align-items: center; gap: 9px; }
     .check { color: var(--green); font-weight: 800; flex-shrink: 0; }
     .dash { color: var(--dim); font-weight: 700; flex-shrink: 0; }
 
@@ -328,8 +300,8 @@
       display: inline-flex;
       align-items: center;
       gap: 5px;
-      padding: 3px 9px;
-      border-radius: 6px;
+      padding: 3px 10px;
+      border-radius: var(--pill);
       font-family: var(--mono);
       font-size: 11px;
       font-weight: 700;
@@ -357,19 +329,19 @@
 
     .meter {
       height: 6px;
-      border-radius: 99px;
+      border-radius: var(--pill);
       background: var(--surface-3);
       overflow: hidden;
       margin-top: 10px;
     }
-    .meter > span { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width .3s; }
+    .meter > span { display: block; height: 100%; background: var(--accent); border-radius: var(--pill); transition: width .3s; }
 
     .chart-wrap {
       display: flex;
       align-items: flex-end;
       gap: 6px;
-      height: 112px;
-      padding: 14px 4px 0;
+      height: 106px;
+      padding: 10px 4px 0;
     }
     .chart-col {
       flex: 1;
@@ -385,13 +357,13 @@
       width: 100%;
       max-width: 28px;
       min-height: 3px;
-      border-radius: 5px 5px 2px 2px;
-      background: linear-gradient(180deg, var(--accent), rgba(238, 80, 135, 0.35));
+      border-radius: 6px 6px 2px 2px;
+      background: linear-gradient(180deg, var(--accent), rgba(238, 80, 135, 0.32));
       transition: height .25s;
     }
     .chart-day { font-family: var(--mono); font-size: 10px; color: var(--dim); }
 
-    /* Keys & tables */
+    /* Tables */
     .table-wrap { overflow-x: auto; }
     table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
     th, td {
@@ -400,15 +372,15 @@
       border-bottom: 1px solid var(--line);
       vertical-align: middle;
     }
-    th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--dim); font-weight: 700; }
+    th { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--dim); font-weight: 700; }
     tr:last-child td { border-bottom: 0; }
     .mono { font-family: var(--mono); font-size: 12.5px; }
 
     /* Docs layout */
     .docs-grid {
       display: grid;
-      grid-template-columns: 230px minmax(0, 1fr);
-      gap: 28px;
+      grid-template-columns: 205px minmax(0, 1fr);
+      gap: 24px;
       align-items: start;
     }
     .docs-toc {
@@ -416,12 +388,13 @@
       top: 84px;
       display: flex;
       flex-direction: column;
-      gap: 2px;
+      gap: 3px;
     }
     .docs-toc a {
-      padding: 7px 10px;
-      border-radius: 8px;
+      padding: 8px 13px;
+      border-radius: var(--pill);
       font-size: 13px;
+      font-weight: 600;
       color: var(--muted);
       transition: color .15s, background .15s;
     }
@@ -430,27 +403,27 @@
       background: var(--surface);
       border: 1px solid var(--line);
       border-radius: var(--radius);
-      padding: 20px;
-      margin-bottom: 18px;
+      padding: 18px 20px;
+      margin-bottom: 14px;
     }
     .endpoint-head {
       display: flex;
       align-items: center;
       flex-wrap: wrap;
       gap: 10px;
-      margin-bottom: 10px;
+      margin-bottom: 8px;
     }
-    .endpoint-path { font-family: var(--mono); font-size: 14.5px; font-weight: 700; color: var(--text); }
-    .endpoint-desc { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+    .endpoint-path { font-family: var(--mono); font-size: 14px; font-weight: 700; color: var(--text); }
+    .endpoint-desc { margin: 0 0 12px; color: var(--muted); font-size: 13.5px; }
     .params-list {
-      margin: 0 0 14px;
+      margin: 0;
       padding: 0;
       list-style: none;
       border-top: 1px solid var(--line);
     }
     .params-list li {
       display: grid;
-      grid-template-columns: 150px 1fr;
+      grid-template-columns: 140px 1fr;
       gap: 12px;
       padding: 8px 0;
       border-bottom: 1px solid var(--line);
@@ -462,79 +435,112 @@
     .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
     .field label { font-size: 12.5px; font-weight: 650; color: #d4d4dc; }
     .input {
-      height: 40px;
-      padding: 0 12px;
-      border-radius: 9px;
+      height: 44px;
+      padding: 0 16px;
+      border-radius: var(--radius-sm);
       border: 1px solid var(--line-strong);
       background: #0b0b11;
       color: var(--text);
-      font-size: 13.5px;
+      font-size: 14px;
       outline: none;
       transition: border-color .15s;
       width: 100%;
     }
     .input:focus { border-color: var(--accent); }
-    textarea.input { height: auto; padding: 10px 12px; min-height: 76px; resize: vertical; }
-    .input-hint { font-size: 12px; color: var(--dim); }
+    textarea.input { height: auto; padding: 12px 16px; min-height: 80px; resize: vertical; }
 
-    /* Modals */
+    /* Seamless Bottom Sheets (edge-to-edge bottom + left + right) */
     .modal-backdrop {
       position: fixed;
       inset: 0;
       z-index: 90;
-      background: rgba(0, 0, 0, 0.72);
+      background: rgba(0, 0, 0, 0.62);
       backdrop-filter: blur(8px);
-      display: none;
-      align-items: center;
-      justify-content: center;
-      padding: 16px;
+      -webkit-backdrop-filter: blur(8px);
+      display: flex;
+      align-items: flex-end;
+      justify-content: stretch;
+      padding: 0;
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+      transition: opacity 0.28s ease, visibility 0.28s ease;
     }
-    .modal-backdrop.open { display: flex; }
+    .modal-backdrop.open {
+      opacity: 1;
+      visibility: visible;
+      pointer-events: auto;
+    }
     .modal {
       width: 100%;
-      max-width: 440px;
+      max-width: 100%;
+      margin: 0;
       background: var(--surface);
-      border: 1px solid var(--line-strong);
-      border-radius: 18px;
-      padding: 24px;
-      box-shadow: 0 28px 80px rgba(0,0,0,0.6);
-      max-height: 92vh;
+      border-top: 1px solid var(--line-strong);
+      border-left: 0;
+      border-right: 0;
+      border-bottom: 0;
+      border-radius: 28px 28px 0 0;
+      padding: 10px 20px calc(26px + env(safe-area-inset-bottom));
+      box-shadow: 0 -18px 60px rgba(0, 0, 0, 0.55);
+      max-height: 90vh;
       overflow-y: auto;
+      transform: translate3d(0, 100%, 0);
+      transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+    .modal-backdrop.open .modal {
+      transform: translate3d(0, 0, 0);
+    }
+    .modal-inner {
+      max-width: 520px;
+      margin: 0 auto;
+    }
+    .sheet-grab {
+      width: 42px;
+      height: 4px;
+      border-radius: var(--pill);
+      background: rgba(255, 255, 255, 0.22);
+      margin: 2px auto 16px;
     }
     .modal-head {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      margin-bottom: 14px;
+      margin-bottom: 16px;
     }
-    .modal-title { margin: 0; font-size: 18px; font-weight: 800; }
+    .modal-title { margin: 0; font-size: 19px; font-weight: 800; letter-spacing: -0.02em; }
     .modal-close {
-      background: transparent;
-      border: 0;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
       color: var(--muted);
       font-size: 20px;
+      line-height: 1;
       cursor: pointer;
-      width: 32px;
-      height: 32px;
-      border-radius: 8px;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
     }
-    .modal-close:hover { background: var(--surface-2); color: var(--text); }
+    .modal-close:hover { background: var(--surface-3); color: var(--text); }
 
     .tabs-bar {
       display: flex;
       gap: 4px;
       padding: 4px;
-      border-radius: 10px;
+      border-radius: var(--pill);
       background: #0b0b11;
       border: 1px solid var(--line);
       margin-bottom: 16px;
     }
     .tabs-bar button {
       flex: 1;
-      height: 34px;
+      height: 36px;
       border: 0;
-      border-radius: 7px;
+      border-radius: var(--pill);
       background: transparent;
       color: var(--muted);
       font-size: 13px;
@@ -544,9 +550,9 @@
     .tabs-bar button.active { background: var(--surface-3); color: var(--text); }
 
     .alert {
-      padding: 11px 13px;
-      border-radius: 10px;
-      font-size: 13px;
+      padding: 12px 15px;
+      border-radius: var(--radius-sm);
+      font-size: 13.5px;
       line-height: 1.45;
       border: 1px solid var(--line);
       background: var(--surface-2);
@@ -561,26 +567,26 @@
       display: flex;
       align-items: center;
       gap: 8px;
-      padding: 12px;
-      border-radius: 10px;
+      padding: 13px 15px;
+      border-radius: var(--radius-sm);
       background: #09090e;
       border: 1px solid rgba(238, 80, 135, 0.35);
       font-family: var(--mono);
       font-size: 12.5px;
       word-break: break-all;
-      margin: 10px 0 14px;
+      margin: 10px 0 16px;
     }
 
     .toast {
       position: fixed;
-      bottom: 24px;
+      bottom: calc(22px + env(safe-area-inset-bottom));
       left: 50%;
       transform: translateX(-50%) translateY(16px);
-      background: #1b1b24;
+      background: #1b1b26;
       border: 1px solid var(--line-strong);
       color: var(--text);
-      padding: 10px 16px;
-      border-radius: 10px;
+      padding: 10px 18px;
+      border-radius: var(--pill);
       font-size: 13px;
       font-weight: 600;
       opacity: 0;
@@ -588,11 +594,12 @@
       transition: opacity .2s, transform .2s;
       z-index: 120;
       box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+      white-space: nowrap;
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
     footer {
-      padding: 28px 0 42px;
+      padding: 26px 0 40px;
       border-top: 1px solid var(--line);
       color: var(--dim);
       font-size: 13px;
@@ -623,27 +630,33 @@
     @media (max-width: 560px) {
       .grid-3 { grid-template-columns: 1fr; }
       .params-list li { grid-template-columns: 1fr; gap: 3px; }
-      section { padding: 48px 0; }
-      .hero { padding: 44px 0 48px; }
+      section { padding: 44px 0; }
+      .hero { padding: 40px 0 44px; }
+      .brand-logo-svg { height: 22px; }
     }
   </style>
 </head>
 <body>
   <header class="topbar">
     <div class="container topbar-inner">
-      <a class="brand" href="/">
-        <span class="brand-dot" aria-hidden="true"></span>
-        <span>Kino+</span>
-        <span class="brand-sub">Developers</span>
+      <a class="brand" href="/" aria-label="Kino+">
+        <svg class="brand-logo-svg" viewBox="0 0 730 308" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Kino+">
+          <path d="M184.9,2.0C188.2,1.8 190.7,1.9 194.0,2.7C196.9,3.5 197.5,4.0 200.0,5.8C202.5,7.6 203.5,8.2 205.4,11.0C207.5,13.9 208.1,15.2 209.3,19.0C210.6,23.0 210.8,24.4 211.1,29.0C211.3,33.8 211.3,35.7 210.4,41.0C209.2,48.9 208.6,54.5 205.2,65.0C201.9,75.6 200.5,78.7 195.2,89.0C189.9,99.3 187.9,102.5 181.1,112.0C174.3,121.5 172.5,123.6 164.4,132.0C155.4,141.2 140.4,154.0 140.4,154.0C140.4,154.0 152.7,165.7 159.3,173.0C164.7,178.9 165.7,180.4 170.3,187.0C175.3,194.3 177.4,197.2 182.2,206.0C187.1,214.8 188.6,218.0 192.4,227.0C196.0,235.8 196.7,237.8 199.1,247.0C201.8,256.9 202.9,261.9 204.3,272.0C205.6,281.4 205.6,286.6 205.4,293.0C205.3,296.7 204.6,298.6 203.4,301.0C202.5,302.9 201.6,303.3 200.0,304.1C198.4,304.9 197.5,304.7 196.0,304.7C194.6,304.8 194.2,304.9 193.0,304.2C191.4,303.4 189.8,303.2 188.9,301.0C185.5,292.2 183.4,279.2 177.3,264.0C171.3,249.1 169.7,245.7 161.3,232.0C152.5,217.7 146.3,210.2 137.3,199.0C130.4,190.4 126.4,186.7 120.6,181.0C116.6,177.0 116.6,172.5 111.0,172.9C102.7,173.7 95.7,180.9 83.0,184.2C70.3,187.5 53.2,188.0 53.2,188.0C53.2,188.0 55.5,265.0 55.1,289.0C55.0,293.0 53.8,294.3 51.3,297.0C48.9,299.7 47.7,300.4 44.0,301.4C39.7,302.5 36.6,302.3 32.0,302.1C27.9,301.8 25.7,301.4 23.0,300.1C20.9,299.0 20.6,297.8 19.7,296.0C18.8,294.4 19.0,293.8 18.9,292.0C18.2,284.3 16.9,275.0 16.8,261.0C16.5,235.9 19.1,197.6 17.5,178.0C17.2,173.5 12.3,174.6 9.5,172.0C7.0,169.6 6.2,169.2 4.8,166.0C3.1,162.0 2.2,158.4 1.8,154.0C1.4,150.4 2.0,149.3 2.8,146.0C3.6,142.7 3.7,141.8 5.6,139.0C8.7,134.2 16.3,132.5 17.1,124.0C19.5,95.6 15.8,36.0 16.9,10.0C17.0,7.0 19.1,6.5 22.0,5.6C26.0,4.4 30.4,4.2 35.0,4.5C38.7,4.8 40.2,5.4 42.9,7.0C45.5,8.6 46.9,9.0 47.3,12.0C48.9,22.6 49.4,35.6 50.3,55.0C51.4,77.4 52.0,114.0 52.0,114.0C52.0,114.0 59.8,114.4 66.0,115.7C72.8,117.2 75.5,117.8 83.0,120.6C90.9,123.5 95.2,125.5 102.0,128.9C107.6,131.7 114.0,136.1 114.0,136.1C114.0,136.1 121.2,130.9 126.5,126.0C133.6,119.4 138.4,114.8 146.2,106.0C153.9,97.4 155.6,95.4 162.2,86.0C168.8,76.5 171.0,73.3 176.5,63.0C182.0,52.7 184.4,46.5 187.1,39.0C188.7,34.7 188.8,32.3 189.1,29.0C189.2,26.7 189.0,25.8 188.4,24.0C187.7,22.3 187.4,21.6 186.0,20.6C184.6,19.7 183.7,19.0 182.0,19.8C179.6,20.8 177.2,24.1 175.0,25.5C173.8,26.3 173.3,26.6 172.0,26.1C170.6,25.5 169.5,24.8 168.7,23.0C168.0,21.2 168.2,20.2 168.6,18.0C169.1,15.6 169.4,14.5 170.7,12.0C172.2,9.5 173.2,8.4 175.0,6.6C176.6,5.0 177.0,4.7 179.0,3.7C181.2,2.7 182.2,2.2 184.9,2.0Z M52.0,135.8L53.0,165.2C53.0,165.2 62.6,165.6 70.0,163.4C78.2,160.9 90.3,154.0 90.3,154.0C90.3,154.0 77.4,144.6 69.0,140.6C61.8,137.2 52.0,135.8 52.0,135.8Z" fill="#ffffff" fill-rule="evenodd"/>
+          <path d="M253.6,151.0C255.4,150.7 257.2,150.3 260.0,150.8C263.0,151.3 264.6,151.7 267.0,153.5C269.4,155.3 269.8,156.3 271.1,159.0C272.3,161.7 272.4,162.8 272.5,166.0C273.6,192.4 276.1,252.2 276.2,279.0C276.2,283.1 275.5,285.0 273.0,287.6C270.5,290.2 268.8,290.2 265.0,290.8C261.0,291.3 258.5,291.0 255.0,290.1C252.0,289.4 251.0,289.0 248.9,287.0C246.9,285.0 246.6,283.9 245.7,281.0C244.6,276.8 243.9,273.9 243.6,268.0C243.1,258.1 242.9,250.4 243.5,236.0C244.2,219.1 245.1,208.6 246.7,191.0C248.2,175.2 249.7,164.6 250.8,156.0C251.0,154.1 251.3,153.1 251.9,152.0C252.3,151.2 252.7,151.1 253.6,151.0Z" fill="#ffffff" fill-rule="evenodd"/>
+          <path d="M281.4,27.0C287.8,25.8 289.7,25.8 296.0,26.1C302.3,26.5 305.0,27.0 310.0,28.6C314.2,29.8 315.6,30.4 318.7,33.0C321.8,35.6 320.9,38.5 324.0,40.4C327.1,42.3 329.5,40.6 333.0,41.8C336.4,42.9 337.3,43.7 340.0,45.7C342.7,47.7 343.4,48.3 345.2,51.0C347.0,53.7 347.8,54.6 348.4,58.0C349.1,62.0 349.0,64.6 348.4,69.0C347.7,73.2 347.4,74.2 345.4,78.0C342.7,83.1 340.2,86.9 336.2,92.0C332.7,96.5 331.7,97.2 327.5,101.0C323.0,105.0 321.4,106.3 316.0,110.0C310.2,114.0 307.2,115.9 301.0,119.0C295.4,121.9 293.9,122.6 288.0,124.4C282.1,126.1 279.5,126.5 274.0,127.2C269.1,127.7 267.9,127.7 263.0,127.2C256.8,126.6 251.5,122.8 246.0,124.3C240.5,125.8 241.1,131.9 238.0,134.1C235.8,135.6 234.3,135.0 232.0,134.1C229.7,133.2 229.2,132.2 227.6,130.0C226.0,127.8 225.5,126.6 224.7,124.0C223.9,121.4 223.7,120.6 223.8,118.0C224.0,115.4 226.1,114.6 225.2,112.0C224.1,108.5 220.8,106.2 218.7,102.0C216.7,98.2 216.2,97.2 215.6,93.0C215.0,88.4 215.0,85.6 215.7,81.0C216.3,76.8 216.6,75.8 218.7,72.0C221.5,66.7 223.4,63.1 228.7,57.0C234.0,50.8 235.9,49.0 243.0,43.8C250.3,38.4 253.6,36.3 262.0,32.6C270.3,29.0 273.9,28.4 281.4,27.0Z M263.0,54.9C259.0,56.4 255.7,57.5 251.0,60.8C246.3,64.2 244.8,66.0 241.6,70.0C238.7,73.6 237.8,74.8 236.6,79.0C235.5,83.2 236.3,89.0 236.3,89.0L269.7,55.0C269.7,55.0 269.5,54.1 269.0,54.1C267.5,54.1 265.6,54.0 263.0,54.9Z M316.0,57.0C310.9,57.4 307.9,58.1 302.0,60.8C295.4,63.9 292.6,65.5 286.0,70.9C278.9,76.7 275.8,79.9 269.7,87.0C264.0,93.7 258.6,103.0 258.6,103.0C258.6,103.0 266.0,104.4 272.0,104.0C278.7,103.7 282.2,103.1 289.0,101.4C295.5,99.8 297.1,99.2 303.0,96.4C308.9,93.5 310.9,92.6 316.0,88.4C321.1,84.1 323.5,81.9 326.3,77.0C328.8,72.6 328.3,69.3 328.7,66.0C329.0,64.2 328.9,63.6 328.1,62.0C327.2,60.4 326.9,59.4 325.0,58.6C322.3,57.5 320.1,56.5 316.0,57.0Z" fill="#ffffff" fill-rule="evenodd"/>
+          <path d="M380.5,130.0C382.6,129.3 385.2,128.9 388.0,130.8C392.4,133.6 395.7,136.7 400.3,143.0C405.7,150.3 408.0,154.5 412.4,164.0C416.8,173.5 417.7,177.0 420.4,186.0C422.8,194.4 423.3,196.3 424.3,205.0C425.5,214.2 425.7,218.8 425.5,228.0C425.3,236.6 424.8,239.7 423.4,247.0C422.1,253.5 421.6,255.3 419.2,261.0C416.7,266.7 415.9,268.6 412.3,273.0C408.8,277.3 407.0,278.8 403.0,281.1C399.4,283.1 398.1,283.5 394.0,283.1C389.8,282.7 387.7,282.3 384.0,279.2C378.9,275.0 375.5,271.8 370.7,264.0C361.8,249.2 350.5,224.8 343.3,212.0C341.5,208.8 338.0,205.9 338.0,205.9C338.0,205.9 335.9,209.1 335.7,212.0C334.6,223.9 334.4,245.0 333.2,260.0C332.5,269.1 331.6,274.3 330.3,280.0C329.7,282.9 329.0,283.9 327.6,286.0C326.3,287.8 325.9,288.4 324.0,289.3C322.1,290.3 321.2,290.5 319.0,290.4C316.8,290.4 316.0,290.5 314.0,289.3C311.7,287.8 310.4,286.9 308.6,284.0C306.6,280.6 305.8,278.7 304.8,274.0C303.6,268.3 303.3,265.2 303.1,258.0C302.8,250.5 302.9,248.1 303.8,240.0C304.8,230.1 305.3,225.0 307.7,213.0C310.1,200.7 311.8,193.7 314.7,184.0C316.8,177.0 317.9,174.1 320.8,169.0C323.3,164.7 325.5,162.7 328.0,160.7C329.4,159.5 330.2,159.7 332.0,159.7C333.8,159.7 334.4,159.6 336.0,160.6C338.3,162.0 340.2,162.9 342.4,166.0C353.7,182.6 376.5,219.2 387.7,236.0C389.7,239.1 391.4,240.7 393.0,242.2C393.7,242.8 394.3,242.9 395.0,242.7C395.7,242.4 396.1,241.9 396.2,241.0C396.5,236.7 396.7,231.1 396.3,223.0C395.9,214.9 396.1,212.4 394.2,204.0C390.3,186.4 382.1,158.4 378.6,143.0C377.7,139.0 377.9,136.9 378.3,134.0C378.6,132.0 378.5,130.6 380.5,130.0Z" fill="#ffffff" fill-rule="evenodd"/>
+          <path d="M507.8,145.0C515.0,143.9 516.9,143.9 524.0,144.7C531.1,145.5 535.2,146.9 540.0,148.6C543.0,149.6 544.0,150.5 546.0,152.3C547.8,154.0 548.6,155.4 549.0,157.0C549.4,158.3 549.0,158.9 548.0,159.8C546.7,160.9 543.2,162.0 543.2,162.0C543.2,162.0 554.9,163.5 561.0,165.9C566.2,168.0 567.8,169.7 571.2,173.0C574.2,176.0 574.6,177.1 576.4,181.0C578.4,185.4 579.2,187.5 580.3,193.0C581.4,198.5 581.6,200.1 581.4,206.0C581.2,212.2 580.8,214.8 579.2,221.0C577.7,227.1 576.9,228.5 574.3,234.0C571.7,239.5 571.0,240.9 567.4,246.0C563.8,251.1 562.6,252.5 558.0,257.1C553.1,262.0 551.2,263.9 545.0,268.3C538.8,272.7 537.0,273.7 530.0,277.1C522.7,280.7 520.4,281.9 512.0,284.4C503.6,286.8 499.3,287.4 492.0,288.3C486.2,289.0 484.0,285.9 479.0,288.5C474.0,291.1 472.3,297.2 469.4,300.0C468.3,301.2 466.0,301.4 466.0,301.4C466.0,301.4 460.4,294.8 457.8,289.0C455.2,283.2 456.8,281.0 454.3,275.0C451.7,268.4 448.7,265.6 445.7,259.0C443.0,252.9 442.2,251.5 440.8,245.0C439.1,237.1 437.9,232.5 437.9,223.0C437.8,213.5 439.2,209.0 440.7,202.0C441.8,196.9 442.5,195.8 444.7,191.0C446.9,186.2 447.4,184.5 450.8,180.0C455.3,174.0 459.7,169.1 465.0,163.9C469.0,160.1 470.4,159.5 475.0,156.6C479.6,153.6 480.7,152.6 486.0,150.7C493.2,148.2 499.5,146.3 507.8,145.0Z M518.0,165.8C513.9,166.7 510.1,167.4 504.0,169.8C497.8,172.2 495.0,173.7 490.0,176.9C485.7,179.6 484.9,180.5 481.3,184.0C477.7,187.5 476.6,188.5 473.7,193.0C470.3,198.3 468.2,202.3 465.8,208.0C463.8,212.7 463.4,213.9 462.7,219.0C462.0,224.5 462.2,228.3 462.5,233.0C462.7,236.4 463.4,238.7 464.0,240.5C464.2,241.0 465.1,241.0 465.1,241.0C465.1,241.0 472.8,220.7 478.6,209.0C483.7,199.0 485.5,196.0 491.8,188.0C497.7,180.4 500.2,177.6 507.0,172.8C513.3,168.4 522.7,166.0 522.7,166.0C522.7,166.0 520.1,165.4 518.0,165.8Z M537.0,187.8C531.9,188.6 530.0,190.2 526.0,192.6C522.3,194.9 521.7,195.8 518.8,199.0C515.6,202.4 514.3,203.6 511.6,208.0C507.4,214.8 504.4,219.8 499.7,230.0C494.9,240.4 490.0,255.2 490.0,255.2C490.0,255.2 497.8,255.6 504.0,254.2C510.8,252.7 514.2,251.5 521.0,248.2C527.7,245.0 529.3,244.1 535.0,239.4C541.2,234.3 544.5,231.2 549.2,225.0C553.4,219.4 554.3,216.9 556.1,211.0C557.8,205.4 557.5,202.0 557.2,198.0C557.0,195.5 556.3,194.9 554.6,193.0C552.8,191.0 552.0,189.8 549.0,188.9C545.1,187.8 542.1,187.0 537.0,187.8Z" fill="#ffffff" fill-rule="evenodd"/>
+          <path d="M656.3,99.0C660.0,98.9 663.6,98.7 668.0,99.8C672.1,100.8 676.3,104.0 676.3,104.0C676.3,104.0 673.8,112.1 673.4,119.0C672.9,129.0 674.0,149.5 674.0,149.5C674.0,149.5 707.7,144.6 718.0,143.6C719.5,143.5 719.9,144.2 721.0,145.3C722.2,146.5 722.8,147.1 723.5,149.0C724.7,152.2 725.9,155.6 726.4,160.0C726.9,164.0 726.8,166.2 726.0,169.0C725.5,171.1 725.1,172.3 723.0,172.7C711.8,174.5 675.0,177.2 675.0,177.2C675.0,177.2 679.6,213.5 679.6,225.0C679.6,227.9 677.6,228.2 675.0,229.4C671.8,230.9 668.3,231.5 665.0,231.9C662.8,232.2 662.1,232.0 660.0,231.3C657.6,230.5 656.3,230.3 654.0,228.2C651.5,225.9 650.0,224.8 648.6,221.0C647.0,216.8 647.0,214.5 646.8,209.0C646.4,199.7 647.0,178.6 647.0,178.6C647.0,178.6 633.8,178.4 625.0,177.2C616.8,176.1 612.9,175.5 607.0,173.3C602.5,171.7 600.7,170.9 598.0,167.6C595.3,164.2 594.7,162.3 594.6,158.0C594.5,153.7 595.4,151.4 597.5,148.0C599.5,144.7 600.2,142.3 604.0,142.5C610.3,142.8 616.5,147.5 626.0,149.3C635.3,151.1 647.0,150.7 647.0,150.7C647.0,150.7 647.7,115.1 648.6,104.0C648.7,102.0 649.3,101.4 651.0,100.3C652.7,99.2 653.8,99.1 656.3,99.0Z" fill="#ffffff" fill-rule="evenodd"/>
+        </svg>
+        <span class="brand-sub">API</span>
       </a>
       <nav class="nav" aria-label="Разделы">
         <a href="#pricing">Тарифы</a>
         <a href="#cabinet">Кабинет</a>
-        <a href="#docs">Документация</a>
-        <a href="#playground">Песочница</a>
+        <a href="#docs">Docs</a>
+        <a href="#playground">Тест</a>
       </nav>
       <div class="topbar-actions">
-        <a class="btn btn-ghost btn-sm" href="/">К сайту</a>
         <button class="btn btn-primary btn-sm" id="headerAuthBtn" type="button">Войти</button>
       </div>
     </div>
@@ -654,33 +667,24 @@
     <section class="hero" id="overview">
       <div class="container hero-grid">
         <div>
-          <div class="section-eyebrow">Public REST API · v1</div>
-          <h1>Каталог, поиск и <span>плеер Kino+</span> для вашего проекта</h1>
-          <p>
-            Единый API с фильмами, сериалами, рейтингами Кинопоиска / IMDb / TMDB, постерами, описаниями и списком озвучек.
-            На тарифе Pro подключается защищённый embed-плеер с оплатой через Telegram <strong>@send</strong>.
-          </p>
+          <h1>Каталог и <span>плеер</span> по API</h1>
           <div class="hero-cta">
-            <a class="btn btn-primary" href="#cabinet" id="heroStartBtn">Получить API-ключ</a>
-            <a class="btn" href="#docs">Открыть документацию</a>
+            <a class="btn btn-primary" href="#cabinet" id="heroStartBtn">Получить ключ</a>
+            <a class="btn" href="#docs">Документация</a>
           </div>
           <div class="base-url-line">
-            <span class="base-url-label">Base URL</span>
             <span id="baseUrlLabel">https://ikino.plus/api/v1</span>
           </div>
         </div>
         <div class="code-card">
           <div class="code-head">
             <div class="code-tabs">
-              <span class="code-tab active" style="cursor:default;">Быстрый старт · cURL</span>
+              <span class="code-tab active" style="cursor:default;">cURL</span>
             </div>
             <button class="btn btn-ghost btn-sm" type="button" data-copy-target="heroCurl">Копировать</button>
           </div>
           <pre class="code" id="heroCurl">curl -H "Authorization: Bearer ik_live_YOUR_KEY" \
-  "https://ikino.plus/api/v1/search?q=Интерстеллар"
-
-# Ответ: JSON с рейтингами, постером, жанрами,
-# сезонами и (на Pro) ссылкой на embed-плеер</pre>
+  "https://ikino.plus/api/v1/search?q=Интерстеллар"</pre>
         </div>
       </div>
     </section>
@@ -688,45 +692,37 @@
     <!-- Pricing -->
     <section id="pricing">
       <div class="container">
-        <div class="section-eyebrow">Тарифы</div>
-        <h2 class="section-title">Начните бесплатно, подключите плеер за $5</h2>
-        <p class="section-sub">Регистрация общая с аккаунтом Kino+ (через Telegram-бота или Email). Оплата Pro проходит через официальный бот <strong>@send</strong> (Crypto Pay).</p>
+        <h2 class="section-title">Тарифы</h2>
 
         <div class="grid-2">
           <div class="card plan-card">
             <div class="plan-head">
-              <div>
-                <div class="plan-name">Free</div>
-                <div style="font-size:13px;color:var(--muted);">Для каталогов, ботов и тестов</div>
-              </div>
+              <div class="plan-name">Free</div>
               <div class="plan-price">$0 <span>/ мес</span></div>
             </div>
             <ul class="plan-list">
-              <li><span class="check">✓</span><span>Полный каталог, поиск по названию / KP / IMDb / TMDB</span></li>
-              <li><span class="check">✓</span><span>Рейтинги, жанры, актёры, постеры, описания, озвучки</span></li>
-              <li><span class="check">✓</span><span>До <strong>60 запросов/мин</strong> и <strong>2 500/сутки</strong></span></li>
-              <li><span class="check">✓</span><span>1 активный API-ключ</span></li>
-              <li><span class="dash">—</span><span style="color:var(--dim);">Embed-плеер и ссылки на видеопотоки</span></li>
+              <li><span class="check">✓</span><span>Каталог и поиск (KP / IMDb / TMDB)</span></li>
+              <li><span class="check">✓</span><span>Рейтинги, постеры, описания, озвучки</span></li>
+              <li><span class="check">✓</span><span>60 req/мин · 2 500/сутки</span></li>
+              <li><span class="check">✓</span><span>1 ключ</span></li>
+              <li><span class="dash">—</span><span style="color:var(--dim);">Embed-плеер</span></li>
             </ul>
-            <button class="btn" type="button" data-action="go-cabinet">Создать бесплатный ключ</button>
+            <button class="btn" type="button" data-action="go-cabinet">Начать бесплатно</button>
           </div>
 
           <div class="card plan-card is-pro">
             <div class="plan-head">
-              <div>
-                <div class="plan-name" style="display:flex;align-items:center;gap:8px;">Pro <span class="tag tag-pro">Плеер</span></div>
-                <div style="font-size:13px;color:var(--muted);">Для сайтов, приложений и стриминга</div>
-              </div>
-              <div class="plan-price">$<span id="proPriceNum" style="font-size:inherit;color:inherit;font-weight:inherit;">5</span> <span>/ 30 дней</span></div>
+              <div class="plan-name" style="display:flex;align-items:center;gap:8px;">Pro <span class="tag tag-pro">Плеер</span></div>
+              <div class="plan-price">$<span id="proPriceNum" style="font-size:inherit;color:inherit;font-weight:inherit;">5</span> <span>/ мес</span></div>
             </div>
             <ul class="plan-list">
-              <li><span class="check">✓</span><span>Всё из тарифа Free без ограничений на метаданные</span></li>
-              <li><span class="check">✓</span><span><strong>Embed-плеер</strong> с переключением сезонов, серий и озвучек</span></li>
-              <li><span class="check">✓</span><span>Временные подписанные ссылки (защита от парсинга)</span></li>
-              <li><span class="check">✓</span><span>До <strong>300 запросов/мин</strong> и <strong>100 000/сутки</strong></span></li>
-              <li><span class="check">✓</span><span>До 5 ключей + привязка разрешённых доменов</span></li>
+              <li><span class="check">✓</span><span>Всё из Free</span></li>
+              <li><span class="check">✓</span><span><strong>Embed-плеер</strong> с сериями и озвучками</span></li>
+              <li><span class="check">✓</span><span>Временные подписанные ссылки (4ч)</span></li>
+              <li><span class="check">✓</span><span>300 req/мин · 100 000/сутки</span></li>
+              <li><span class="check">✓</span><span>5 ключей · привязка доменов</span></li>
             </ul>
-            <button class="btn btn-primary" type="button" id="pricingProBtn">Подключить Pro через @send</button>
+            <button class="btn btn-primary" type="button" id="pricingProBtn">Оплатить через @send</button>
           </div>
         </div>
       </div>
@@ -735,79 +731,71 @@
     <!-- Cabinet -->
     <section id="cabinet">
       <div class="container">
-        <div class="section-eyebrow">Кабинет разработчика</div>
-        <h2 class="section-title">API-ключи, подписка и статистика</h2>
-        <p class="section-sub">Ключи хранятся на сервере только в виде хэша — готовый ключ показывается один раз при создании.</p>
+        <h2 class="section-title">Кабинет</h2>
 
         <div id="cabGuest" class="card" style="display:none;">
-          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;">
-            <div>
-              <div style="font-size:17px;font-weight:800;margin-bottom:4px;">Войдите, чтобы создать API-ключ</div>
-              <div style="color:var(--muted);font-size:14px;">Подойдёт ваш обычный аккаунт Kino+ через Telegram-бота или электронную почту.</div>
-            </div>
-            <button class="btn btn-primary" type="button" id="cabLoginBtn">Войти / Регистрация</button>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">
+            <div style="font-size:16px;font-weight:750;">Войдите, чтобы управлять ключами</div>
+            <button class="btn btn-primary" type="button" id="cabLoginBtn">Войти</button>
           </div>
         </div>
 
         <div id="cabAuth" style="display:none;">
           <div id="dbWarnBox" class="alert alert-warn" style="display:none;"></div>
 
-          <div class="grid-3" style="margin-bottom:18px;">
+          <div class="grid-3" style="margin-bottom:14px;">
             <div class="stat-box">
-              <div class="stat-label">Текущий тариф</div>
+              <div class="stat-label">Тариф</div>
               <div class="stat-val" id="statPlan" style="display:flex;align-items:center;gap:8px;">Free</div>
               <div class="stat-sub" id="statPlanSub">Без плеера</div>
             </div>
             <div class="stat-box">
-              <div class="stat-label">Запросов сегодня</div>
+              <div class="stat-label">Сегодня</div>
               <div class="stat-val" id="statToday">0</div>
               <div class="stat-sub" id="statTodaySub">из 2 500</div>
               <div class="meter"><span id="statMeter" style="width:0%"></span></div>
             </div>
             <div class="stat-box">
-              <div class="stat-label">За 14 дней</div>
+              <div class="stat-label">14 дней</div>
               <div class="stat-val" id="statPeriod">0</div>
-              <div class="stat-sub" id="statPeriodSub">Плеер: 0 запросов</div>
+              <div class="stat-sub" id="statPeriodSub">Плеер: 0</div>
             </div>
           </div>
 
-          <div class="card" style="margin-bottom:18px;">
-            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">
+          <div class="card" style="margin-bottom:14px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;">
               <div>
-                <div style="font-size:16px;font-weight:750;margin-bottom:3px;" id="accountTitle">Аккаунт</div>
-                <div style="font-size:13px;color:var(--muted);" id="subActionDesc">Подключите Pro за $5 / 30 дней через Telegram @send, чтобы открыть доступ к embed-плееру.</div>
+                <div style="font-size:15.5px;font-weight:750;" id="accountTitle">Аккаунт</div>
+                <div style="font-size:13px;color:var(--muted);" id="subActionDesc"></div>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:8px;">
-                <button class="btn btn-primary" type="button" id="upgradeProBtn">Оплатить Pro ($5)</button>
-                <button class="btn" type="button" id="logoutBtn">Выйти</button>
+                <button class="btn btn-primary btn-sm" type="button" id="upgradeProBtn">Pro — $5</button>
+                <button class="btn btn-sm" type="button" id="logoutBtn">Выйти</button>
               </div>
             </div>
           </div>
 
           <!-- Keys -->
-          <div class="card" style="margin-bottom:18px;">
-            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;">
+          <div class="card" style="margin-bottom:14px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
               <div>
-                <div style="font-size:16px;font-weight:750;">Ваши API-ключи</div>
-                <div style="font-size:12.5px;color:var(--muted);" id="keysLimitLabel">Лимит ключей: 0 / 1</div>
+                <div style="font-size:15.5px;font-weight:750;">Ключи</div>
+                <div style="font-size:12px;color:var(--muted);" id="keysLimitLabel">0 / 1</div>
               </div>
-              <button class="btn btn-light btn-sm" type="button" id="newKeyBtn">+ Создать ключ</button>
+              <button class="btn btn-light btn-sm" type="button" id="newKeyBtn">+ Ключ</button>
             </div>
             <div id="keysContainer"></div>
           </div>
 
           <!-- Usage chart -->
-          <div class="card" style="margin-bottom:18px;">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-              <div style="font-size:16px;font-weight:750;">Активность за 14 дней</div>
-              <div style="font-size:12px;color:var(--dim);">Обновляется каждые 30 сек</div>
-            </div>
+          <div class="card" style="margin-bottom:14px;">
+            <div style="font-size:15.5px;font-weight:750;margin-bottom:4px;">Запросы (14 дней)</div>
             <div class="chart-wrap" id="usageChart"></div>
           </div>
 
           <!-- Payments -->
           <div class="card" id="paymentsCard" style="display:none;">
-            <div style="font-size:16px;font-weight:750;margin-bottom:12px;">История оплат (@send)</div>
+            <div style="font-size:15.5px;font-weight:750;margin-bottom:10px;">Оплаты</div>
             <div class="table-wrap" id="paymentsContainer"></div>
           </div>
         </div>
@@ -817,37 +805,30 @@
     <!-- Documentation -->
     <section id="docs">
       <div class="container">
-        <div class="section-eyebrow">Документация</div>
-        <h2 class="section-title">Справочник REST API v1</h2>
-        <p class="section-sub">Передавайте ключ в заголовке <code class="code-inline">Authorization: Bearer ik_live_...</code> или <code class="code-inline">X-API-Key: ik_live_...</code>. Все ответы возвращаются в UTF-8 JSON.</p>
+        <h2 class="section-title">Документация</h2>
 
         <div class="docs-grid">
-          <aside class="docs-toc" aria-label="Навигация по документации">
+          <aside class="docs-toc" aria-label="Разделы API">
             <a href="#doc-auth">Авторизация</a>
-            <a href="#doc-catalog">GET /catalog</a>
-            <a href="#doc-search">GET /search</a>
-            <a href="#doc-genres">GET /genres</a>
-            <a href="#doc-title">GET /titles/{id}</a>
-            <a href="#doc-player">GET /titles/{id}/player</a>
-            <a href="#doc-usage">GET /me/usage</a>
-            <a href="#doc-errors">Коды ошибок</a>
+            <a href="#doc-catalog">/catalog</a>
+            <a href="#doc-search">/search</a>
+            <a href="#doc-genres">/genres</a>
+            <a href="#doc-title">/titles/{id}</a>
+            <a href="#doc-player">/titles/{id}/player</a>
+            <a href="#doc-usage">/me/usage</a>
+            <a href="#doc-errors">Ошибки</a>
           </aside>
 
           <div>
             <div class="endpoint-block" id="doc-auth">
               <div class="endpoint-head">
-                <span class="endpoint-path">Авторизация и лимиты</span>
+                <span class="endpoint-path">Authorization: Bearer ik_live_...</span>
               </div>
-              <p class="endpoint-desc">
-                Каждый ответ содержит заголовки квоты: <code class="code-inline">X-RateLimit-Limit</code>,
-                <code class="code-inline">X-RateLimit-Remaining</code>, <code class="code-inline">X-RateLimit-Daily-Limit</code> и
-                <code class="code-inline">X-RateLimit-Daily-Remaining</code>. При превышении возвращается <code class="code-inline">429</code> с заголовком <code class="code-inline">Retry-After</code>.
-              </p>
               <div class="code-card">
                 <div class="code-head">
                   <div class="code-tabs" data-lang-tabs="auth">
                     <button class="code-tab active" type="button" data-lang="curl">cURL</button>
-                    <button class="code-tab" type="button" data-lang="js">JavaScript</button>
+                    <button class="code-tab" type="button" data-lang="js">JS</button>
                     <button class="code-tab" type="button" data-lang="py">Python</button>
                   </div>
                   <button class="btn btn-ghost btn-sm" type="button" data-copy-snippet="auth">Копировать</button>
@@ -860,17 +841,15 @@
               <div class="endpoint-head">
                 <span class="tag tag-get">GET</span>
                 <span class="endpoint-path">/api/v1/catalog</span>
-                <span class="tag">Free &amp; Pro</span>
               </div>
-              <p class="endpoint-desc">Постраничный список фильмов, сериалов, мультфильмов и аниме с фильтрами.</p>
               <ul class="params-list">
-                <li><code class="code-inline">page</code><span>Номер страницы (по умолчанию <code>1</code>)</span></li>
-                <li><code class="code-inline">limit</code><span>Элементов на странице: <code>1..100</code> (по умолчанию <code>24</code>)</span></li>
-                <li><code class="code-inline">type</code><span><code>Фильм</code>, <code>Сериал</code>, <code>Мультфильм</code>, <code>Аниме</code></span></li>
-                <li><code class="code-inline">genre</code><span>Название жанра, например <code>Фантастика</code></span></li>
-                <li><code class="code-inline">year</code><span>Год выхода, например <code>2024</code></span></li>
-                <li><code class="code-inline">min_rating</code><span>Минимальный рейтинг, например <code>7.5</code></span></li>
-                <li><code class="code-inline">sort</code><span><code>recent</code> | <code>rating</code> | <code>year</code> | <code>title</code></span></li>
+                <li><code class="code-inline">page</code><span>Страница (1)</span></li>
+                <li><code class="code-inline">limit</code><span>1..100 (24)</span></li>
+                <li><code class="code-inline">type</code><span>Фильм | Сериал | Мультфильм | Аниме</span></li>
+                <li><code class="code-inline">genre</code><span>Жанр</span></li>
+                <li><code class="code-inline">year</code><span>Год</span></li>
+                <li><code class="code-inline">min_rating</code><span>Мин. рейтинг</span></li>
+                <li><code class="code-inline">sort</code><span>recent | rating | year | title</span></li>
               </ul>
             </div>
 
@@ -878,12 +857,10 @@
               <div class="endpoint-head">
                 <span class="tag tag-get">GET</span>
                 <span class="endpoint-path">/api/v1/search</span>
-                <span class="tag">Free &amp; Pro</span>
               </div>
-              <p class="endpoint-desc">Поиск по русскому/оригинальному названию, жанру, <code class="code-inline">kp_id</code>, <code class="code-inline">imdb_id</code> (tt...) или <code class="code-inline">tmdb_id</code>.</p>
               <ul class="params-list">
-                <li><code class="code-inline">q</code><span>Обязательный поисковый запрос (до 120 символов)</span></li>
-                <li><code class="code-inline">limit</code><span>Максимум результатов: <code>1..50</code> (по умолчанию <code>20</code>)</span></li>
+                <li><code class="code-inline">q</code><span>Название, KP, IMDb (tt…) или TMDB ID</span></li>
+                <li><code class="code-inline">limit</code><span>1..50 (20)</span></li>
               </ul>
             </div>
 
@@ -891,54 +868,32 @@
               <div class="endpoint-head">
                 <span class="tag tag-get">GET</span>
                 <span class="endpoint-path">/api/v1/genres</span>
-                <span class="tag">Free &amp; Pro</span>
               </div>
-              <p class="endpoint-desc">Справочник всех доступных жанров и типов контента с количеством тайтлов.</p>
+              <p class="endpoint-desc" style="margin-bottom:0;">Список жанров и типов.</p>
             </div>
 
             <div class="endpoint-block" id="doc-title">
               <div class="endpoint-head">
                 <span class="tag tag-get">GET</span>
                 <span class="endpoint-path">/api/v1/titles/{id}</span>
-                <span class="tag">Free &amp; Pro</span>
               </div>
-              <p class="endpoint-desc">Полная карточка тайтла по <code>bot_id</code>, <code>kp_id</code>, <code>imdb_id</code> (<code>tt1234567</code>) или <code>tmdb_id</code>. Включает сезоны, серии и список озвучек (без видео-ссылок на Free).</p>
+              <p class="endpoint-desc" style="margin-bottom:0;">Карточка по <code class="code-inline">bot_id</code>, <code class="code-inline">kp_id</code>, <code class="code-inline">imdb_id</code> или <code class="code-inline">tmdb_id</code>.</p>
             </div>
 
             <div class="endpoint-block" id="doc-player">
               <div class="endpoint-head">
                 <span class="tag tag-get">GET</span>
                 <span class="endpoint-path">/api/v1/titles/{id}/player</span>
-                <span class="tag tag-pro">Только Pro</span>
+                <span class="tag tag-pro">Pro</span>
               </div>
-              <p class="endpoint-desc">Возвращает готовую <strong>временную подписанную ссылку</strong> на embed-плеер (срок жизни — 4 часа), HTML-код <code>&lt;iframe&gt;</code> и ссылки по каждой серии/озвучке. Постоянные внутренние ссылки на видеопоток никогда не раскрываются.</p>
+              <p class="endpoint-desc">Временная ссылка на <code class="code-inline">iframe</code> (4 часа) + серии и озвучки.</p>
               <div class="code-card">
-                <div class="code-head">
-                  <div class="code-tabs">
-                    <span class="code-tab active" style="cursor:default;">Пример ответа (Pro)</span>
-                  </div>
-                </div>
                 <pre class="code">{
   "id": "kp258687",
-  "title": "Интерстеллар",
-  "embed_url": "https://ikino.plus/embed/eyJrIjoiZW1iIi...",
+  "embed_url": "https://ikino.plus/embed/...",
   "iframe": "&lt;iframe src=\"https://ikino.plus/embed/...\" ...&gt;&lt;/iframe&gt;",
   "expires_at": "2026-12-22T14:20:00+00:00",
-  "seasons": [
-    {
-      "season": 1,
-      "episodes": [
-        {
-          "number": 1,
-          "embed_url": "https://ikino.plus/embed/...",
-          "audio_tracks": [
-            { "lang": "ru", "label": "Русский", "embed_url": "..." },
-            { "lang": "en", "label": "English", "embed_url": "..." }
-          ]
-        }
-      ]
-    }
-  ]
+  "seasons": [{ "season": 1, "episodes": [{ "number": 1, "embed_url": "..." }] }]
 }</pre>
               </div>
             </div>
@@ -947,27 +902,19 @@
               <div class="endpoint-head">
                 <span class="tag tag-get">GET</span>
                 <span class="endpoint-path">/api/v1/me/usage</span>
-                <span class="tag">Free &amp; Pro</span>
               </div>
-              <p class="endpoint-desc">Текущий тариф, дата окончания Pro, лимиты и остаток дневной квоты по используемому ключу.</p>
+              <p class="endpoint-desc" style="margin-bottom:0;">Тариф, лимиты и остаток на сегодня.</p>
             </div>
 
             <div class="endpoint-block" id="doc-errors">
-              <div class="endpoint-head">
-                <span class="endpoint-path">Коды ошибок</span>
-              </div>
               <div class="table-wrap">
                 <table>
-                  <thead>
-                    <tr><th>HTTP</th><th>code</th><th>Описание</th></tr>
-                  </thead>
                   <tbody>
-                    <tr><td class="mono">400</td><td class="mono">invalid_param</td><td>Некорректный параметр запроса</td></tr>
-                    <tr><td class="mono">401</td><td class="mono">missing_api_key / invalid_api_key</td><td>Ключ не передан, неверен или отозван</td></tr>
-                    <tr><td class="mono">403</td><td class="mono">pro_required</td><td>Для доступа к плееру нужен активный тариф Pro</td></tr>
-                    <tr><td class="mono">403</td><td class="mono">domain_not_allowed</td><td>Запрос с домена, не указанного в настройках ключа</td></tr>
-                    <tr><td class="mono">404</td><td class="mono">not_found</td><td>Тайтл не найден в базе</td></tr>
-                    <tr><td class="mono">429</td><td class="mono">rate_limit_minute / rate_limit_daily</td><td>Превышен лимит — дождитесь <code>Retry-After</code></td></tr>
+                    <tr><td class="mono">400</td><td class="mono">invalid_param</td></tr>
+                    <tr><td class="mono">401</td><td class="mono">missing_api_key / invalid_api_key</td></tr>
+                    <tr><td class="mono">403</td><td class="mono">pro_required / domain_not_allowed</td></tr>
+                    <tr><td class="mono">404</td><td class="mono">not_found</td></tr>
+                    <tr><td class="mono">429</td><td class="mono">rate_limit_minute / rate_limit_daily</td></tr>
                   </tbody>
                 </table>
               </div>
@@ -980,29 +927,26 @@
     <!-- Playground -->
     <section id="playground">
       <div class="container">
-        <div class="section-eyebrow">Песочница</div>
-        <h2 class="section-title">Попробуйте запрос прямо сейчас</h2>
-        <p class="section-sub">Ключ используется только в памяти браузера на время сессии и никуда не сохраняется.</p>
+        <h2 class="section-title">Тест</h2>
 
         <div class="card">
           <div class="playground-row">
             <input class="input mono" id="pgKeyInput" type="password" placeholder="ik_live_..." autocomplete="off" />
             <select class="input mono" id="pgEndpointSel" aria-label="Эндпоинт">
-              <option value="/api/v1/catalog?limit=3">GET /api/v1/catalog?limit=3</option>
-              <option value="/api/v1/genres">GET /api/v1/genres</option>
-              <option value="/api/v1/search?q=Интерстеллар">GET /api/v1/search?q=Интерстеллар</option>
-              <option value="/api/v1/me/usage">GET /api/v1/me/usage</option>
-              <option value="/api/v1/titles/kp258687/player">GET /api/v1/titles/kp258687/player (Pro)</option>
+              <option value="/api/v1/catalog?limit=3">GET /catalog?limit=3</option>
+              <option value="/api/v1/genres">GET /genres</option>
+              <option value="/api/v1/search?q=Интерстеллар">GET /search?q=Интерстеллар</option>
+              <option value="/api/v1/me/usage">GET /me/usage</option>
+              <option value="/api/v1/titles/kp258687/player">GET /titles/kp258687/player</option>
             </select>
             <button class="btn btn-primary" type="button" id="pgSendBtn">Отправить</button>
           </div>
-          <div class="field" style="margin-bottom:12px;">
-            <label for="pgCustomPath">Путь запроса (можно редактировать)</label>
-            <input class="input mono" id="pgCustomPath" type="text" value="/api/v1/catalog?limit=3" />
+          <div class="field" style="margin-bottom:10px;">
+            <input class="input mono" id="pgCustomPath" type="text" value="/api/v1/catalog?limit=3" aria-label="Путь" />
           </div>
           <div id="pgMeta" style="font-family:var(--mono);font-size:12px;color:var(--muted);margin-bottom:8px;"></div>
           <div class="code-card">
-            <pre class="code" id="pgOutput" style="max-height:360px;">// Нажмите «Отправить», чтобы увидеть ответ API</pre>
+            <pre class="code" id="pgOutput" style="max-height:340px;">{}</pre>
           </div>
         </div>
       </div>
@@ -1011,109 +955,112 @@
 
   <footer>
     <div class="container footer-inner">
-      <div>© Kino+ Developers · API v1</div>
+      <div>Kino+ API</div>
       <div style="display:flex;gap:16px;">
-        <a href="/">Кинотеатр</a>
-        <a href="#pricing">Тарифы</a>
-        <a href="#docs">Документация</a>
+        <a href="/">Главная</a>
+        <a href="#docs">Docs</a>
       </div>
     </div>
   </footer>
 
-  <!-- Auth Modal -->
+  <!-- Auth Bottom Sheet -->
   <div class="modal-backdrop" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
     <div class="modal">
-      <div class="modal-head">
-        <h3 class="modal-title" id="authModalTitle">Вход в кабинет разработчика</h3>
-        <button class="modal-close" type="button" data-close-modal="authModal" aria-label="Закрыть">×</button>
-      </div>
-      <div class="tabs-bar">
-        <button type="button" class="active" data-auth-tab="tg">Telegram-бот</button>
-        <button type="button" data-auth-tab="email">Почта (Email)</button>
-      </div>
-      <div id="authError" class="alert alert-err" style="display:none;"></div>
+      <div class="modal-inner">
+        <div class="sheet-grab" aria-hidden="true"></div>
+        <div class="modal-head">
+          <h3 class="modal-title" id="authModalTitle">Вход</h3>
+          <button class="modal-close" type="button" data-close-modal="authModal" aria-label="Закрыть">×</button>
+        </div>
+        <div class="tabs-bar">
+          <button type="button" class="active" data-auth-tab="tg">Telegram</button>
+          <button type="button" data-auth-tab="email">Email</button>
+        </div>
+        <div id="authError" class="alert alert-err" style="display:none;"></div>
 
-      <div id="authPaneTg">
-        <p style="font-size:13.5px;color:var(--muted);margin:0 0 12px;" id="tgAuthHint">
-          Откройте бота Kino+, нажмите команду <strong>/code</strong> и введите 6-значный код ниже.
-        </p>
-        <div style="margin-bottom:14px;display:none;" id="tgBotLinkWrap">
-          <a class="btn btn-sm" id="tgBotLink" target="_blank" rel="noopener noreferrer">Открыть бота в Telegram</a>
-        </div>
-        <div class="field">
-          <label for="tgCodeInput">Код из бота</label>
-          <input class="input mono" id="tgCodeInput" inputmode="numeric" maxlength="6" placeholder="123456" />
-        </div>
-        <button class="btn btn-primary" style="width:100%;" type="button" id="tgVerifyBtn">Войти по коду</button>
-      </div>
-
-      <div id="authPaneEmail" style="display:none;">
-        <div class="field">
-          <label for="emailInput">Email</label>
-          <input class="input" id="emailInput" type="email" placeholder="you@example.com" />
-        </div>
-        <button class="btn" style="width:100%;margin-bottom:14px;" type="button" id="emailSendBtn">Отправить код на почту</button>
-        <div id="emailCodeWrap" style="display:none;">
-          <div class="field">
-            <label for="emailCodeInput">6-значный код из письма</label>
-            <input class="input mono" id="emailCodeInput" inputmode="numeric" maxlength="6" placeholder="123456" />
+        <div id="authPaneTg">
+          <p style="font-size:13.5px;color:var(--muted);margin:0 0 12px;" id="tgAuthHint">Отправьте <strong>/code</strong> боту и введите код.</p>
+          <div style="margin-bottom:12px;display:none;" id="tgBotLinkWrap">
+            <a class="btn btn-sm" id="tgBotLink" target="_blank" rel="noopener noreferrer">Открыть бота</a>
           </div>
-          <button class="btn btn-primary" style="width:100%;" type="button" id="emailVerifyBtn">Подтвердить и войти</button>
+          <div class="field">
+            <input class="input mono" id="tgCodeInput" inputmode="numeric" maxlength="6" placeholder="6-значный код" aria-label="Код из бота" />
+          </div>
+          <button class="btn btn-primary" style="width:100%;" type="button" id="tgVerifyBtn">Войти</button>
+        </div>
+
+        <div id="authPaneEmail" style="display:none;">
+          <div class="field">
+            <input class="input" id="emailInput" type="email" placeholder="you@example.com" aria-label="Email" />
+          </div>
+          <button class="btn" style="width:100%;margin-bottom:12px;" type="button" id="emailSendBtn">Отправить код</button>
+          <div id="emailCodeWrap" style="display:none;">
+            <div class="field">
+              <input class="input mono" id="emailCodeInput" inputmode="numeric" maxlength="6" placeholder="6-значный код" aria-label="Код из письма" />
+            </div>
+            <button class="btn btn-primary" style="width:100%;" type="button" id="emailVerifyBtn">Войти</button>
+          </div>
         </div>
       </div>
     </div>
   </div>
 
-  <!-- Create / Edit Key Modal -->
+  <!-- Create / Edit Key Bottom Sheet -->
   <div class="modal-backdrop" id="keyModal" role="dialog" aria-modal="true" aria-labelledby="keyModalTitle">
     <div class="modal">
-      <div class="modal-head">
-        <h3 class="modal-title" id="keyModalTitle">Новый API-ключ</h3>
-        <button class="modal-close" type="button" data-close-modal="keyModal" aria-label="Закрыть">×</button>
+      <div class="modal-inner">
+        <div class="sheet-grab" aria-hidden="true"></div>
+        <div class="modal-head">
+          <h3 class="modal-title" id="keyModalTitle">Новый ключ</h3>
+          <button class="modal-close" type="button" data-close-modal="keyModal" aria-label="Закрыть">×</button>
+        </div>
+        <div id="keyModalErr" class="alert alert-err" style="display:none;"></div>
+        <div class="field">
+          <label for="keyNameInput">Название</label>
+          <input class="input" id="keyNameInput" maxlength="48" placeholder="Мой сайт" />
+        </div>
+        <div class="field">
+          <label for="keyDomainsInput">Домены (необязательно)</label>
+          <textarea class="input mono" id="keyDomainsInput" placeholder="mysite.com&#10;*.mysite.com"></textarea>
+        </div>
+        <button class="btn btn-primary" style="width:100%;" type="button" id="keySaveBtn">Создать</button>
       </div>
-      <div id="keyModalErr" class="alert alert-err" style="display:none;"></div>
-      <div class="field">
-        <label for="keyNameInput">Название ключа</label>
-        <input class="input" id="keyNameInput" maxlength="48" placeholder="Например: Мой киносайт" />
-      </div>
-      <div class="field">
-        <label for="keyDomainsInput">Разрешённые домены для плеера (необязательно)</label>
-        <textarea class="input mono" id="keyDomainsInput" placeholder="mysite.com&#10;*.mysite.com"></textarea>
-        <div class="input-hint">Оставьте пустым, чтобы разрешить все домены. По одному на строку или через запятую.</div>
-      </div>
-      <button class="btn btn-primary" style="width:100%;" type="button" id="keySaveBtn">Создать ключ</button>
     </div>
   </div>
 
-  <!-- One-time Reveal Key Modal -->
+  <!-- One-time Reveal Key Bottom Sheet -->
   <div class="modal-backdrop" id="revealModal" role="dialog" aria-modal="true" aria-labelledby="revealModalTitle">
     <div class="modal">
-      <div class="modal-head">
-        <h3 class="modal-title" id="revealModalTitle">Ваш новый API-ключ</h3>
-        <button class="modal-close" type="button" data-close-modal="revealModal" aria-label="Закрыть">×</button>
-      </div>
-      <div class="alert alert-warn">
-        Сохраните этот ключ сейчас! Из соображений безопасности он показывается <strong>только один раз</strong> и больше не будет доступен.
-      </div>
-      <div class="key-reveal" id="revealKeyText"></div>
-      <div style="display:flex;gap:10px;">
-        <button class="btn btn-primary" style="flex:1;" type="button" id="revealCopyBtn">Скопировать ключ</button>
-        <button class="btn" type="button" data-close-modal="revealModal">Готово</button>
+      <div class="modal-inner">
+        <div class="sheet-grab" aria-hidden="true"></div>
+        <div class="modal-head">
+          <h3 class="modal-title" id="revealModalTitle">Ваш ключ</h3>
+          <button class="modal-close" type="button" data-close-modal="revealModal" aria-label="Закрыть">×</button>
+        </div>
+        <div class="alert alert-warn">Показывается один раз — сохраните сейчас.</div>
+        <div class="key-reveal" id="revealKeyText"></div>
+        <div style="display:flex;gap:10px;">
+          <button class="btn btn-primary" style="flex:1;" type="button" id="revealCopyBtn">Копировать</button>
+          <button class="btn" type="button" data-close-modal="revealModal">Готово</button>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- @send Payment Modal -->
+  <!-- @send Payment Bottom Sheet -->
   <div class="modal-backdrop" id="payModal" role="dialog" aria-modal="true" aria-labelledby="payModalTitle">
     <div class="modal">
-      <div class="modal-head">
-        <h3 class="modal-title" id="payModalTitle">Оплата Pro через @send</h3>
-        <button class="modal-close" type="button" data-close-modal="payModal" aria-label="Закрыть">×</button>
-      </div>
-      <div id="payModalStatus" class="alert">Счёт создан на сумму <strong>$5.00</strong> (30 дней Pro). Нажмите кнопку ниже, чтобы оплатить в Telegram через <strong>@send</strong>.</div>
-      <div style="display:flex;flex-direction:column;gap:10px;">
-        <a class="btn btn-primary" id="payOpenLink" target="_blank" rel="noopener noreferrer">Открыть счёт в @send</a>
-        <button class="btn" type="button" id="payCheckBtn">Я оплатил — проверить статус</button>
+      <div class="modal-inner">
+        <div class="sheet-grab" aria-hidden="true"></div>
+        <div class="modal-head">
+          <h3 class="modal-title" id="payModalTitle">Оплата Pro · @send</h3>
+          <button class="modal-close" type="button" data-close-modal="payModal" aria-label="Закрыть">×</button>
+        </div>
+        <div id="payModalStatus" class="alert">Счёт на <strong>$5.00</strong> (30 дней).</div>
+        <div style="display:flex;flex-direction:column;gap:10px;">
+          <a class="btn btn-primary" id="payOpenLink" target="_blank" rel="noopener noreferrer">Оплатить в @send</a>
+          <button class="btn" type="button" id="payCheckBtn">Проверить оплату</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1185,13 +1132,22 @@
         return { ok: resp.ok, status: resp.status, data: data, headers: resp.headers };
       }
 
+      function syncBodyLock() {
+        const anyOpen = Boolean(document.querySelector(".modal-backdrop.open"));
+        document.body.style.overflow = anyOpen ? "hidden" : "";
+      }
+
       function openModal(id) {
         const el = document.getElementById(id);
-        if (el) el.classList.add("open");
+        if (!el) return;
+        el.classList.add("open");
+        syncBodyLock();
       }
       function closeModal(id) {
         const el = document.getElementById(id);
-        if (el) el.classList.remove("open");
+        if (!el) return;
+        el.classList.remove("open");
+        syncBodyLock();
         if (id === "payModal" && state.payPollTimer) {
           clearInterval(state.payPollTimer);
           state.payPollTimer = null;
@@ -1204,13 +1160,17 @@
       document.querySelectorAll(".modal-backdrop").forEach(function (bd) {
         bd.addEventListener("click", function (e) { if (e.target === bd) closeModal(bd.id); });
       });
+      document.addEventListener("keydown", function (e) {
+        if (e.key === "Escape") {
+          document.querySelectorAll(".modal-backdrop.open").forEach(function (bd) { closeModal(bd.id); });
+        }
+      });
 
-      // Code snippets
       const SNIPPETS = {
         auth: {
-          curl: 'curl -H "Authorization: Bearer ik_live_YOUR_KEY" \\\n  "' + API_BASE + '/catalog?limit=10&sort=rating"',
-          js: 'const res = await fetch("' + API_BASE + '/catalog?limit=10&sort=rating", {\n  headers: { Authorization: "Bearer ik_live_YOUR_KEY" }\n});\nconst data = await res.json();\nconsole.log(data.items);',
-          py: 'import requests\n\nr = requests.get(\n    "' + API_BASE + '/catalog",\n    params={"limit": 10, "sort": "rating"},\n    headers={"Authorization": "Bearer ik_live_YOUR_KEY"},\n    timeout=10,\n)\nprint(r.json()["items"])',
+          curl: 'curl -H "Authorization: Bearer ik_live_YOUR_KEY" \\\n  "' + API_BASE + '/catalog?limit=10"',
+          js: 'const res = await fetch("' + API_BASE + '/catalog?limit=10", {\n  headers: { Authorization: "Bearer ik_live_YOUR_KEY" }\n});\nconst data = await res.json();',
+          py: 'import requests\nr = requests.get(\n    "' + API_BASE + '/catalog",\n    params={"limit": 10},\n    headers={"Authorization": "Bearer ik_live_YOUR_KEY"},\n)',
         },
       };
 
@@ -1236,23 +1196,22 @@
       document.querySelectorAll("[data-copy-target]").forEach(function (btn) {
         btn.addEventListener("click", function () {
           const el = document.getElementById(btn.getAttribute("data-copy-target"));
-          if (el) copyText(el.textContent, "Код скопирован");
+          if (el) copyText(el.textContent, "Скопировано");
         });
       });
       document.querySelectorAll("[data-copy-snippet]").forEach(function (btn) {
         btn.addEventListener("click", function () {
           const el = document.querySelector('[data-snippet-out="' + btn.getAttribute("data-copy-snippet") + '"]');
-          if (el) copyText(el.textContent, "Пример скопирован");
+          if (el) copyText(el.textContent, "Скопировано");
         });
       });
 
-      // Sync hero base URL
       const baseLbl = document.getElementById("baseUrlLabel");
       if (baseLbl) baseLbl.textContent = API_BASE;
       const heroCurl = document.getElementById("heroCurl");
       if (heroCurl) {
         heroCurl.textContent =
-          'curl -H "Authorization: Bearer ik_live_YOUR_KEY" \\\n  "' + API_BASE + '/search?q=Интерстеллар"\n\n# Ответ: JSON с рейтингами, постером, жанрами,\n# сезонами и (на Pro) ссылкой на embed-плеер';
+          'curl -H "Authorization: Bearer ik_live_YOUR_KEY" \\\n  "' + API_BASE + '/search?q=Интерстеллар"';
       }
 
       function fmtDate(iso) {
@@ -1279,9 +1238,9 @@
             const linkWrap = document.getElementById("tgBotLinkWrap");
             const linkEl = document.getElementById("tgBotLink");
             linkEl.href = "https://t.me/" + cleanBot;
-            linkEl.textContent = "Открыть @" + cleanBot;
+            linkEl.textContent = "@" + cleanBot;
             linkWrap.style.display = "block";
-            document.getElementById("tgAuthHint").textContent = "Откройте @" + cleanBot + ", отправьте /code и введите 6-значный код ниже.";
+            document.getElementById("tgAuthHint").textContent = "Отправьте /code в @" + cleanBot + " и введите код.";
           }
         }
 
@@ -1304,35 +1263,30 @@
 
         const dbWarn = document.getElementById("dbWarnBox");
         if (!ov.db_configured) {
-          dbWarn.textContent = "База данных Supabase ещё не подключена. Задайте переменные и выполните supabase_schema.sql.";
+          dbWarn.textContent = "Supabase не подключён.";
           dbWarn.style.display = "block";
         } else {
           dbWarn.style.display = "none";
         }
 
-        // Plan stats
         const statPlan = document.getElementById("statPlan");
         const statPlanSub = document.getElementById("statPlanSub");
         const upgradeBtn = document.getElementById("upgradeProBtn");
         const subDesc = document.getElementById("subActionDesc");
         if (sub.is_pro) {
-          statPlan.innerHTML = 'Pro <span class="tag tag-pro">Активен</span>';
-          statPlanSub.textContent = "До " + fmtDate(sub.expires_at) + " (" + sub.days_left + " дн.)";
-          upgradeBtn.textContent = "Продлить Pro (+30 дн. · $" + proPrice + ")";
-          subDesc.textContent = "У вас открыт доступ к защищённому embed-плееру и повышенным лимитам (300 req/мин, 100 000/сутки).";
+          statPlan.innerHTML = 'Pro <span class="tag tag-pro">ON</span>';
+          statPlanSub.textContent = "До " + fmtDate(sub.expires_at);
+          upgradeBtn.textContent = "Продлить · $" + proPrice;
+          subDesc.textContent = "300 req/мин · 100 000/сутки";
         } else {
-          statPlan.innerHTML = 'Free <span class="tag">Базовый</span>';
-          statPlanSub.textContent = sub.status === "expired" ? "Pro истёк " + fmtDate(sub.expires_at) : "Без доступа к плееру";
-          upgradeBtn.textContent = "Оплатить Pro ($" + proPrice + ")";
-          subDesc.textContent = "Подключите Pro за $" + proPrice + " / 30 дней через Telegram @send, чтобы открыть доступ к embed-плееру.";
-        }
-        if (!ov.cryptopay_enabled) {
-          upgradeBtn.title = "Оплата @send ожидает настройки CRYPTO_PAY_TOKEN";
+          statPlan.innerHTML = 'Free';
+          statPlanSub.textContent = sub.status === "expired" ? "Истёк " + fmtDate(sub.expires_at) : "Без плеера";
+          upgradeBtn.textContent = "Pro · $" + proPrice;
+          subDesc.textContent = "Оплата через @send";
         }
 
-        document.getElementById("accountTitle").textContent = (user.display_name || "Аккаунт") + (user.email ? " · " + user.email : "") + (user.telegram_username ? " · @" + user.telegram_username : "");
+        document.getElementById("accountTitle").textContent = (user.display_name || "Аккаунт") + (user.email ? " · " + user.email : "");
 
-        // Quota meter
         const dayLimit = Number((sub.limits && sub.limits.req_per_day) || 2500);
         const todayReq = Number(usage.today_requests || 0);
         document.getElementById("statToday").textContent = todayReq.toLocaleString("ru-RU");
@@ -1341,25 +1295,24 @@
         document.getElementById("statMeter").style.width = pct + "%";
 
         document.getElementById("statPeriod").textContent = Number(usage.total_period_requests || 0).toLocaleString("ru-RU");
-        document.getElementById("statPeriodSub").textContent = "Плеер: " + Number(usage.total_period_player_requests || 0).toLocaleString("ru-RU") + " запросов";
+        document.getElementById("statPeriodSub").textContent = "Плеер: " + Number(usage.total_period_player_requests || 0).toLocaleString("ru-RU");
 
-        // Keys list
         const maxKeys = Number((sub.limits && sub.limits.max_keys) || 1);
         const activeKeys = keys.filter(function (k) { return k.is_active; }).length;
-        document.getElementById("keysLimitLabel").textContent = "Активных ключей: " + activeKeys + " / " + maxKeys;
+        document.getElementById("keysLimitLabel").textContent = activeKeys + " / " + maxKeys;
         const keysContainer = document.getElementById("keysContainer");
         if (!keys.length) {
-          keysContainer.innerHTML = '<div style="color:var(--muted);font-size:13.5px;padding:12px 0;">У вас пока нет API-ключей. Нажмите «+ Создать ключ», чтобы начать.</div>';
+          keysContainer.innerHTML = '<div style="color:var(--muted);font-size:13.5px;padding:6px 0;">Ключей пока нет.</div>';
         } else {
           const wrap = document.createElement("div");
           wrap.className = "table-wrap";
           const tbl = document.createElement("table");
-          tbl.innerHTML = "<thead><tr><th>Название</th><th>Префикс</th><th>Домены</th><th>Последний запрос</th><th></th></tr></thead>";
+          tbl.innerHTML = "<thead><tr><th>Имя</th><th>Ключ</th><th>Домены</th><th></th></tr></thead>";
           const tbody = document.createElement("tbody");
           keys.forEach(function (k) {
             const tr = document.createElement("tr");
             const tdName = document.createElement("td");
-            tdName.textContent = k.name || "Без названия";
+            tdName.textContent = k.name || "Key";
             const tdPref = document.createElement("td");
             tdPref.className = "mono";
             tdPref.textContent = k.key_prefix || "—";
@@ -1367,11 +1320,7 @@
             const doms = Array.isArray(k.allowed_domains) ? k.allowed_domains : [];
             tdDom.style.color = doms.length ? "var(--text)" : "var(--dim)";
             tdDom.style.fontSize = "12.5px";
-            tdDom.textContent = doms.length ? doms.join(", ") : "Все домены";
-            const tdLast = document.createElement("td");
-            tdLast.style.color = "var(--muted)";
-            tdLast.style.fontSize = "12.5px";
-            tdLast.textContent = k.last_used_at ? fmtDate(k.last_used_at) : "Не использовался";
+            tdDom.textContent = doms.length ? doms.join(", ") : "Все";
             const tdAct = document.createElement("td");
             tdAct.style.textAlign = "right";
             tdAct.style.whiteSpace = "nowrap";
@@ -1383,8 +1332,8 @@
             editBtn.style.marginRight = "6px";
             editBtn.addEventListener("click", function () {
               state.editingKeyId = k.id;
-              document.getElementById("keyModalTitle").textContent = "Настройки ключа";
-              document.getElementById("keySaveBtn").textContent = "Сохранить изменения";
+              document.getElementById("keyModalTitle").textContent = "Настройки";
+              document.getElementById("keySaveBtn").textContent = "Сохранить";
               document.getElementById("keyNameInput").value = k.name || "";
               document.getElementById("keyDomainsInput").value = doms.join("\n");
               document.getElementById("keyModalErr").style.display = "none";
@@ -1396,13 +1345,13 @@
             delBtn.type = "button";
             delBtn.textContent = "Удалить";
             delBtn.addEventListener("click", async function () {
-              if (!confirm("Отозвать и удалить ключ «" + (k.name || "") + "»?")) return;
+              if (!confirm("Удалить ключ «" + (k.name || "") + "»?")) return;
               const res = await apiFetch("/api/developer/keys/" + encodeURIComponent(k.id), { method: "DELETE" });
               if (!res.ok) {
-                showToast((res.data && res.data.error) || "Ошибка удаления");
+                showToast((res.data && res.data.error) || "Ошибка");
                 return;
               }
-              showToast("Ключ удалён");
+              showToast("Удалено");
               loadOverview();
             });
 
@@ -1411,7 +1360,6 @@
             tr.appendChild(tdName);
             tr.appendChild(tdPref);
             tr.appendChild(tdDom);
-            tr.appendChild(tdLast);
             tr.appendChild(tdAct);
             tbody.appendChild(tr);
           });
@@ -1421,7 +1369,6 @@
           keysContainer.appendChild(wrap);
         }
 
-        // Usage chart
         const chart = document.getElementById("usageChart");
         chart.innerHTML = "";
         const series = Array.isArray(usage.series) ? usage.series : [];
@@ -1430,10 +1377,10 @@
           const col = document.createElement("div");
           col.className = "chart-col";
           const val = Number(pt.requests || 0);
-          col.title = pt.date + ": " + val + " req (плеер: " + Number(pt.player_requests || 0) + ")";
+          col.title = pt.date + ": " + val;
           const bar = document.createElement("div");
           bar.className = "chart-bar";
-          bar.style.height = Math.max(3, Math.round((val / maxVal) * 86)) + "px";
+          bar.style.height = Math.max(3, Math.round((val / maxVal) * 82)) + "px";
           const day = document.createElement("div");
           day.className = "chart-day";
           day.textContent = String(pt.date || "").slice(8, 10);
@@ -1442,7 +1389,6 @@
           chart.appendChild(col);
         });
 
-        // Payments
         const payCard = document.getElementById("paymentsCard");
         const payBox = document.getElementById("paymentsContainer");
         if (!payments.length) {
@@ -1450,7 +1396,7 @@
         } else {
           payCard.style.display = "block";
           const tbl = document.createElement("table");
-          tbl.innerHTML = "<thead><tr><th>Счёт</th><th>Сумма</th><th>Статус</th><th>Дата</th><th></th></tr></thead>";
+          tbl.innerHTML = "<thead><tr><th>Счёт</th><th>Сумма</th><th>Статус</th><th></th></tr></thead>";
           const tbody = document.createElement("tbody");
           payments.forEach(function (p) {
             const tr = document.createElement("tr");
@@ -1459,8 +1405,7 @@
             tr.innerHTML =
               '<td class="mono">#' + esc(p.invoice_id) + '</td>' +
               '<td class="mono">$' + esc(Number(p.amount_usd || 0).toFixed(2)) + '</td>' +
-              '<td><span class="tag ' + sCls + '">' + sTxt + '</span></td>' +
-              '<td style="color:var(--muted);font-size:12.5px;">' + esc(fmtDate(p.paid_at || p.created_at)) + '</td>';
+              '<td><span class="tag ' + sCls + '">' + sTxt + '</span></td>';
             const tdAct = document.createElement("td");
             tdAct.style.textAlign = "right";
             if (p.status === "pending") {
@@ -1499,7 +1444,6 @@
         }
       }
 
-      // Auth modal logic
       document.querySelectorAll("[data-auth-tab]").forEach(function (btn) {
         btn.addEventListener("click", function () {
           document.querySelectorAll("[data-auth-tab]").forEach(function (b) { b.classList.remove("active"); });
@@ -1541,7 +1485,7 @@
         });
         btn.disabled = false;
         if (!res.ok) {
-          showAuthErr((res.data && res.data.error) || "Не удалось войти по коду");
+          showAuthErr((res.data && res.data.error) || "Неверный код");
           return;
         }
         closeModal("authModal");
@@ -1560,12 +1504,12 @@
         });
         btn.disabled = false;
         if (!res.ok) {
-          showAuthErr((res.data && res.data.error) || "Не удалось отправить письмо");
+          showAuthErr((res.data && res.data.error) || "Ошибка отправки");
           return;
         }
         document.getElementById("authError").style.display = "none";
         document.getElementById("emailCodeWrap").style.display = "block";
-        showToast("Код отправлен на " + email);
+        showToast("Код отправлен");
       });
 
       document.getElementById("emailVerifyBtn").addEventListener("click", async function () {
@@ -1590,15 +1534,14 @@
 
       document.getElementById("logoutBtn").addEventListener("click", async function () {
         await apiFetch("/api/auth/logout", { method: "POST" });
-        showToast("Вы вышли из аккаунта");
+        showToast("Вы вышли");
         loadOverview();
       });
 
-      // Key create/update
       document.getElementById("newKeyBtn").addEventListener("click", function () {
         state.editingKeyId = null;
-        document.getElementById("keyModalTitle").textContent = "Новый API-ключ";
-        document.getElementById("keySaveBtn").textContent = "Создать ключ";
+        document.getElementById("keyModalTitle").textContent = "Новый ключ";
+        document.getElementById("keySaveBtn").textContent = "Создать";
         document.getElementById("keyNameInput").value = "";
         document.getElementById("keyDomainsInput").value = "";
         document.getElementById("keyModalErr").style.display = "none";
@@ -1617,37 +1560,36 @@
         if (state.editingKeyId) {
           res = await apiFetch("/api/developer/keys/" + encodeURIComponent(state.editingKeyId), {
             method: "PATCH",
-            body: { name: name || "Default Key", allowed_domains: domains },
+            body: { name: name || "Key", allowed_domains: domains },
           });
         } else {
           res = await apiFetch("/api/developer/keys", {
             method: "POST",
-            body: { name: name || "Default Key", allowed_domains: domains },
+            body: { name: name || "Key", allowed_domains: domains },
           });
         }
         btn.disabled = false;
         if (!res.ok) {
-          errEl.textContent = (res.data && res.data.error) || "Не удалось сохранить ключ";
+          errEl.textContent = (res.data && res.data.error) || "Ошибка";
           errEl.style.display = "block";
           return;
         }
         closeModal("keyModal");
         if (!state.editingKeyId && res.data && res.data.api_key) {
           document.getElementById("revealKeyText").textContent = res.data.api_key;
-          openModal("revealModal");
+          setTimeout(function () { openModal("revealModal"); }, 220);
           state.sandboxKey = res.data.api_key;
           document.getElementById("pgKeyInput").value = res.data.api_key;
         } else {
-          showToast("Ключ обновлён");
+          showToast("Сохранено");
         }
         loadOverview();
       });
 
       document.getElementById("revealCopyBtn").addEventListener("click", function () {
-        copyText(document.getElementById("revealKeyText").textContent, "API-ключ скопирован");
+        copyText(document.getElementById("revealKeyText").textContent, "Ключ скопирован");
       });
 
-      // Billing (@send Crypto Pay)
       async function startProCheckout() {
         if (!state.overview || !state.overview.authenticated) {
           openModal("authModal");
@@ -1664,15 +1606,14 @@
         const inv = res.data.invoice || {};
         const safeUrl = safeHttpsUrl(inv.pay_url);
         if (!safeUrl) {
-          showToast("Некорректная ссылка оплаты");
+          showToast("Некорректная ссылка");
           return;
         }
         state.pendingInvoiceId = inv.invoice_id;
         const stEl = document.getElementById("payModalStatus");
         stEl.className = "alert";
-        stEl.innerHTML = 'Счёт <strong>#' + esc(inv.invoice_id) + '</strong> на сумму <strong>$' + esc(Number(inv.amount_usd || 5).toFixed(2)) + '</strong> (30 дней Pro) готов. Оплатите его в Telegram через <strong>@send</strong>.';
-        const openLink = document.getElementById("payOpenLink");
-        openLink.href = safeUrl;
+        stEl.innerHTML = 'Счёт <strong>#' + esc(inv.invoice_id) + '</strong> · <strong>$' + esc(Number(inv.amount_usd || 5).toFixed(2)) + '</strong> (30 дней).';
+        document.getElementById("payOpenLink").href = safeUrl;
         openModal("payModal");
         if (state.payPollTimer) clearInterval(state.payPollTimer);
         state.payPollTimer = setInterval(function () {
@@ -1684,7 +1625,7 @@
       async function checkInvoice(invoiceId, notifyPending) {
         const res = await apiFetch("/api/developer/billing/check/" + encodeURIComponent(invoiceId), { method: "POST" });
         if (!res.ok) {
-          if (notifyPending) showToast((res.data && res.data.error) || "Ошибка проверки");
+          if (notifyPending) showToast((res.data && res.data.error) || "Ошибка");
           return;
         }
         const st = res.data.status;
@@ -1693,13 +1634,13 @@
           const stEl = document.getElementById("payModalStatus");
           if (stEl) {
             stEl.className = "alert alert-ok";
-            stEl.textContent = "Оплата подтверждена! Тариф Pro активирован на 30 дней.";
+            stEl.textContent = "Pro активирован на 30 дней.";
           }
-          showToast("Тариф Pro активирован!");
+          showToast("Pro активирован");
           loadOverview();
         } else if (st === "expired") {
           if (state.payPollTimer) { clearInterval(state.payPollTimer); state.payPollTimer = null; }
-          if (notifyPending) showToast("Срок действия счёта истёк");
+          if (notifyPending) showToast("Счёт истёк");
           loadOverview();
         } else if (notifyPending) {
           showToast("Оплата ещё не поступила");
@@ -1712,7 +1653,6 @@
         if (state.pendingInvoiceId) checkInvoice(state.pendingInvoiceId, true);
       });
 
-      // Playground
       document.getElementById("pgEndpointSel").addEventListener("change", function () {
         document.getElementById("pgCustomPath").value = this.value;
       });
@@ -1721,14 +1661,14 @@
       });
       document.getElementById("pgSendBtn").addEventListener("click", async function () {
         const key = (document.getElementById("pgKeyInput").value || state.sandboxKey).trim();
-        let path = document.getElementById("pgCustomPath").value.trim() || "/api/v1/catalog?limit=3";
+        const path = document.getElementById("pgCustomPath").value.trim() || "/api/v1/catalog?limit=3";
         if (!path.startsWith("/api/v1/")) {
-          document.getElementById("pgOutput").textContent = "// Разрешены только пути /api/v1/...";
+          document.getElementById("pgOutput").textContent = "// Только /api/v1/...";
           return;
         }
         const metaEl = document.getElementById("pgMeta");
         const outEl = document.getElementById("pgOutput");
-        metaEl.textContent = "Выполняется запрос...";
+        metaEl.textContent = "...";
         const t0 = performance.now();
         try {
           const headers = key ? { Authorization: "Bearer " + key } : {};
@@ -1738,7 +1678,7 @@
           let formatted = text;
           try { formatted = JSON.stringify(JSON.parse(text), null, 2); } catch (_) {}
           const rem = resp.headers.get("X-RateLimit-Daily-Remaining");
-          metaEl.textContent = "HTTP " + resp.status + " · " + ms + " мс" + (rem !== null ? " · Остаток за день: " + rem : "");
+          metaEl.textContent = resp.status + " · " + ms + " мс" + (rem !== null ? " · " + rem : "");
           outEl.textContent = formatted;
         } catch (err) {
           metaEl.textContent = "Ошибка сети";
