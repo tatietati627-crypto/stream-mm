@@ -3666,9 +3666,16 @@ def _get_export_indexes() -> dict[str, dict]:
         ri = parse_imdb_id(rec.get("imdb_id"))
         if ri:
             by_imdb[ri] = rec
-        for s in rec.get("seasons") or []:
-            for ep in s.get("episodes") or []:
-                ek = grabber._extract_storage_key_from_url(str(ep.get("url") or ""))
+        for s in (rec.get("seasons") or []):
+            if not isinstance(s, dict):
+                continue
+            for ep in (s.get("episodes") or []):
+                if not isinstance(ep, dict):
+                    continue
+                try:
+                    ek = grabber._extract_storage_key_from_url(str(ep.get("url") or ""))
+                except Exception:
+                    ek = None
                 if ek:
                     by_skey[ek] = rec
     _EXPORT_INDEX_CACHE["sig"] = sig
@@ -3861,15 +3868,18 @@ def _build_video_buttons(
                 for i in range(0, len(season_btns), 4):
                     buttons.append(season_btns[i:i + 4])
 
-    watch_url = build_watch_url(
-        {
-            "id": msg_id,
-            "storage": storage,
-            "code": build_code_id(storage, msg_id),
-            "title": item_meta.get("title", ""),
-        }
+    watch_url = _safe_inline_url(
+        build_watch_url(
+            {
+                "id": msg_id,
+                "storage": storage,
+                "code": build_code_id(storage, msg_id),
+                "title": item_meta.get("title", ""),
+            }
+        )
     )
-    buttons.append([Button.url("🎬 Смотреть онлайн", watch_url)])
+    if watch_url:
+        buttons.append([Button.url("🎬 Смотреть онлайн", watch_url)])
     extra_row = []
     disc = item_meta.get("discussion")
     if isinstance(disc, dict) and disc.get("url"):
@@ -3976,31 +3986,36 @@ async def send_video_to_chat(
     meta = _enrich_item_meta(raw_item)
     resolved_kp = kp_id or meta.get("kp_id")
 
-    lines = [f"🎬 <b>{html.escape(meta['title'])}</b>", ""]
-    info_parts = [f"🆔 <code>{html.escape(meta['code'])}</code>"]
+    raw_title = str(meta.get("title") or f"Видео #{msg_id}")
+    raw_code = str(meta.get("code") or build_code_id(storage, msg_id))
+    lines = [f"🎬 <b>{html.escape(raw_title)}</b>", ""]
+    info_parts = [f"🆔 <code>{html.escape(raw_code)}</code>"]
     if meta.get("size"):
-        info_parts.append(f"📦 <code>{html.escape(meta['size'])}</code>")
+        info_parts.append(f"📦 <code>{html.escape(str(meta['size']))}</code>")
     lines.append(" · ".join(info_parts))
 
     kp_parts = []
     if resolved_kp:
         kp_parts.append(f"🎞 <b>KP:</b> <code>kp{resolved_kp}</code>")
-    if meta.get("rating_kp"):
-        kp_parts.append(f"⭐️ KP: <code>{meta['rating_kp']:.1f}</code>")
+    kp_r_fmt = _safe_float_fmt(meta.get("rating_kp"))
+    if kp_r_fmt:
+        kp_parts.append(f"⭐️ KP: <code>{kp_r_fmt}</code>")
     if meta.get("tmdb_id"):
         kp_parts.append(f"🎬 <b>TMDB:</b> <code>tmdb{meta['tmdb_id']}</code>")
-    if meta.get("rating_tmdb"):
-        kp_parts.append(f"⭐️ TMDB: <code>{meta['rating_tmdb']:.1f}</code>")
+    tmdb_r_fmt = _safe_float_fmt(meta.get("rating_tmdb"))
+    if tmdb_r_fmt:
+        kp_parts.append(f"⭐️ TMDB: <code>{tmdb_r_fmt}</code>")
     if meta.get("imdb_id"):
-        kp_parts.append(f"🎥 <b>IMDb:</b> <code>{html.escape(meta['imdb_id'])}</code>")
-    if meta.get("rating_imdb"):
-        kp_parts.append(f"⭐️ IMDb: <code>{meta['rating_imdb']:.1f}</code>")
+        kp_parts.append(f"🎥 <b>IMDb:</b> <code>{html.escape(str(meta['imdb_id']))}</code>")
+    imdb_r_fmt = _safe_float_fmt(meta.get("rating_imdb"))
+    if imdb_r_fmt:
+        kp_parts.append(f"⭐️ IMDb: <code>{imdb_r_fmt}</code>")
     if kp_parts:
         lines.append(" · ".join(kp_parts))
 
     if meta.get("director"):
-        lines.append(f"🎥 <b>Режиссёр:</b> {html.escape(meta['director'])}")
-    cast_names = [str(c.get("name") or "").strip() for c in (meta.get("cast") or [])[:5] if c.get("name")]
+        lines.append(f"🎥 <b>Режиссёр:</b> {html.escape(str(meta['director']))}")
+    cast_names = [str(c.get("name") or "").strip() for c in (meta.get("cast") or [])[:5] if isinstance(c, dict) and c.get("name")]
     if cast_names:
         lines.append(f"👥 <b>В ролях:</b> {html.escape(', '.join(cast_names))}")
 
@@ -4018,7 +4033,10 @@ async def send_video_to_chat(
         lines.append(html.escape(BRAND_FOOTER))
 
     caption = "\n".join(lines)
-    buttons = _build_video_buttons(storage, msg_id, resolved_kp, meta, is_admin=(chat_id == ADMIN_ID))
+    short_caption = f"🎬 <b>{html.escape(raw_title[:160])}</b>\n🆔 <code>{html.escape(raw_code)}</code>"
+    if len(caption) > 1020:
+        caption = short_caption
+    buttons = _build_video_buttons(storage, msg_id, resolved_kp, meta, is_admin=(chat_id == ADMIN_ID)) or None
 
     if edit_event is not None:
         try:
@@ -4035,14 +4053,29 @@ async def send_video_to_chat(
         except Exception as e:
             logger.debug(f"Callback edit(file=...) fallback to send_file for {s_key}: {e}")
 
-    await bot.send_file(
-        chat_id,
-        file=bin_msg.media,
-        caption=caption,
-        parse_mode="html",
-        buttons=buttons,
-    )
-    return True
+    try:
+        await bot.send_file(
+            chat_id,
+            file=bin_msg.media,
+            caption=caption,
+            parse_mode="html",
+            buttons=buttons,
+        )
+        return True
+    except Exception as send_err:
+        logger.warning(f"send_file with full caption/buttons failed for {s_key} -> {chat_id}: {send_err}. Retrying safe fallback.")
+        try:
+            await bot.send_file(
+                chat_id,
+                file=bin_msg.media,
+                caption=short_caption,
+                parse_mode="html",
+                buttons=None,
+            )
+            return True
+        except Exception as fallback_err:
+            logger.error(f"send_video_to_chat failed completely for {s_key} -> {chat_id}: {fallback_err}", exc_info=True)
+            return False
 
 def _cleanup_inline_caches() -> None:
     now = time.monotonic()
@@ -14460,17 +14493,67 @@ async def _bootstrap_telegram_clients() -> None:
             logger.warning(f"Failed ensuring FORUM_GROUP topics at startup: {te}")
 
 
+_WORKER_SESSIONS_FILE = "stream_worker_sessions.json"
+
+
+def _load_worker_sessions_cache() -> dict[str, str]:
+    try:
+        if os.path.exists(_WORKER_SESSIONS_FILE):
+            with open(_WORKER_SESSIONS_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                return {str(k): str(v) for k, v in data.items() if isinstance(v, str) and v}
+    except Exception:
+        pass
+    return {}
+
+
+def _save_worker_sessions_cache(cache: dict[str, str]) -> None:
+    try:
+        with open(_WORKER_SESSIONS_FILE, "w", encoding="utf-8") as f:
+            json.dump(cache, f, indent=2)
+    except Exception:
+        pass
+
+
 async def _bootstrap_stream_workers() -> None:
     """Connect optional STREAM_BOT_TOKEN_1..N streaming workers softly in the background."""
     if not _STREAM_BOT_TOKEN_ENTRIES:
         return
+    saved_sessions = _load_worker_sessions_cache()
+    sessions_dirty = False
     connected = 0
     for idx, (label, tok) in enumerate(_STREAM_BOT_TOKEN_ENTRIES):
         if idx > 0:
-            await asyncio.sleep(0.6)
+            await asyncio.sleep(0.5)
+        tok_key = hashlib.sha256(tok.encode("utf-8")).hexdigest()[:16]
+        cached_sess = saved_sessions.get(tok_key, "")
+        w_client = None
         try:
-            w_client = TelegramClient(StringSession(), API_ID, API_HASH)
-            await asyncio.wait_for(w_client.start(bot_token=tok), timeout=25.0)
+            if cached_sess:
+                try:
+                    w_client = TelegramClient(StringSession(cached_sess), API_ID, API_HASH)
+                    await asyncio.wait_for(w_client.connect(), timeout=20.0)
+                    if not await asyncio.wait_for(w_client.is_user_authorized(), timeout=15.0):
+                        await w_client.disconnect()
+                        w_client = None
+                except Exception:
+                    if w_client is not None:
+                        try:
+                            await w_client.disconnect()
+                        except Exception:
+                            pass
+                    w_client = None
+            if w_client is None:
+                w_client = TelegramClient(StringSession(), API_ID, API_HASH)
+                await asyncio.wait_for(w_client.start(bot_token=tok), timeout=25.0)
+                try:
+                    sess_str = w_client.session.save()
+                    if sess_str:
+                        saved_sessions[tok_key] = sess_str
+                        sessions_dirty = True
+                except Exception:
+                    pass
             me = await asyncio.wait_for(w_client.get_me(), timeout=15.0)
             entry: dict[str, Any] = {
                 "label": label,
@@ -14494,6 +14577,8 @@ async def _bootstrap_stream_workers() -> None:
             raise
         except Exception as e:
             logger.warning(f"Stream {label} failed to start: {e}")
+    if sessions_dirty:
+        _save_worker_sessions_cache(saved_sessions)
     logger.info(f"Stream worker pool ready: {connected}/{len(_STREAM_BOT_TOKEN_ENTRIES)} active (+ main fallback)")
 
 
