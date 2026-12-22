@@ -3619,12 +3619,18 @@ def _build_inline_thumb(poster_url: str) -> InputWebDocument | None:
 
 def _safe_inline_url(raw_url: str) -> str:
     url = str(raw_url or "").strip()
-    if not url or any(ch.isspace() for ch in url):
+    if not url or len(url) > 2048 or any(ch.isspace() for ch in url):
         return ""
     if not url.startswith(("https://", "http://")):
         return ""
-    parsed = urlparse(url)
-    return url if parsed.netloc else ""
+    try:
+        parsed = urlparse(url)
+    except Exception:
+        return ""
+    host = (parsed.hostname or "").strip().lower()
+    if not host or host in ("localhost", "127.0.0.1", "0.0.0.0", "::1") or "." not in host:
+        return ""
+    return url
 
 def _safe_float_fmt(val: Any) -> str:
     if val is None or val == "":
@@ -3635,28 +3641,63 @@ def _safe_float_fmt(val: Any) -> str:
     except (TypeError, ValueError):
         return ""
 
+_EXPORT_INDEX_CACHE: dict[str, Any] = {
+    "sig": None,
+    "by_kp": {},
+    "by_imdb": {},
+    "by_skey": {},
+}
+
+def _get_export_indexes() -> dict[str, dict]:
+    records = getattr(grabber, "export_records", None) or []
+    last_marker = id(records[-1]) if records else 0
+    sig = (len(records), last_marker)
+    if _EXPORT_INDEX_CACHE["sig"] == sig:
+        return _EXPORT_INDEX_CACHE
+    by_kp: dict[int, dict] = {}
+    by_imdb: dict[str, dict] = {}
+    by_skey: dict[str, dict] = {}
+    for rec in records:
+        if not isinstance(rec, dict):
+            continue
+        rk = rec.get("kp_id")
+        if rk and str(rk).isdigit():
+            by_kp[int(rk)] = rec
+        ri = parse_imdb_id(rec.get("imdb_id"))
+        if ri:
+            by_imdb[ri] = rec
+        for s in rec.get("seasons") or []:
+            for ep in s.get("episodes") or []:
+                ek = grabber._extract_storage_key_from_url(str(ep.get("url") or ""))
+                if ek:
+                    by_skey[ek] = rec
+    _EXPORT_INDEX_CACHE["sig"] = sig
+    _EXPORT_INDEX_CACHE["by_kp"] = by_kp
+    _EXPORT_INDEX_CACHE["by_imdb"] = by_imdb
+    _EXPORT_INDEX_CACHE["by_skey"] = by_skey
+    return _EXPORT_INDEX_CACHE
+
 def _find_export_record(
     kp_id: int | None,
     msg_id: int | None = None,
     storage: str = "bin",
     imdb_id: str | None = None,
 ) -> dict | None:
+    idx = _get_export_indexes()
     if kp_id:
-        for rec in reversed(grabber.export_records):
-            if rec.get("kp_id") == kp_id:
-                return rec
+        hit = idx["by_kp"].get(int(kp_id))
+        if hit is not None:
+            return hit
     clean_imdb = parse_imdb_id(imdb_id)
     if clean_imdb:
-        for rec in reversed(grabber.export_records):
-            if parse_imdb_id(rec.get("imdb_id")) == clean_imdb:
-                return rec
+        hit = idx["by_imdb"].get(clean_imdb)
+        if hit is not None:
+            return hit
     if msg_id:
         target_key = make_storage_key(storage, msg_id)
-        for rec in reversed(grabber.export_records):
-            for s in rec.get("seasons") or []:
-                for ep in s.get("episodes") or []:
-                    if grabber._extract_storage_key_from_url(str(ep.get("url") or "")) == target_key:
-                        return rec
+        hit = idx["by_skey"].get(target_key)
+        if hit is not None:
+            return hit
     return None
 
 def _enrich_item_meta(item: dict) -> dict:
@@ -4119,11 +4160,25 @@ async def _deliver_imdb_on_demand_to_chat(chat_id: int, imdb_id: str) -> None:
         )
 
 def _group_catalog_for_search(query: str) -> list[dict]:
-    items = [
-        _enrich_item_meta(item)
-        for s_key, item in CATALOG.items()
-        if s_key not in DISABLED_IDS
-    ]
+    items: list[dict] = []
+    for s_key, item in list(CATALOG.items()):
+        if s_key in DISABLED_IDS or not isinstance(item, dict):
+            continue
+        try:
+            items.append(_enrich_item_meta(item))
+        except Exception as ee:
+            logger.debug(f"Skipping broken catalog item {s_key} during search: {ee}")
+            try:
+                items.append({**item})
+            except Exception:
+                continue
+
+    def _safe_int_id(x: dict) -> int:
+        try:
+            return int(x.get("id") or 0)
+        except (TypeError, ValueError):
+            return 0
+
     wants_episode = bool(
         re.search(r"\b(?:сезон|серия)\b", query)
         or re.match(rf"^(?:{re.escape(FORUM_ID_PREFIX)}|{re.escape(ID_PREFIX)})?\d+$", query, re.IGNORECASE)
@@ -4132,12 +4187,12 @@ def _group_catalog_for_search(query: str) -> list[dict]:
         grouped: dict[int | str, dict] = {}
         for item in sorted(
             items,
-            key=lambda x: (0 if (x.get("storage") or "bin") == "bin" else 1, int(x["id"])),
+            key=lambda x: (0 if (x.get("storage") or "bin") == "bin" else 1, _safe_int_id(x)),
         ):
             kid = item.get("kp_id")
             iid = item.get("imdb_id")
             st = item.get("storage") or "bin"
-            key: int | str = f"kp:{kid}" if kid else (f"imdb:{iid}" if iid else f"id:{st}:{item['id']}")
+            key: int | str = f"kp:{kid}" if kid else (f"imdb:{iid}" if iid else f"id:{st}:{item.get('id')}")
             if key not in grouped:
                 # Prefer clean series title in grouped view when multiple seasons exist
                 if (kid or iid) and len(item.get("seasons") or []) >= 1 and item.get("series_title"):
@@ -4146,25 +4201,26 @@ def _group_catalog_for_search(query: str) -> list[dict]:
         items = list(grouped.values())
 
     def _recency_key(x: dict) -> tuple[int, int]:
-        return (1 if (x.get("storage") or "bin") == "forum" else 0, int(x["id"]))
+        return (1 if (x.get("storage") or "bin") == "forum" else 0, _safe_int_id(x))
 
     if not query:
         items.sort(key=_recency_key, reverse=True)
         return items
 
-    tokens = query.split()
+    norm_query = query.replace("ё", "е")
+    tokens = norm_query.split()
     matched = []
     for item in items:
         kid = item.get("kp_id")
         tid = item.get("tmdb_id")
         kp_tokens = f"kp{kid} {kid}" if kid else ""
         tmdb_tokens = f"tmdb{tid} {tid}" if tid else ""
-        cast_str = " ".join(str(c.get("name") or "") for c in (item.get("cast") or []))
+        cast_str = " ".join(str(c.get("name") or "") for c in (item.get("cast") or []) if isinstance(c, dict))
         haystack = (
             f"{item.get('code', '')} {item.get('id', '')} {kp_tokens} {tmdb_tokens} {item.get('imdb_id', '')} "
             f"{item.get('category', '')} {item.get('year', '')} {item.get('title', '')} {item.get('original_title', '')} "
             f"{item.get('director', '')} {cast_str}"
-        ).lower()
+        ).lower().replace("ё", "е")
         if all(t in haystack for t in tokens):
             matched.append(item)
 
@@ -4713,7 +4769,9 @@ async def handle_inline_query(event):
     Public Telegram Inline Search (@botname query).
     Displays Kinopoisk/TMDB/IMDb posters, IDs, ratings, cast, and sends videos directly in bot DM.
     """
+    query = (event.text or "").strip().lower()
     if not _is_user_verified(event.sender_id):
+        logger.info(f"InlineQuery gated by BOT_CAPTCHA_ENABLED for user={event.sender_id} q='{query}'")
         try:
             await event.answer(
                 [],
@@ -4729,10 +4787,20 @@ async def handle_inline_query(event):
                 pass
         return
 
-    query = (event.text or "").strip().lower()
+    # Brief wait if server just booted and initial sync is populating CATALOG
+    if not CATALOG and _sync_task is not None and not _sync_task.done():
+        for _ in range(15):
+            if CATALOG or _sync_task.done():
+                break
+            await asyncio.sleep(0.1)
+
     builder = event.builder
     peer_name = type(getattr(getattr(event, "query", None), "peer_type", None)).__name__
     is_same_bot_pm = "SameBotPM" in peer_name
+    bot_uname_clean = (BOT_USERNAME or "").strip().lstrip("@")
+    raw_offset = str(getattr(event, "offset", "") or "").strip()
+    offset = int(raw_offset) if raw_offset.isdigit() else 0
+    page_size = 25
 
     def _safe_buttons(rows: list[list[tuple[str, str]]]):
         out = []
@@ -4747,7 +4815,9 @@ async def handle_inline_query(event):
         return out or None
 
     try:
-        matched = _group_catalog_for_search(query)[:25]
+        all_matched = _group_catalog_for_search(query)
+        matched = all_matched[offset:offset + page_size]
+        next_offset = str(offset + page_size) if len(all_matched) > (offset + page_size) else None
         results = []
         fallback_specs: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
@@ -4937,7 +5007,7 @@ async def handle_inline_query(event):
                 seen_ids.add(res_id)
 
                 kp_id = item.get("kp_id")
-                raw_title = str(item.get("title") or f"Видео #{msg_id}")
+                raw_title = (str(item.get("title") or "").strip() or f"Видео #{msg_id}")
                 raw_code = str(item.get("code") or build_code_id(storage, msg_id))
                 poster_url = _safe_inline_url(item.get("poster") or "")
                 watch_url = _safe_inline_url(build_watch_url(item))
@@ -5007,9 +5077,9 @@ async def handle_inline_query(event):
                     )
                     if BRAND_FOOTER:
                         card_text += f"\n\n{html.escape(BRAND_FOOTER)}"
-                    if BOT_USERNAME:
+                    if bot_uname_clean:
                         btn_rows = [[
-                            ("▶️ Смотреть в боте", f"https://t.me/{BOT_USERNAME}?start=v_{storage}_{msg_id}"),
+                            ("▶️ Смотреть в боте", f"https://t.me/{bot_uname_clean}?start=v_{storage}_{msg_id}"),
                             ("🌐 Онлайн", watch_url),
                         ]]
                         start_param = f"kp_{kp_id}" if kp_id else (imdb_str or build_stream_token(storage, msg_id))
@@ -5020,6 +5090,9 @@ async def handle_inline_query(event):
                     else:
                         card_buttons = _safe_buttons([[("🎬 Смотреть", watch_url)]])
                     use_preview = bool(poster_url)
+
+                if len(card_text) > 4000:
+                    card_text = card_text[:3990]
 
                 INLINE_SELECTION_CACHE[(event.sender_id, res_id)] = {
                     "peer_type": peer_name,
@@ -5033,6 +5106,7 @@ async def handle_inline_query(event):
                     "title": raw_title[:120],
                     "description": desc_line[:160],
                     "text": card_text,
+                    "plain_text": f"🎬 {raw_title[:120]}\n🆔 {raw_code}" + (f"\n🌐 {watch_url}" if watch_url else ""),
                     "buttons": card_buttons,
                 })
                 res = await builder.article(
@@ -5050,10 +5124,15 @@ async def handle_inline_query(event):
                 logger.warning(f"Skipping inline item due to error: {ie}")
                 continue
 
+        if not results:
+            logger.info(f"InlineQuery user={event.sender_id} q='{query}' offset={offset} catalog={len(CATALOG)} matched=0")
+            await event.answer([], cache_time=2)
+            return
+
         try:
-            await event.answer(results, cache_time=5)
+            await event.answer(results, cache_time=5, next_offset=next_offset)
         except Exception as ae:
-            logger.warning(f"Inline answer with thumbs failed for '{query}': {ae}. Retrying without thumbs.")
+            logger.warning(f"Inline answer with thumbs failed for '{query}' ({len(results)} items): {ae}. Retrying without thumbs.")
             plain_results = []
             for spec in fallback_specs:
                 try:
@@ -5068,9 +5147,28 @@ async def handle_inline_query(event):
                             buttons=spec["buttons"],
                         )
                     )
-                except Exception:
+                except Exception as pe:
+                    logger.debug(f"Plain inline build error for {spec['id']}: {pe}")
                     continue
-            await event.answer(plain_results, cache_time=5)
+            try:
+                await event.answer(plain_results, cache_time=5, next_offset=next_offset)
+            except Exception as be:
+                logger.warning(f"Inline plain answer with buttons failed for '{query}': {be}. Retrying bare text-only cards.")
+                bare_results = []
+                for spec in fallback_specs:
+                    try:
+                        bare_results.append(
+                            await builder.article(
+                                id=spec["id"],
+                                title=spec["title"],
+                                description=spec["description"],
+                                text=spec.get("plain_text") or spec["title"],
+                                link_preview=False,
+                            )
+                        )
+                    except Exception:
+                        continue
+                await event.answer(bare_results, cache_time=5, next_offset=next_offset)
     except Exception as e:
         logger.error(f"Inline query error for '{query}': {e}", exc_info=True)
         try:
