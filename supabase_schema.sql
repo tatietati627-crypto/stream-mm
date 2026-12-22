@@ -151,7 +151,7 @@ grant all on table public.users, public.user_profiles, public.auth_codes, public
 -- 8.1 Developer subscriptions (one row per user; missing row = free plan)
 create table if not exists public.api_subscriptions (
   user_id uuid primary key references public.users(id) on delete cascade,
-  plan text not null default 'free' check (plan in ('free', 'pro')),
+  plan text not null default 'free' check (plan in ('free', 'pro', 'business')),
   status text not null default 'active' check (status in ('active', 'expired', 'canceled')),
   expires_at timestamptz,
   created_at timestamptz not null default now(),
@@ -194,7 +194,7 @@ create table if not exists public.api_payments (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.users(id) on delete cascade,
   invoice_id bigint not null unique,
-  plan text not null default 'pro' check (plan in ('pro')),
+  plan text not null default 'pro' check (plan in ('pro', 'business')),
   amount_usd numeric(10, 2) not null check (amount_usd > 0),
   currency text not null default 'USD',
   status text not null default 'pending' check (status in ('pending', 'paid', 'expired')),
@@ -252,7 +252,7 @@ begin
 end;
 $$;
 
--- 8.6 Atomic & idempotent Pro payment activation (prevents double-extend on duplicate webhooks)
+-- 8.6 Atomic & idempotent paid plan activation (Pro / Business; prevents double-extend on duplicate webhooks)
 create or replace function public.activate_pro_payment(
   p_invoice_id bigint,
   p_days integer default 30
@@ -267,7 +267,9 @@ security definer
 as $$
 declare
   v_pay public.api_payments%rowtype;
+  v_cur_plan text;
   v_cur_exp timestamptz;
+  v_target_plan text;
   v_new_exp timestamptz;
 begin
   select * into v_pay
@@ -288,12 +290,30 @@ begin
     return;
   end if;
 
-  select s.expires_at into v_cur_exp
+  v_target_plan := case when v_pay.plan = 'business' then 'business' else 'pro' end;
+
+  select s.plan, s.expires_at into v_cur_plan, v_cur_exp
     from public.api_subscriptions s
    where s.user_id = v_pay.user_id
    for update;
 
-  v_new_exp := greatest(now(), coalesce(v_cur_exp, now())) + make_interval(days => greatest(1, p_days));
+  -- Prevent a Pro invoice from overwriting or cheaply extending an active Business plan.
+  if v_cur_plan = 'business' and v_cur_exp > now() and v_target_plan = 'pro' then
+    update public.api_payments
+       set status = 'paid',
+           paid_at = now(),
+           updated_at = now()
+     where id = v_pay.id;
+    return query select true, v_pay.user_id, v_cur_exp;
+    return;
+  end if;
+
+  -- Extend from current expiry only when renewing the same active plan; start fresh on upgrade to Business.
+  if v_cur_plan = v_target_plan and v_cur_exp is not null and v_cur_exp > now() then
+    v_new_exp := v_cur_exp + make_interval(days => greatest(1, p_days));
+  else
+    v_new_exp := now() + make_interval(days => greatest(1, p_days));
+  end if;
 
   update public.api_payments
      set status = 'paid',
@@ -302,9 +322,9 @@ begin
    where id = v_pay.id;
 
   insert into public.api_subscriptions (user_id, plan, status, expires_at, updated_at)
-  values (v_pay.user_id, 'pro', 'active', v_new_exp, now())
+  values (v_pay.user_id, v_target_plan, 'active', v_new_exp, now())
   on conflict (user_id) do update set
-    plan = 'pro',
+    plan = v_target_plan,
     status = 'active',
     expires_at = v_new_exp,
     updated_at = now();
@@ -344,4 +364,8 @@ grant execute on function public.increment_api_usage(uuid, date, integer, intege
 grant execute on function public.activate_pro_payment(bigint, integer) to service_role;
 grant execute on function public.cleanup_old_api_usage() to service_role;
 
-
+-- 8.9 Idempotent upgrade for existing databases (safe to run once after adding Business tier)
+alter table public.api_subscriptions drop constraint if exists api_subscriptions_plan_check;
+alter table public.api_subscriptions add constraint api_subscriptions_plan_check check (plan in ('free', 'pro', 'business'));
+alter table public.api_payments drop constraint if exists api_payments_plan_check;
+alter table public.api_payments add constraint api_payments_plan_check check (plan in ('pro', 'business'));

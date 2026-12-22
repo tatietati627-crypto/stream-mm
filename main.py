@@ -165,11 +165,12 @@ auth_manager = SupabaseAuthManager(
 CRYPTO_PAY_TOKEN = os.getenv("CRYPTO_PAY_TOKEN", "").strip()
 CRYPTO_PAY_TESTNET = os.getenv("CRYPTO_PAY_TESTNET", "false").strip().lower() in ("1", "true", "yes", "on")
 PRO_PRICE_USD = os.getenv("PRO_PRICE_USD", "5.00").strip() or "5.00"
-PRO_MAX_CONCURRENT_VIEWERS_RAW = os.getenv("PRO_MAX_CONCURRENT_VIEWERS", "25").strip()
+BUSINESS_PRICE_USD = os.getenv("BUSINESS_PRICE_USD", "15.00").strip() or "15.00"
+PRO_MAX_CONCURRENT_VIEWERS_RAW = os.getenv("PRO_MAX_CONCURRENT_VIEWERS", "15").strip()
 try:
-    PRO_MAX_CONCURRENT_VIEWERS = max(3, min(500, int(PRO_MAX_CONCURRENT_VIEWERS_RAW or "25")))
+    PRO_MAX_CONCURRENT_VIEWERS = max(3, min(500, int(PRO_MAX_CONCURRENT_VIEWERS_RAW or "15")))
 except ValueError:
-    PRO_MAX_CONCURRENT_VIEWERS = 25
+    PRO_MAX_CONCURRENT_VIEWERS = 15
 STREAM_ANTI_HOTLINK = os.getenv("STREAM_ANTI_HOTLINK", "true").strip().lower() in ("1", "true", "yes", "on")
 STREAM_PASS_COOKIE_NAME = "kino_stream_pass"
 STREAM_PASS_COOKIE_TTL_SEC = 3 * 3600
@@ -179,6 +180,7 @@ dev_api = DeveloperAPIManager(
     crypto_pay_token=CRYPTO_PAY_TOKEN,
     crypto_pay_testnet=CRYPTO_PAY_TESTNET,
     pro_price_usd=PRO_PRICE_USD,
+    business_price_usd=BUSINESS_PRICE_USD,
     embed_secret=EMBED_TOKEN_SECRET,
     max_concurrent_viewers=PRO_MAX_CONCURRENT_VIEWERS,
 )
@@ -283,6 +285,32 @@ user_client = (
     if USER_SESSION_STRING
     else None
 )
+
+# Optional multi-bot streaming pool (separate env vars: STREAM_BOT_TOKEN_1, STREAM_BOT_TOKEN_2, ...)
+def _load_stream_bot_token_entries() -> list[tuple[str, str]]:
+    found: list[tuple[int, str, str]] = []
+    seen_tokens: set[str] = {BOT_TOKEN.strip()} if BOT_TOKEN else set()
+    for env_key, env_val in os.environ.items():
+        m = re.match(r"^STREAM_BOT_TOKEN_(\d+)$", env_key)
+        if not m:
+            continue
+        tok = str(env_val or "").strip().strip('"').strip("'")
+        if not tok or tok in seen_tokens:
+            continue
+        seen_tokens.add(tok)
+        found.append((int(m.group(1)), f"worker_{int(m.group(1))}", tok))
+    found.sort(key=lambda item: item[0])
+    return [(label, tok) for _, label, tok in found]
+
+_STREAM_BOT_TOKEN_ENTRIES: list[tuple[str, str]] = _load_stream_bot_token_entries()
+_STREAM_WORKERS: list[dict[str, Any]] = []
+_STREAM_RR_COUNTER: int = 0
+if _STREAM_BOT_TOKEN_ENTRIES:
+    logger.info(
+        "  Stream worker tokens configured: %d (%s)",
+        len(_STREAM_BOT_TOKEN_ENTRIES),
+        ", ".join(lbl for lbl, _ in _STREAM_BOT_TOKEN_ENTRIES),
+    )
 
 # ------------------------------------------------------------------------------
 # Utility Helpers
@@ -1133,6 +1161,91 @@ def _invalidate_storage_msg_cache(storage: str, msg_id: int) -> None:
     s_key = make_storage_key(storage, msg_id)
     _STREAM_MSG_CACHE.pop(s_key, None)
     _VERIFIED_TARGET_CACHE.pop(s_key, None)
+    for w in _STREAM_WORKERS:
+        w["msg_cache"].pop(s_key, None)
+
+
+def _select_stream_workers(storage: str, *, exclude: set[str] | None = None, include_main: bool = True) -> list[dict[str, Any]]:
+    """Return ordered candidate stream workers (least active streams first, then round-robin).
+    Dedicated STREAM_BOT_TOKEN_* workers are prioritized over the main bot so commands stay responsive.
+    """
+    global _STREAM_RR_COUNTER
+    now = time.monotonic()
+    excl = exclude or set()
+    healthy_workers: list[dict[str, Any]] = []
+    for w in _STREAM_WORKERS:
+        if not w.get("ready") or w["label"] in excl:
+            continue
+        if w.get("cooldown_until", 0.0) > now:
+            continue
+        if w.get("failed_chats", {}).get(storage, 0.0) > now:
+            continue
+        healthy_workers.append(w)
+
+    if healthy_workers:
+        start_idx = _STREAM_RR_COUNTER % len(healthy_workers)
+        _STREAM_RR_COUNTER = (_STREAM_RR_COUNTER + 1) % 1_000_000
+        rotated = healthy_workers[start_idx:] + healthy_workers[:start_idx]
+        rotated.sort(key=lambda w: w.get("active_streams", 0))
+    else:
+        rotated = []
+
+    if include_main and "main" not in excl:
+        rotated.append({"label": "main", "client": bot, "is_main": True})
+    return rotated
+
+
+def _mark_worker_cooldown(worker: dict[str, Any], seconds: float, reason: str = "") -> None:
+    if worker.get("is_main"):
+        return
+    until = time.monotonic() + max(5.0, float(seconds))
+    worker["cooldown_until"] = max(worker.get("cooldown_until", 0.0), until)
+    logger.warning(
+        "Stream %s paused for %.0fs%s",
+        worker.get("label", "worker"),
+        max(5.0, float(seconds)),
+        f" ({reason})" if reason else "",
+    )
+
+
+def _mark_worker_chat_error(worker: dict[str, Any], storage: str, err: Exception) -> None:
+    if worker.get("is_main"):
+        return
+    worker.setdefault("failed_chats", {})[storage] = time.monotonic() + 300.0
+    logger.warning(
+        "Stream %s (@%s) cannot read storage '%s' (%s). Add this bot as admin with read access. Skipping for 5m.",
+        worker.get("label", "worker"),
+        worker.get("username") or "?",
+        storage,
+        type(err).__name__,
+    )
+
+
+async def _get_worker_storage_message(worker: dict[str, Any], storage: str, msg_id: int, *, force_refresh: bool = False):
+    """Fetch a storage message using a specific worker bot session (its own file_reference)."""
+    if worker.get("is_main"):
+        return await _get_storage_message(storage, msg_id, force_refresh=force_refresh)
+
+    s_key = make_storage_key(storage, msg_id)
+    cache: dict[str, tuple[float, Any]] = worker["msg_cache"]
+    now = time.monotonic()
+    if not force_refresh:
+        cached = cache.get(s_key)
+        if cached is not None and (now - cached[0]) < _STREAM_MSG_CACHE_TTL:
+            return cached[1]
+
+    client = worker["client"]
+    is_conn = getattr(client, "is_connected", None)
+    if callable(is_conn) and not is_conn():
+        await asyncio.wait_for(client.connect(), timeout=10.0)
+
+    target_chat = get_chat_for_storage(storage)
+    msg = await asyncio.wait_for(client.get_messages(target_chat, ids=msg_id), timeout=12.0)
+    if len(cache) >= 256:
+        oldest_key = min(cache.items(), key=lambda kv: kv[1][0])[0]
+        cache.pop(oldest_key, None)
+    cache[s_key] = (time.monotonic(), msg)
+    return msg
 
 
 async def _ensure_bot_ready(timeout: float = 15.0) -> bool:
@@ -10803,17 +10916,49 @@ async def handle_stream(request, override_message_id: str | None = None, embed_a
             text="Stream link is disabled"
         )
 
-    try:
-        msg = await _get_storage_message(storage, msg_id)
-    except ConnectionError as ce:
-        logger.warning(f"Stream requested while Telegram connecting ({s_key}): {ce}")
-        return web.Response(
-            status=503,
-            headers={**common_cors, "Retry-After": "3", "Cache-Control": "no-store"},
-            text="Streaming service warming up, please retry in a moment",
-        )
-    except Exception as e:
-        logger.error(f"Failed to fetch message {s_key} from storage: {e}")
+    stream_worker: dict[str, Any] = {"label": "main", "client": bot, "is_main": True}
+    msg = None
+    last_fetch_err: Exception | None = None
+    for cand in _select_stream_workers(storage, include_main=True):
+        try:
+            cand_msg = await _get_worker_storage_message(cand, storage, msg_id)
+            if cand_msg and getattr(cand_msg, "media", None):
+                stream_worker = cand
+                msg = cand_msg
+                break
+            if cand.get("is_main"):
+                msg = cand_msg
+                break
+            # Worker returned None/no media — fall through to verify via next worker/main
+        except FloodWaitError as fw:
+            last_fetch_err = fw
+            if not cand.get("is_main"):
+                _mark_worker_cooldown(cand, max(5, fw.seconds + 1), f"FloodWait {fw.seconds}s")
+                continue
+        except ConnectionError as ce:
+            last_fetch_err = ce
+            if not cand.get("is_main"):
+                _mark_worker_cooldown(cand, 30, "connection error")
+                continue
+        except Exception as e:
+            last_fetch_err = e
+            if not cand.get("is_main"):
+                err_name = type(e).__name__.lower()
+                if any(k in err_name for k in ("channel", "chat", "peer", "forbidden", "admin")) or "input entity" in str(e).lower():
+                    _mark_worker_chat_error(cand, storage, e)
+                else:
+                    _mark_worker_cooldown(cand, 20, type(e).__name__)
+                continue
+
+    if msg is None and last_fetch_err is not None:
+        if isinstance(last_fetch_err, ConnectionError):
+            logger.warning(f"Stream requested while Telegram connecting ({s_key}): {last_fetch_err}")
+            return web.Response(
+                status=503,
+                headers={**common_cors, "Retry-After": "3", "Cache-Control": "no-store"},
+                text="Streaming service warming up, please retry in a moment",
+            )
+        logger.error(f"Failed to fetch message {s_key} from storage: {last_fetch_err}")
         return web.Response(
             status=503,
             headers={**common_cors, "Retry-After": "2", "Cache-Control": "no-store"},
@@ -10945,13 +11090,22 @@ async def handle_stream(request, override_message_id: str | None = None, embed_a
     bytes_remaining = content_length
     client_disconnected = False
 
-    for dl_attempt in range(2):
+    max_dl_attempts = 3 if _STREAM_WORKERS else 2
+    tried_labels: set[str] = set()
+    cur_worker = stream_worker
+    cur_msg = msg
+    for dl_attempt in range(max_dl_attempts):
         skip_bytes = start - aligned_offset
         bytes_written = 0
         dl_iter = None
+        counted_active = False
         try:
-            dl_iter = bot.iter_download(
-                msg.media,
+            if not cur_worker.get("is_main"):
+                cur_worker["active_streams"] = cur_worker.get("active_streams", 0) + 1
+                counted_active = True
+            dl_client = cur_worker["client"]
+            dl_iter = dl_client.iter_download(
+                cur_msg.media,
                 offset=aligned_offset,
                 request_size=chunk_size,
                 chunk_size=chunk_size,
@@ -10985,30 +11139,74 @@ async def handle_stream(request, override_message_id: str | None = None, embed_a
             logger.debug(f"Client disconnected during stream for message {msg_id} (range {start}-{end})")
             break
         except FloodWaitError as fw:
-            if dl_attempt == 0 and bytes_written == 0 and fw.seconds <= 5:
-                await asyncio.sleep(fw.seconds + 0.3)
-                continue
-            logger.warning(f"FloodWait during stream for message {msg_id}: {fw.seconds}s")
+            if not cur_worker.get("is_main"):
+                _mark_worker_cooldown(cur_worker, max(5, fw.seconds + 1), f"FloodWait {fw.seconds}s")
+            tried_labels.add(cur_worker["label"])
+            if bytes_written == 0 and dl_attempt + 1 < max_dl_attempts:
+                alt_list = _select_stream_workers(storage, exclude=tried_labels, include_main=True)
+                if alt_list:
+                    nxt = alt_list[0]
+                    try:
+                        nxt_msg = await _get_worker_storage_message(nxt, storage, msg_id)
+                        if nxt_msg and nxt_msg.media:
+                            cur_worker, cur_msg = nxt, nxt_msg
+                            logger.info(f"Switched stream {s_key} to {nxt['label']} after FloodWait")
+                            continue
+                    except Exception:
+                        pass
+                if fw.seconds <= 5:
+                    await asyncio.sleep(fw.seconds + 0.3)
+                    continue
+            logger.warning(f"FloodWait during stream for message {msg_id} ({cur_worker['label']}): {fw.seconds}s")
             break
         except asyncio.TimeoutError:
-            if dl_attempt == 0 and bytes_written == 0:
+            if not cur_worker.get("is_main"):
+                _mark_worker_cooldown(cur_worker, 15, "chunk timeout")
+            tried_labels.add(cur_worker["label"])
+            if bytes_written == 0 and dl_attempt + 1 < max_dl_attempts:
+                alt_list = _select_stream_workers(storage, exclude=tried_labels, include_main=True)
+                if alt_list:
+                    nxt = alt_list[0]
+                    try:
+                        nxt_msg = await _get_worker_storage_message(nxt, storage, msg_id)
+                        if nxt_msg and nxt_msg.media:
+                            cur_worker, cur_msg = nxt, nxt_msg
+                            logger.warning(f"Chunk timeout on {s_key}, failing over to {nxt['label']}...")
+                            continue
+                    except Exception:
+                        pass
                 logger.warning(f"Chunk timeout starting stream for {s_key}, retrying once...")
                 continue
             logger.error(f"Timed out waiting for Telegram chunk on {s_key} (range {start}-{end})")
             break
         except Exception as e:
-            if dl_attempt == 0 and bytes_written == 0 and "filereferenceexpired" in type(e).__name__.lower():
-                logger.info(f"Refreshing expired file reference for {s_key}...")
+            if bytes_written == 0 and dl_attempt + 1 < max_dl_attempts and "filereferenceexpired" in type(e).__name__.lower():
+                logger.info(f"Refreshing expired file reference for {s_key} on {cur_worker['label']}...")
                 try:
-                    refreshed = await _get_storage_message(storage, msg_id, force_refresh=True)
+                    refreshed = await _get_worker_storage_message(cur_worker, storage, msg_id, force_refresh=True)
                     if refreshed and refreshed.media:
-                        msg = refreshed
+                        cur_msg = refreshed
                         continue
                 except Exception:
                     pass
-            logger.error(f"Error during chunk streaming for message {msg_id}: {e}")
+            if not cur_worker.get("is_main") and bytes_written == 0 and dl_attempt + 1 < max_dl_attempts:
+                _mark_worker_cooldown(cur_worker, 20, type(e).__name__)
+                tried_labels.add(cur_worker["label"])
+                alt_list = _select_stream_workers(storage, exclude=tried_labels, include_main=True)
+                if alt_list:
+                    nxt = alt_list[0]
+                    try:
+                        nxt_msg = await _get_worker_storage_message(nxt, storage, msg_id)
+                        if nxt_msg and nxt_msg.media:
+                            cur_worker, cur_msg = nxt, nxt_msg
+                            continue
+                    except Exception:
+                        pass
+            logger.error(f"Error during chunk streaming for message {msg_id} ({cur_worker['label']}): {e}")
             break
         finally:
+            if counted_active:
+                cur_worker["active_streams"] = max(0, cur_worker.get("active_streams", 1) - 1)
             if dl_iter is not None:
                 aclose = getattr(dl_iter, "aclose", None)
                 if callable(aclose):
@@ -13180,7 +13378,7 @@ async def _authenticate_v1(request, *, require_pro: bool = False, is_player: boo
     if require_pro and not ctx.get("is_pro"):
         return None, {}, _v1_error(
             "pro_required",
-            f"Доступ к плееру доступен только на тарифе Pro (${dev_api.pro_price_usd}/мес).",
+            f"Доступ к плееру доступен на тарифах Pro (${dev_api.pro_price_usd}/мес) и Business (${dev_api.business_price_usd}/мес).",
             403,
         )
 
@@ -13271,7 +13469,7 @@ async def handle_developer_page(request):
 async def handle_dev_overview(request):
     user, _, _ = await _get_authenticated_user(request)
     base_url = _request_base_url(request)
-    plans_list = [PLAN_CONFIGS["free"], PLAN_CONFIGS["pro"]]
+    plans_list = [PLAN_CONFIGS["free"], PLAN_CONFIGS["pro"], PLAN_CONFIGS["business"]]
     if not user:
         return _no_store_json({
             "authenticated": False,
@@ -13359,9 +13557,17 @@ async def handle_dev_create_invoice(request):
         return _no_store_json({"error": "Запрос отклонён"}, 403)
     if not user:
         return _no_store_json({"error": "Сначала войдите в аккаунт"}, 401)
+    plan = "pro"
+    if request.can_read_body:
+        try:
+            body = await request.json()
+            if isinstance(body, dict) and body.get("plan"):
+                plan = str(body.get("plan")).strip().lower()
+        except Exception:
+            pass
     base_url = _request_base_url(request)
     return_url = f"{base_url}/developer#cabinet" if base_url.startswith("https://") else ""
-    status, payload = await dev_api.create_pro_invoice(str(user.get("id") or ""), return_url=return_url)
+    status, payload = await dev_api.create_pro_invoice(str(user.get("id") or ""), return_url=return_url, plan=plan)
     return _no_store_json(payload, status)
 
 
@@ -13658,7 +13864,11 @@ async def handle_v1_usage(request):
             "limits": {
                 "req_per_min": int(limits["req_per_min"]),
                 "req_per_day": int(limits["req_per_day"]),
+                "max_keys": int(limits.get("max_keys") or 1),
+                "max_domains": int(limits.get("max_domains") or 5),
+                "max_concurrent_viewers": int(limits.get("max_concurrent_viewers") or 0),
                 "player_access": bool(limits["has_player"]),
+                "hide_watermark": bool(limits.get("hide_watermark")),
             },
             "today": {
                 "date": today_str,
@@ -13714,11 +13924,12 @@ async def handle_embed_player(request):
         return _embed_error_html("Домен не разрешён", "Этот домен не указан в списке разрешённых для API-ключа.", 403)
 
     net_hash = dev_api.make_viewer_net_hash(_get_request_client_ip(request), request.headers.get("User-Agent", ""))
-    slot_ok, retry_after = dev_api.check_embed_viewer_slot(key_id, net_hash)
+    max_viewers = int((ctx.get("limits") or {}).get("max_concurrent_viewers") or dev_api.max_concurrent_viewers)
+    slot_ok, retry_after = dev_api.check_embed_viewer_slot(key_id, net_hash, max_viewers=max_viewers)
     if not slot_ok:
         err_resp = _embed_error_html(
             "Лимит просмотров",
-            "Превышен лимит одновременных зрителей для этого API-ключа. Попробуйте позже.",
+            f"Достигнут лимит одновременных зрителей ({max_viewers}) для текущего тарифа.",
             429,
         )
         err_resp.headers["Retry-After"] = str(retry_after)
@@ -13801,6 +14012,7 @@ async def handle_embed_player(request):
         "Content-Security-Policy": "frame-ancestors " + " ".join(dict.fromkeys(ancestors)),
     }
 
+    wm_html = "" if (ctx.get("limits") or {}).get("hide_watermark") else '<div class="wm" aria-hidden="true">Kino+</div>'
     page_html = f"""<!doctype html>
 <html lang="ru">
 <head>
@@ -13829,7 +14041,7 @@ async def handle_embed_player(request):
       <select id="epSel" style="display:none" aria-label="Серия"></select>
       <select id="trackSel" style="display:none" aria-label="Озвучка"></select>
     </div>
-    <div class="wm" aria-hidden="true">Kino+</div>
+    {wm_html}
     <video id="vid" controls controlsList="nodownload" oncontextmenu="return false;" playsinline preload="metadata"{f' poster="{html.escape(poster_url, quote=True)}"' if poster_url else ''}></video>
   </div>
   <script>
@@ -13954,11 +14166,12 @@ async def handle_embed_stream(request):
         dev_api.record_domain_violation(key_id, origin_host)
         return web.Response(status=403, text="Origin domain not allowed", headers={"Cache-Control": "no-store"})
 
-    slot_ok, retry_after = dev_api.check_embed_viewer_slot(key_id, net_hash)
+    max_viewers = int((ctx.get("limits") or {}).get("max_concurrent_viewers") or dev_api.max_concurrent_viewers)
+    slot_ok, retry_after = dev_api.check_embed_viewer_slot(key_id, net_hash, max_viewers=max_viewers)
     if not slot_ok:
         return web.Response(
             status=429,
-            text="Too many concurrent viewers for this API key",
+            text=f"Too many concurrent viewers for this API key (limit {max_viewers})",
             headers={"Cache-Control": "no-store", "Retry-After": str(retry_after)},
         )
 
@@ -14087,6 +14300,8 @@ async def _bootstrap_telegram_clients() -> None:
         _bot_ready_event.set()
 
     asyncio.create_task(_configure_telegram_menu_button())
+    if _STREAM_BOT_TOKEN_ENTRIES:
+        asyncio.create_task(_bootstrap_stream_workers())
 
     if user_client:
         try:
@@ -14117,6 +14332,43 @@ async def _bootstrap_telegram_clients() -> None:
             logger.info(f"FORUM_GROUP topics ready: {FORUM_TOPICS}")
         except Exception as te:
             logger.warning(f"Failed ensuring FORUM_GROUP topics at startup: {te}")
+
+
+async def _bootstrap_stream_workers() -> None:
+    """Connect optional STREAM_BOT_TOKEN_1..N streaming workers softly in the background."""
+    if not _STREAM_BOT_TOKEN_ENTRIES:
+        return
+    connected = 0
+    for idx, (label, tok) in enumerate(_STREAM_BOT_TOKEN_ENTRIES):
+        if idx > 0:
+            await asyncio.sleep(0.6)
+        try:
+            w_client = TelegramClient(StringSession(), API_ID, API_HASH)
+            await asyncio.wait_for(w_client.start(bot_token=tok), timeout=25.0)
+            me = await asyncio.wait_for(w_client.get_me(), timeout=15.0)
+            entry: dict[str, Any] = {
+                "label": label,
+                "client": w_client,
+                "username": getattr(me, "username", "") or "",
+                "ready": True,
+                "cooldown_until": 0.0,
+                "active_streams": 0,
+                "msg_cache": {},
+                "failed_chats": {},
+                "is_main": False,
+            }
+            _STREAM_WORKERS.append(entry)
+            connected += 1
+            logger.info(f"Stream {label} connected as @{entry['username'] or me.id}")
+        except FloodWaitError as fw:
+            logger.warning(f"Stream {label} skipped due to FloodWait ({fw.seconds}s)")
+        except (ApiIdInvalidError, TokenInvalidError) as e:
+            logger.error(f"Stream {label} invalid token: {e}")
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:
+            logger.warning(f"Stream {label} failed to start: {e}")
+    logger.info(f"Stream worker pool ready: {connected}/{len(_STREAM_BOT_TOKEN_ENTRIES)} active (+ main fallback)")
 
 
 async def main():
@@ -14171,6 +14423,13 @@ async def main():
         await dev_api.close()
         await runner.cleanup()
         await auth_manager.close()
+        for w in list(_STREAM_WORKERS):
+            try:
+                wc = w.get("client")
+                if wc and wc.is_connected():
+                    await wc.disconnect()
+            except Exception:
+                pass
         if user_client and user_client.is_connected():
             await user_client.disconnect()
         await bot.disconnect()

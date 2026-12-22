@@ -261,6 +261,7 @@
     /* Cards & grids */
     .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
     .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .plans-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
     .card {
       background: var(--surface);
       border: 1px solid var(--line);
@@ -275,6 +276,10 @@
     .plan-card.is-pro {
       background: linear-gradient(180deg, rgba(238, 80, 135, 0.09) 0%, var(--surface) 48%);
       border-color: rgba(238, 80, 135, 0.36);
+    }
+    .plan-card.is-business {
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, var(--surface) 48%);
+      border-color: rgba(255, 255, 255, 0.24);
     }
     .plan-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
     .plan-name { font-size: 20px; font-weight: 800; }
@@ -620,7 +625,7 @@
     }
 
     @media (max-width: 900px) {
-      .hero-grid, .grid-2, .docs-grid { grid-template-columns: 1fr; }
+      .hero-grid, .grid-2, .plans-grid, .docs-grid { grid-template-columns: 1fr; }
       .grid-3 { grid-template-columns: 1fr 1fr; }
       .docs-toc { position: static; flex-direction: row; overflow-x: auto; padding-bottom: 6px; }
       .docs-toc a { white-space: nowrap; background: var(--surface); border: 1px solid var(--line); }
@@ -694,7 +699,7 @@
       <div class="container">
         <h2 class="section-title">Тарифы</h2>
 
-        <div class="grid-2">
+        <div class="plans-grid">
           <div class="card plan-card">
             <div class="plan-head">
               <div class="plan-name">Free</div>
@@ -712,17 +717,32 @@
 
           <div class="card plan-card is-pro">
             <div class="plan-head">
-              <div class="plan-name" style="display:flex;align-items:center;gap:8px;">Pro <span class="tag tag-pro">Плеер</span></div>
+              <div class="plan-name" style="display:flex;align-items:center;gap:8px;">Pro <span class="tag tag-pro">Старт</span></div>
               <div class="plan-price">$<span id="proPriceNum" style="font-size:inherit;color:inherit;font-weight:inherit;">5</span> <span>/ мес</span></div>
             </div>
             <ul class="plan-list">
-              <li><span class="check">✓</span><span>Всё из Free</span></li>
-              <li><span class="check">✓</span><span><strong>Embed-плеер</strong> с сериями и озвучками</span></li>
-              <li><span class="check">✓</span><span>Подписанные ссылки (90 мин) + привязка к домену</span></li>
-              <li><span class="check">✓</span><span>300 req/мин · 100 000/сутки</span></li>
-              <li><span class="check">✓</span><span>5 ключей · привязка доменов</span></li>
+              <li><span class="check">✓</span><span><strong>Embed-плеер</strong> · до <strong>15</strong> зрителей онлайн</span></li>
+              <li><span class="check">✓</span><span>Ссылки 90 мин + привязка к домену</span></li>
+              <li><span class="check">✓</span><span>180 req/мин · 30 000/сутки</span></li>
+              <li><span class="check">✓</span><span>2 ключа · до 5 доменов</span></li>
+              <li><span class="dash">·</span><span style="color:var(--muted);">Водяной знак Kino+</span></li>
             </ul>
-            <button class="btn btn-primary" type="button" id="pricingProBtn">Оплатить через @send</button>
+            <button class="btn btn-primary" type="button" id="pricingProBtn">Выбрать Pro</button>
+          </div>
+
+          <div class="card plan-card is-business">
+            <div class="plan-head">
+              <div class="plan-name" style="display:flex;align-items:center;gap:8px;">Business <span class="tag tag-ok">Max</span></div>
+              <div class="plan-price">$<span id="businessPriceNum" style="font-size:inherit;color:inherit;font-weight:inherit;">15</span> <span>/ мес</span></div>
+            </div>
+            <ul class="plan-list">
+              <li><span class="check">✓</span><span><strong>Embed-плеер</strong> · до <strong>120</strong> зрителей онлайн</span></li>
+              <li><span class="check">✓</span><span><strong>Без водяного знака</strong></span></li>
+              <li><span class="check">✓</span><span>500 req/мин · 150 000/сутки</span></li>
+              <li><span class="check">✓</span><span>5 ключей · до 15 доменов</span></li>
+              <li><span class="check">✓</span><span>Ссылки 90 мин + привязка к домену</span></li>
+            </ul>
+            <button class="btn btn-light" type="button" id="pricingBusinessBtn">Выбрать Business</button>
           </div>
         </div>
       </div>
@@ -769,7 +789,8 @@
                 <div style="font-size:13px;color:var(--muted);" id="subActionDesc"></div>
               </div>
               <div style="display:flex;flex-wrap:wrap;gap:8px;">
-                <button class="btn btn-primary btn-sm" type="button" id="upgradeProBtn">Pro — $5</button>
+                <button class="btn btn-primary btn-sm" type="button" id="upgradeProBtn">Pro · $5</button>
+                <button class="btn btn-light btn-sm" type="button" id="upgradeBusinessBtn">Business · $15</button>
                 <button class="btn btn-sm" type="button" id="logoutBtn">Выйти</button>
               </div>
             </div>
@@ -1053,7 +1074,7 @@
       <div class="modal-inner">
         <div class="sheet-grab" aria-hidden="true"></div>
         <div class="modal-head">
-          <h3 class="modal-title" id="payModalTitle">Оплата Pro · @send</h3>
+          <h3 class="modal-title" id="payModalTitle">Оплата · @send</h3>
           <button class="modal-close" type="button" data-close-modal="payModal" aria-label="Закрыть">×</button>
         </div>
         <div id="payModalStatus" class="alert">Счёт на <strong>$5.00</strong> (30 дней).</div>
@@ -1229,8 +1250,12 @@
         const cabGuest = document.getElementById("cabGuest");
         const cabAuth = document.getElementById("cabAuth");
         const proPlan = (ov.plans || []).find(function (p) { return p.id === "pro"; });
+        const bizPlan = (ov.plans || []).find(function (p) { return p.id === "business"; });
         const proPrice = proPlan ? String(proPlan.price_usd).replace(/\.0$/, "") : "5";
+        const bizPrice = bizPlan ? String(bizPlan.price_usd).replace(/\.0$/, "") : "15";
         document.getElementById("proPriceNum").textContent = proPrice;
+        const bizNumEl = document.getElementById("businessPriceNum");
+        if (bizNumEl) bizNumEl.textContent = bizPrice;
 
         if (ov.bot_username) {
           const cleanBot = String(ov.bot_username).replace(/[^A-Za-z0-9_]/g, "");
@@ -1272,16 +1297,31 @@
         const statPlan = document.getElementById("statPlan");
         const statPlanSub = document.getElementById("statPlanSub");
         const upgradeBtn = document.getElementById("upgradeProBtn");
+        const upgradeBizBtn = document.getElementById("upgradeBusinessBtn");
         const subDesc = document.getElementById("subActionDesc");
-        if (sub.is_pro) {
+        const limits = sub.limits || {};
+        if (sub.plan === "business" && sub.is_pro) {
+          statPlan.innerHTML = 'Business <span class="tag tag-ok">MAX</span>';
+          statPlanSub.textContent = "До " + fmtDate(sub.expires_at);
+          upgradeBtn.style.display = "none";
+          upgradeBizBtn.style.display = "inline-flex";
+          upgradeBizBtn.textContent = "Продлить · $" + bizPrice;
+          subDesc.textContent = (limits.req_per_min || 500) + " req/мин · " + (limits.max_concurrent_viewers || 120) + " зрителей · без лого";
+        } else if (sub.is_pro) {
           statPlan.innerHTML = 'Pro <span class="tag tag-pro">ON</span>';
           statPlanSub.textContent = "До " + fmtDate(sub.expires_at);
-          upgradeBtn.textContent = "Продлить · $" + proPrice;
-          subDesc.textContent = "300 req/мин · 100 000/сутки";
+          upgradeBtn.style.display = "inline-flex";
+          upgradeBtn.textContent = "Продлить Pro · $" + proPrice;
+          upgradeBizBtn.style.display = "inline-flex";
+          upgradeBizBtn.textContent = "Business · $" + bizPrice;
+          subDesc.textContent = (limits.req_per_min || 180) + " req/мин · " + (limits.max_concurrent_viewers || 15) + " зрителей";
         } else {
           statPlan.innerHTML = 'Free';
           statPlanSub.textContent = sub.status === "expired" ? "Истёк " + fmtDate(sub.expires_at) : "Без плеера";
+          upgradeBtn.style.display = "inline-flex";
           upgradeBtn.textContent = "Pro · $" + proPrice;
+          upgradeBizBtn.style.display = "inline-flex";
+          upgradeBizBtn.textContent = "Business · $" + bizPrice;
           subDesc.textContent = "Оплата через @send";
         }
 
@@ -1402,8 +1442,9 @@
             const tr = document.createElement("tr");
             const sCls = p.status === "paid" ? "tag-ok" : (p.status === "pending" ? "tag-warn" : "tag-err");
             const sTxt = p.status === "paid" ? "Оплачено" : (p.status === "pending" ? "Ожидание" : "Истёк");
+            const pPlan = p.plan === "business" ? "Business" : "Pro";
             tr.innerHTML =
-              '<td class="mono">#' + esc(p.invoice_id) + '</td>' +
+              '<td class="mono">#' + esc(p.invoice_id) + ' <span style="color:var(--dim);">' + pPlan + '</span></td>' +
               '<td class="mono">$' + esc(Number(p.amount_usd || 0).toFixed(2)) + '</td>' +
               '<td><span class="tag ' + sCls + '">' + sTxt + '</span></td>';
             const tdAct = document.createElement("td");
@@ -1590,15 +1631,22 @@
         copyText(document.getElementById("revealKeyText").textContent, "Ключ скопирован");
       });
 
-      async function startProCheckout() {
+      async function startCheckout(plan) {
+        const targetPlan = plan === "business" ? "business" : "pro";
         if (!state.overview || !state.overview.authenticated) {
           openModal("authModal");
           return;
         }
-        const btn = document.getElementById("upgradeProBtn");
-        btn.disabled = true;
-        const res = await apiFetch("/api/developer/billing/create-invoice", { method: "POST" });
-        btn.disabled = false;
+        const proBtn = document.getElementById("upgradeProBtn");
+        const bizBtn = document.getElementById("upgradeBusinessBtn");
+        if (proBtn) proBtn.disabled = true;
+        if (bizBtn) bizBtn.disabled = true;
+        const res = await apiFetch("/api/developer/billing/create-invoice", {
+          method: "POST",
+          body: { plan: targetPlan },
+        });
+        if (proBtn) proBtn.disabled = false;
+        if (bizBtn) bizBtn.disabled = false;
         if (!res.ok) {
           showToast((res.data && res.data.error) || "Не удалось создать счёт");
           return;
@@ -1609,10 +1657,12 @@
           showToast("Некорректная ссылка");
           return;
         }
+        const planLabel = inv.plan_name || (inv.plan === "business" ? "Business" : "Pro");
         state.pendingInvoiceId = inv.invoice_id;
+        document.getElementById("payModalTitle").textContent = "Оплата " + planLabel + " · @send";
         const stEl = document.getElementById("payModalStatus");
         stEl.className = "alert";
-        stEl.innerHTML = 'Счёт <strong>#' + esc(inv.invoice_id) + '</strong> · <strong>$' + esc(Number(inv.amount_usd || 5).toFixed(2)) + '</strong> (30 дней).';
+        stEl.innerHTML = 'Счёт <strong>#' + esc(inv.invoice_id) + '</strong> · ' + esc(planLabel) + ' · <strong>$' + esc(Number(inv.amount_usd || 5).toFixed(2)) + '</strong> (30 дней).';
         document.getElementById("payOpenLink").href = safeUrl;
         openModal("payModal");
         if (state.payPollTimer) clearInterval(state.payPollTimer);
@@ -1631,12 +1681,13 @@
         const st = res.data.status;
         if (st === "paid") {
           if (state.payPollTimer) { clearInterval(state.payPollTimer); state.payPollTimer = null; }
+          const activatedPlan = res.data.plan === "business" ? "Business" : "Pro";
           const stEl = document.getElementById("payModalStatus");
           if (stEl) {
             stEl.className = "alert alert-ok";
-            stEl.textContent = "Pro активирован на 30 дней.";
+            stEl.textContent = activatedPlan + " активирован на 30 дней.";
           }
-          showToast("Pro активирован");
+          showToast(activatedPlan + " активирован");
           loadOverview();
         } else if (st === "expired") {
           if (state.payPollTimer) { clearInterval(state.payPollTimer); state.payPollTimer = null; }
@@ -1647,8 +1698,10 @@
         }
       }
 
-      document.getElementById("upgradeProBtn").addEventListener("click", startProCheckout);
-      document.getElementById("pricingProBtn").addEventListener("click", startProCheckout);
+      document.getElementById("upgradeProBtn").addEventListener("click", function () { startCheckout("pro"); });
+      document.getElementById("upgradeBusinessBtn").addEventListener("click", function () { startCheckout("business"); });
+      document.getElementById("pricingProBtn").addEventListener("click", function () { startCheckout("pro"); });
+      document.getElementById("pricingBusinessBtn").addEventListener("click", function () { startCheckout("business"); });
       document.getElementById("payCheckBtn").addEventListener("click", function () {
         if (state.pendingInvoiceId) checkInvoice(state.pendingInvoiceId, true);
       });

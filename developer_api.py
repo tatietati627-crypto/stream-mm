@@ -44,6 +44,8 @@ INVOICE_TTL_SEC = 3600
 DOMAIN_RE = re.compile(r"^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 UUID_RE = re.compile(r"^[0-9a-fA-F\-]{32,36}$")
 
+PAID_PLANS = ("pro", "business")
+
 PLAN_CONFIGS: dict[str, dict[str, Any]] = {
     "free": {
         "id": "free",
@@ -52,17 +54,36 @@ PLAN_CONFIGS: dict[str, dict[str, Any]] = {
         "req_per_min": 60,
         "req_per_day": 2500,
         "max_keys": 1,
+        "max_domains": 5,
+        "max_concurrent_viewers": 0,
         "has_player": False,
+        "hide_watermark": False,
         "duration_days": None,
     },
     "pro": {
         "id": "pro",
         "name": "Pro",
         "price_usd": 5.0,
-        "req_per_min": 300,
-        "req_per_day": 100000,
-        "max_keys": 5,
+        "req_per_min": 180,
+        "req_per_day": 30000,
+        "max_keys": 2,
+        "max_domains": 5,
+        "max_concurrent_viewers": 15,
         "has_player": True,
+        "hide_watermark": False,
+        "duration_days": SUB_DURATION_DAYS,
+    },
+    "business": {
+        "id": "business",
+        "name": "Business",
+        "price_usd": 15.0,
+        "req_per_min": 500,
+        "req_per_day": 150000,
+        "max_keys": 5,
+        "max_domains": 15,
+        "max_concurrent_viewers": 120,
+        "has_player": True,
+        "hide_watermark": True,
         "duration_days": SUB_DURATION_DAYS,
     },
 }
@@ -143,8 +164,9 @@ def sanitize_key_name(raw: Any) -> str:
     return cleaned[:KEY_NAME_MAX] or "Default Key"
 
 
-def sanitize_domains(raw: Any) -> tuple[list[str], str | None]:
+def sanitize_domains(raw: Any, max_domains: int = MAX_DOMAINS_PER_KEY) -> tuple[list[str], str | None]:
     """Accept list or comma/newline separated string of domains (e.g. mysite.com, *.mysite.com)."""
+    cap = max(1, int(max_domains or MAX_DOMAINS_PER_KEY))
     if raw is None or raw == "" or raw == []:
         return [], None
     items: list[str]
@@ -170,14 +192,16 @@ def sanitize_domains(raw: Any) -> tuple[list[str], str | None]:
             if val not in seen:
                 seen.add(val)
                 out.append(val)
+            if len(out) > cap:
+                return [], f"Можно указать не более {cap} доменов"
             continue
         if not DOMAIN_RE.match(val):
             return [], f"Некорректный домен: {part[:40]}"
         if val not in seen:
             seen.add(val)
             out.append(val)
-        if len(out) > MAX_DOMAINS_PER_KEY:
-            return [], f"Можно указать не более {MAX_DOMAINS_PER_KEY} доменов"
+        if len(out) > cap:
+            return [], f"Можно указать не более {cap} доменов"
     return out, None
 
 
@@ -312,13 +336,14 @@ class DeveloperAPIManager:
         crypto_pay_token: str = "",
         crypto_pay_testnet: bool = False,
         pro_price_usd: str = "5.00",
+        business_price_usd: str = "15.00",
         embed_secret: str = "",
-        max_concurrent_viewers: int = 25,
+        max_concurrent_viewers: int = 15,
     ) -> None:
         self.auth = auth_manager
         self.crypto_pay_token = str(crypto_pay_token or "").strip().strip('"').strip("'")
         self.crypto_pay_testnet = bool(crypto_pay_testnet)
-        self.max_concurrent_viewers = max(3, min(500, int(max_concurrent_viewers or 25)))
+        self.max_concurrent_viewers = max(3, min(500, int(max_concurrent_viewers or 15)))
         try:
             d_price = Decimal(str(pro_price_usd or "5.00").strip())
             if d_price <= 0:
@@ -326,7 +351,16 @@ class DeveloperAPIManager:
             self.pro_price_usd = f"{d_price:.2f}"
         except (InvalidOperation, ValueError):
             self.pro_price_usd = "5.00"
+        try:
+            b_price = Decimal(str(business_price_usd or "15.00").strip())
+            if b_price <= 0:
+                b_price = Decimal("15.00")
+            self.business_price_usd = f"{b_price:.2f}"
+        except (InvalidOperation, ValueError):
+            self.business_price_usd = "15.00"
         PLAN_CONFIGS["pro"]["price_usd"] = float(self.pro_price_usd)
+        PLAN_CONFIGS["pro"]["max_concurrent_viewers"] = self.max_concurrent_viewers
+        PLAN_CONFIGS["business"]["price_usd"] = float(self.business_price_usd)
 
         seed = str(embed_secret or "").strip()
         if not seed:
@@ -418,21 +452,21 @@ class DeveloperAPIManager:
         status = str(row.get("status") or "active").lower()
         exp_dt = _parse_iso(row.get("expires_at"))
         now = _utc_now()
-        is_pro = bool(plan == "pro" and status == "active" and exp_dt and exp_dt > now)
-        if is_pro and exp_dt:
+        is_paid = bool(plan in PAID_PLANS and status == "active" and exp_dt and exp_dt > now)
+        if is_paid and exp_dt:
             days_left = max(1, int((exp_dt - now).total_seconds() // 86400) + 1)
             return {
                 "user_id": str(user_id),
-                "plan": "pro",
+                "plan": plan,
                 "status": "active",
                 "is_pro": True,
                 "expires_at": _iso_utc(exp_dt),
                 "days_left": days_left,
-                "limits": dict(PLAN_CONFIGS["pro"]),
+                "limits": dict(PLAN_CONFIGS[plan]),
             }
         return {
             **default_sub,
-            "status": "expired" if (plan == "pro" and exp_dt and exp_dt <= now) else status,
+            "status": "expired" if (plan in PAID_PLANS and exp_dt and exp_dt <= now) else status,
             "expires_at": _iso_utc(exp_dt) if exp_dt else None,
         }
 
@@ -458,16 +492,17 @@ class DeveloperAPIManager:
     async def create_user_key(self, user_id: str, name_raw: Any, domains_raw: Any = None) -> tuple[int, dict[str, Any]]:
         if not self.db_configured:
             return 503, {"error": "База данных ещё не настроена"}
-        domains, d_err = sanitize_domains(domains_raw)
+        sub = await self.get_user_subscription(user_id)
+        max_domains = int(sub["limits"].get("max_domains") or MAX_DOMAINS_PER_KEY)
+        domains, d_err = sanitize_domains(domains_raw, max_domains=max_domains)
         if d_err:
             return 400, {"error": d_err}
 
-        sub = await self.get_user_subscription(user_id)
         max_keys = int(sub["limits"]["max_keys"])
         existing = await self.list_user_keys(user_id)
         active_count = sum(1 for k in existing if k.get("is_active"))
         if active_count >= max_keys:
-            plan_name = "Pro" if sub["is_pro"] else "Free"
+            plan_name = str(sub["limits"].get("name") or sub["plan"].capitalize())
             return 403, {"error": f"Достигнут лимит активных ключей для тарифа {plan_name} ({max_keys})."}
 
         name = sanitize_key_name(name_raw)
@@ -525,7 +560,9 @@ class DeveloperAPIManager:
         if name_raw is not None:
             patch["name"] = sanitize_key_name(name_raw)
         if domains_raw is not ...:
-            domains, d_err = sanitize_domains(domains_raw)
+            sub = await self.get_user_subscription(user_id)
+            max_domains = int(sub["limits"].get("max_domains") or MAX_DOMAINS_PER_KEY)
+            domains, d_err = sanitize_domains(domains_raw, max_domains=max_domains)
             if d_err:
                 return 400, {"error": d_err}
             patch["allowed_domains"] = domains
@@ -909,12 +946,19 @@ class DeveloperAPIManager:
     def make_viewer_net_hash(self, ip_str: str, user_agent: str = "") -> str:
         return compute_client_net_hash(ip_str, user_agent, secret_key=self._embed_hmac_key)
 
-    def check_embed_viewer_slot(self, key_id: str, net_hash: str) -> tuple[bool, int]:
-        """Limit simultaneous unique viewer subnets per Pro key to block cheap key reselling."""
+    def check_embed_viewer_slot(
+        self,
+        key_id: str,
+        net_hash: str,
+        *,
+        max_viewers: int | None = None,
+    ) -> tuple[bool, int]:
+        """Limit simultaneous unique viewer subnets per key according to its active plan."""
         kid = str(key_id or "")
         nh = str(net_hash or "")
         if not kid or not nh:
             return True, 0
+        cap = max(1, int(max_viewers)) if max_viewers is not None else self.max_concurrent_viewers
         now = time.monotonic()
         cutoff = now - VIEWER_ACTIVE_WINDOW_SEC
         slots = {h: ts for h, ts in self._active_viewers.get(kid, {}).items() if ts > cutoff}
@@ -922,7 +966,7 @@ class DeveloperAPIManager:
             slots[nh] = now
             self._active_viewers[kid] = slots
             return True, 0
-        if len(slots) >= self.max_concurrent_viewers:
+        if len(slots) >= cap:
             self._active_viewers[kid] = slots
             return False, 30
         slots[nh] = now
@@ -1025,7 +1069,12 @@ class DeveloperAPIManager:
         computed = hmac.new(secret, raw_body, hashlib.sha256).hexdigest()
         return hmac.compare_digest(computed.lower(), signature_header.strip().lower())
 
-    async def create_pro_invoice(self, user_id: str, return_url: str = "") -> tuple[int, dict[str, Any]]:
+    def get_plan_price_usd(self, plan: str) -> str:
+        if plan == "business":
+            return self.business_price_usd
+        return self.pro_price_usd
+
+    async def create_pro_invoice(self, user_id: str, return_url: str = "", plan: str = "pro") -> tuple[int, dict[str, Any]]:
         if not self.db_configured:
             return 503, {"error": "База данных ещё не настроена"}
         if not self.cryptopay_configured:
@@ -1033,13 +1082,24 @@ class DeveloperAPIManager:
         if not UUID_RE.match(str(user_id or "")):
             return 400, {"error": "Некорректный аккаунт"}
 
+        norm_plan = str(plan or "pro").strip().lower()
+        if norm_plan not in PAID_PLANS:
+            return 400, {"error": "Некорректный тариф"}
+
+        # Never allow paying for a cheaper tier while a higher paid tier is active.
+        cur_sub = await self.get_user_subscription(user_id)
+        if cur_sub.get("plan") == "business" and cur_sub.get("is_pro") and norm_plan == "pro":
+            return 409, {"error": "У вас уже активен тариф Business. Дождитесь окончания или продлите Business."}
+
+        price_str = self.get_plan_price_usd(norm_plan)
+        plan_title = PLAN_CONFIGS[norm_plan]["name"]
         nonce = secrets.token_hex(6)
-        payload_str = f"kino_pro:{user_id}:{nonce}"
+        payload_str = f"kino_{norm_plan}:{user_id}:{nonce}"
         req_body: dict[str, Any] = {
             "currency_type": "fiat",
             "fiat": "USD",
-            "amount": self.pro_price_usd,
-            "description": f"Kino+ Developer API Pro ({SUB_DURATION_DAYS} дней)",
+            "amount": price_str,
+            "description": f"Kino+ Developer API {plan_title} ({SUB_DURATION_DAYS} дней)",
             "payload": payload_str,
             "allow_comments": False,
             "allow_anonymous": False,
@@ -1065,8 +1125,8 @@ class DeveloperAPIManager:
             json_body={
                 "user_id": user_id,
                 "invoice_id": int(invoice_id),
-                "plan": "pro",
-                "amount_usd": float(self.pro_price_usd),
+                "plan": norm_plan,
+                "amount_usd": float(price_str),
                 "currency": "USD",
                 "status": "pending",
                 "pay_url": pay_url,
@@ -1083,7 +1143,9 @@ class DeveloperAPIManager:
             "ok": True,
             "invoice": {
                 "invoice_id": int(invoice_id),
-                "amount_usd": float(self.pro_price_usd),
+                "plan": norm_plan,
+                "plan_name": plan_title,
+                "amount_usd": float(price_str),
                 "currency": "USD",
                 "status": "pending",
                 "pay_url": pay_url,
@@ -1155,7 +1217,7 @@ class DeveloperAPIManager:
             params={
                 "invoice_id": f"eq.{invoice_id}",
                 "user_id": f"eq.{user_id}",
-                "select": "id,invoice_id,status,amount_usd,pay_url,expires_at,paid_at",
+                "select": "id,invoice_id,plan,status,amount_usd,pay_url,expires_at,paid_at",
                 "limit": "1",
             },
         )
@@ -1164,9 +1226,10 @@ class DeveloperAPIManager:
 
         pay_row = rows[0]
         cur_status = str(pay_row.get("status") or "pending").lower()
+        inv_plan = str(pay_row.get("plan") or "pro").lower()
         if cur_status == "paid":
             sub = await self.get_user_subscription(user_id)
-            return 200, {"ok": True, "status": "paid", "subscription": sub}
+            return 200, {"ok": True, "status": "paid", "plan": inv_plan, "subscription": sub}
 
         if not self.cryptopay_configured:
             return 503, {"error": "Оплата через @send не настроена"}
@@ -1184,7 +1247,7 @@ class DeveloperAPIManager:
         if remote_status == "paid":
             await self._activate_invoice_atomic(invoice_id)
             sub = await self.get_user_subscription(user_id)
-            return 200, {"ok": True, "status": "paid", "subscription": sub}
+            return 200, {"ok": True, "status": "paid", "plan": inv_plan, "subscription": sub}
         if remote_status == "expired":
             await self.auth._sb_request(
                 "PATCH",
@@ -1192,6 +1255,6 @@ class DeveloperAPIManager:
                 params={"invoice_id": f"eq.{invoice_id}", "user_id": f"eq.{user_id}", "status": "eq.pending"},
                 json_body={"status": "expired"},
             )
-            return 200, {"ok": True, "status": "expired"}
+            return 200, {"ok": True, "status": "expired", "plan": inv_plan}
 
-        return 200, {"ok": True, "status": "pending"}
+        return 200, {"ok": True, "status": "pending", "plan": inv_plan}
