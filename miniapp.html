@@ -7275,10 +7275,67 @@
         return false;
       }
 
+      function getItemDedupKeys(it) {
+        const keys = [];
+        if (!it || typeof it !== "object") return keys;
+        if (it.bot_id !== undefined && it.bot_id !== null && String(it.bot_id).trim() !== "") {
+          keys.push("b:" + String(it.bot_id).trim());
+        }
+        if (it.kp_id !== undefined && it.kp_id !== null && String(it.kp_id).trim() !== "") {
+          keys.push("kp:" + String(it.kp_id).trim());
+        }
+        if (it.imdb_id !== undefined && it.imdb_id !== null && String(it.imdb_id).trim() !== "") {
+          keys.push("im:" + String(it.imdb_id).trim());
+        }
+        return keys;
+      }
+
+      function markItemSeen(it, seenSet) {
+        if (!seenSet || !it) return;
+        getItemDedupKeys(it).forEach(function (k) { seenSet.add(k); });
+      }
+
+      function isItemSeen(it, seenSet) {
+        if (!seenSet || !it) return false;
+        const keys = getItemDedupKeys(it);
+        for (let i = 0; i < keys.length; i++) {
+          if (seenSet.has(keys[i])) return true;
+        }
+        return false;
+      }
+
+      function dedupeCatalogItems(items) {
+        if (!Array.isArray(items) || items.length < 2) return Array.isArray(items) ? items : [];
+        const seen = new Set();
+        const result = [];
+        for (let i = 0; i < items.length; i++) {
+          const it = items[i];
+          if (!it) continue;
+          const keys = getItemDedupKeys(it);
+          const normTitle = String(it.title || "").trim().toLowerCase().replace(/\s+/g, " ");
+          const normYear = String(it.year || "").trim();
+          const normType = String(it.type || "").trim().toLowerCase();
+          const titleKey = (normTitle && normYear) ? ("ty:" + normType + "|" + normTitle + "|" + normYear) : "";
+          let dup = false;
+          for (let j = 0; j < keys.length; j++) {
+            if (seen.has(keys[j])) { dup = true; break; }
+          }
+          if (!dup && titleKey && seen.has(titleKey)) {
+            dup = true;
+          }
+          if (dup) continue;
+          keys.forEach(function (k) { seen.add(k); });
+          if (titleKey) seen.add(titleKey);
+          result.push(it);
+        }
+        return result;
+      }
+
       function getProfileCatalogItems() {
+        const uniqueItems = dedupeCatalogItems(state.items);
         const prof = getActiveProfile();
-        if (!prof || !prof.is_kid) return state.items;
-        return state.items.filter(function (it) {
+        if (!prof || !prof.is_kid) return uniqueItems;
+        return uniqueItems.filter(function (it) {
           return isItemAllowedForProfile(it, prof);
         });
       }
@@ -7968,7 +8025,45 @@
         setTimeout(syncArrows, 160);
       }
 
-      function buildTop10Shelf(allItems) {
+      function pickDiverseShelfItems(candidates, limit, usedSet, opts) {
+        if (!Array.isArray(candidates) || !candidates.length) return [];
+        const options = opts || {};
+        const allowFallback = Boolean(options.allowFallback);
+        const minFresh = Number.isFinite(options.minFresh) ? options.minFresh : 2;
+        const fresh = [];
+        const fallback = [];
+        const localSeen = new Set();
+
+        for (let i = 0; i < candidates.length; i++) {
+          const it = candidates[i];
+          if (!it || isItemSeen(it, localSeen)) continue;
+          markItemSeen(it, localSeen);
+          if (usedSet && isItemSeen(it, usedSet)) {
+            fallback.push(it);
+          } else {
+            fresh.push(it);
+          }
+        }
+
+        let picked;
+        if (fresh.length >= minFresh) {
+          picked = fresh.slice(0, limit);
+          if (allowFallback && picked.length < Math.min(limit, minFresh) && fallback.length) {
+            picked = picked.concat(fallback.slice(0, Math.min(limit, minFresh) - picked.length));
+          }
+        } else if (allowFallback) {
+          picked = fresh.concat(fallback).slice(0, limit);
+        } else {
+          picked = [];
+        }
+
+        if (usedSet && picked.length) {
+          picked.forEach(function (it) { markItemSeen(it, usedSet); });
+        }
+        return picked;
+      }
+
+      function buildTop10Shelf(allItems, usedSet) {
         if (!Array.isArray(allItems) || allItems.length < 3) return null;
         const ranked = allItems.slice().sort(function (a, b) {
           const scoreA = (itemBestRating(a) * 10) + ((Number(a.year) || 0) >= 2020 ? 1.5 : 0) + (a.poster ? 2 : 0);
@@ -7976,16 +8071,29 @@
           if (Math.abs(scoreB - scoreA) > 0.01) return scoreB - scoreA;
           return (Number(b.year) || 0) - (Number(a.year) || 0);
         });
+        const items = pickDiverseShelfItems(ranked, 10, usedSet, {
+          minFresh: Math.min(10, Math.max(3, Math.floor(allItems.length * 0.4))),
+          allowFallback: true,
+        });
+        if (items.length < 3) return null;
         return {
           isTop10: true,
           title: "Топ-10 сейчас",
-          items: ranked.slice(0, 10),
+          items: items,
           targetSort: "rating",
         };
       }
 
-      function buildNetflixShelves(allItems) {
+      function buildNetflixShelves(allItems, excludedHeroItem, usedOutSet) {
         const shelves = [];
+        const usedOnShelves = usedOutSet || new Set();
+        const isLargeCatalog = Array.isArray(allItems) && allItems.length >= 40;
+        const minShelfFresh = isLargeCatalog ? 4 : 2;
+
+        if (excludedHeroItem) {
+          markItemSeen(excludedHeroItem, usedOnShelves);
+        }
+
         const continueList = allItems
           .filter(function (it) { return Boolean(state.progressMap[it.bot_id]); })
           .sort(function (a, b) {
@@ -7994,9 +8102,11 @@
             return ub - ua;
           });
         if (continueList.length) {
+          const contItems = continueList.slice(0, 14);
+          contItems.forEach(function (it) { markItemSeen(it, usedOnShelves); });
           shelves.push({
             title: "Продолжить просмотр",
-            items: continueList.slice(0, 14),
+            items: contItems,
             targetTab: "library",
             targetLibFilter: "history",
             isWide: true,
@@ -8005,30 +8115,28 @@
           });
         }
 
-        const top10 = buildTop10Shelf(allItems);
+        const top10 = buildTop10Shelf(allItems, usedOnShelves);
         if (top10) {
           shelves.push(top10);
         }
 
-        const top10Ids = {};
-        if (top10 && Array.isArray(top10.items)) {
-          top10.items.slice(0, 4).forEach(function (it) {
-            if (it && it.bot_id) top10Ids[it.bot_id] = true;
-          });
-        }
-        const wideSpotlightItems = allItems
+        const wideCandidates = allItems
           .filter(function (it) {
-            return Boolean(safeAvatarUrl(it && it.backdrop)) && !top10Ids[it.bot_id];
+            return Boolean(safeAvatarUrl(it && it.backdrop));
           })
           .sort(function (a, b) {
             const logoBoostA = safeAvatarUrl(a.logo) ? 0.6 : 0;
             const logoBoostB = safeAvatarUrl(b.logo) ? 0.6 : 0;
             return (itemBestRating(b) + logoBoostB) - (itemBestRating(a) + logoBoostA);
           });
+        const wideSpotlightItems = pickDiverseShelfItems(wideCandidates, 12, usedOnShelves, {
+          minFresh: 3,
+          allowFallback: !isLargeCatalog,
+        });
         if (wideSpotlightItems.length >= 3) {
           shelves.push({
             title: "В фокусе",
-            items: wideSpotlightItems.slice(0, 12),
+            items: wideSpotlightItems,
             targetCategory: "__high_rated",
             targetSort: "rating",
             isWide: true,
@@ -8054,37 +8162,62 @@
         if (isKid) {
           typeOrder.forEach(function (cfg) {
             const matched = allItems.filter(function (it) { return matchesCategory(it, cfg.key); });
-            if (matched.length >= 2) {
-              shelves.push({ title: cfg.title, items: matched.slice(0, 14), targetCategory: cfg.key });
+            const picked = pickDiverseShelfItems(matched, 14, usedOnShelves, {
+              minFresh: Math.min(minShelfFresh, matched.length),
+              allowFallback: !isLargeCatalog,
+            });
+            if (picked.length >= 2) {
+              shelves.push({ title: cfg.title, items: picked, targetCategory: cfg.key });
             }
           });
         }
 
-        const highRated = allItems
+        const highRatedCandidates = allItems
           .filter(function (it) { return itemBestRating(it) >= 7.0; })
           .sort(function (a, b) { return itemBestRating(b) - itemBestRating(a); });
-        if (highRated.length >= 2) {
-          shelves.push({ title: "Высокий рейтинг", items: highRated.slice(0, 14), targetCategory: "__high_rated" });
+        const highRatedItems = pickDiverseShelfItems(highRatedCandidates, 14, usedOnShelves, {
+          minFresh: minShelfFresh,
+          allowFallback: !isLargeCatalog,
+        });
+        if (highRatedItems.length >= 2) {
+          shelves.push({ title: "Высокий рейтинг", items: highRatedItems, targetCategory: "__high_rated" });
         }
 
         if (allItems.length > 1) {
-          shelves.push({ title: "Новое в библиотеке", items: allItems.slice(0, 14), targetSort: "recent" });
+          const recentItems = pickDiverseShelfItems(allItems, 14, usedOnShelves, {
+            minFresh: minShelfFresh,
+            allowFallback: !isLargeCatalog,
+          });
+          if (recentItems.length >= 2) {
+            shelves.push({ title: "Новое в библиотеке", items: recentItems, targetSort: "recent" });
+          }
         }
 
         if (!isKid) {
           typeOrder.forEach(function (cfg) {
             const matched = allItems.filter(function (it) { return matchesCategory(it, cfg.key); });
-            if (matched.length >= 2) {
-              shelves.push({ title: cfg.title, items: matched.slice(0, 14), targetCategory: cfg.key });
+            const picked = pickDiverseShelfItems(matched, 14, usedOnShelves, {
+              minFresh: Math.min(minShelfFresh, matched.length),
+              allowFallback: !isLargeCatalog,
+            });
+            if (picked.length >= 2) {
+              shelves.push({ title: cfg.title, items: picked, targetCategory: cfg.key });
             }
           });
         }
 
-        getTopGenres(allItems, 4).forEach(function (genreName) {
+        let genreShelvesAdded = 0;
+        getTopGenres(allItems, 10).forEach(function (genreName) {
+          if (genreShelvesAdded >= 4) return;
           if (isKid && genreName.toLowerCase() === "семейный") return;
           const matched = allItems.filter(function (it) { return matchesCategory(it, genreName); });
-          if (matched.length >= 2) {
-            shelves.push({ title: genreName, items: matched.slice(0, 14), targetCategory: genreName });
+          const picked = pickDiverseShelfItems(matched, 14, usedOnShelves, {
+            minFresh: minShelfFresh,
+            allowFallback: false,
+          });
+          if (picked.length >= 2) {
+            shelves.push({ title: genreName, items: picked, targetCategory: genreName });
+            genreShelvesAdded += 1;
           }
         });
 
@@ -8832,8 +8965,21 @@
           });
           featuredSlot.appendChild(fCard);
 
-          // Render Netflix-style horizontal shelves
-          const shelves = buildNetflixShelves(profilePool);
+          // Render Netflix-style horizontal shelves with cross-shelf deduplication
+          const usedOnHome = new Set();
+          const shelves = buildNetflixShelves(profilePool, heroItem, usedOnHome);
+          if (usedOnHome.size > 0) {
+            const freshForGrid = [];
+            const alreadyShownForGrid = [];
+            gridItems.forEach(function (it) {
+              if (isItemSeen(it, usedOnHome)) {
+                alreadyShownForGrid.push(it);
+              } else {
+                freshForGrid.push(it);
+              }
+            });
+            gridItems = freshForGrid.concat(alreadyShownForGrid);
+          }
           shelves.forEach(function (shelf, sIdx) {
             const block = document.createElement("section");
             block.className = "shelf-block";
