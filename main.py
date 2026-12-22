@@ -3435,9 +3435,14 @@ def is_owner(event) -> bool:
 
 def _build_inline_thumb(poster_url: str) -> InputWebDocument | None:
     url = (poster_url or "").strip()
-    if not url.startswith(("http://", "https://")):
+    if not url or any(ch.isspace() for ch in url):
         return None
-    low = url.lower().split("?", 1)[0]
+    if not url.startswith("https://"):
+        return None
+    parsed = urlparse(url)
+    if not parsed.netloc:
+        return None
+    low = parsed.path.lower()
     if low.endswith(".png"):
         mime = "image/png"
     elif low.endswith(".webp"):
@@ -3445,6 +3450,24 @@ def _build_inline_thumb(poster_url: str) -> InputWebDocument | None:
     else:
         mime = "image/jpeg"
     return InputWebDocument(url=url, size=0, mime_type=mime, attributes=[])
+
+def _safe_inline_url(raw_url: str) -> str:
+    url = str(raw_url or "").strip()
+    if not url or any(ch.isspace() for ch in url):
+        return ""
+    if not url.startswith(("https://", "http://")):
+        return ""
+    parsed = urlparse(url)
+    return url if parsed.netloc else ""
+
+def _safe_float_fmt(val: Any) -> str:
+    if val is None or val == "":
+        return ""
+    try:
+        num = float(val)
+        return f"{num:.1f}" if num > 0 else ""
+    except (TypeError, ValueError):
+        return ""
 
 def _find_export_record(
     kp_id: int | None,
@@ -4532,61 +4555,88 @@ async def handle_inline_query(event):
                 switch_pm="🛡 Пройти проверку на бота",
                 switch_pm_param="verify",
             )
-        except Exception:
-            pass
+        except Exception as ve:
+            logger.warning(f"Inline switch_pm answer failed for user {event.sender_id}: {ve}")
+            try:
+                await event.answer([], cache_time=1)
+            except Exception:
+                pass
         return
 
     query = (event.text or "").strip().lower()
     builder = event.builder
-    peer_name = type(getattr(event.query, "peer_type", None)).__name__
+    peer_name = type(getattr(getattr(event, "query", None), "peer_type", None)).__name__
     is_same_bot_pm = "SameBotPM" in peer_name
+
+    def _safe_buttons(rows: list[list[tuple[str, str]]]):
+        out = []
+        for row in rows:
+            built_row = []
+            for label, raw_url in row:
+                safe_u = _safe_inline_url(raw_url)
+                if safe_u:
+                    built_row.append(Button.url(label, safe_u))
+            if built_row:
+                out.append(built_row)
+        return out or None
 
     try:
         matched = _group_catalog_for_search(query)[:25]
         results = []
+        fallback_specs: list[dict[str, Any]] = []
+        seen_ids: set[str] = set()
         _cleanup_inline_caches()
 
         # If user queried a kp_id directly and it's not yet in catalog, offer live Kinopoisk preview card
         kp_query_id = parse_kp_token(query) or (int(query) if re.fullmatch(r"\d{4,10}", query) else None)
         if kp_query_id and not any(m.get("kp_id") == kp_query_id for m in matched) and kinopoisk_client.is_configured():
-            kp_meta = await kinopoisk_client.get_by_id(kp_query_id)
+            try:
+                kp_meta = await asyncio.wait_for(kinopoisk_client.get_by_id(kp_query_id), timeout=2.5)
+            except Exception as ke:
+                logger.warning(f"Inline KP lookup timeout/error for {kp_query_id}: {ke}")
+                kp_meta = None
             if kp_meta:
                 res_id = f"kp_{kp_meta.kp_id}"
-                title = kp_meta.display_title()
+                title = str(kp_meta.display_title() or f"kp{kp_meta.kp_id}")
+                kp_r = _safe_float_fmt(kp_meta.rating_kp)
                 desc_parts = []
-                if kp_meta.rating_kp:
-                    desc_parts.append(f"kp: {kp_meta.rating_kp:.1f}")
+                if kp_r:
+                    desc_parts.append(f"kp: {kp_r}")
                 desc_parts.append(f"kp{kp_meta.kp_id}")
-                desc_parts.append(kp_meta.category)
+                if kp_meta.category:
+                    desc_parts.append(str(kp_meta.category))
                 desc = " · ".join(desc_parts)
-                thumb = _build_inline_thumb(kp_meta.poster_url)
-                stream_kp_url = f"{FQDN}/watch/kp{kp_meta.kp_id}"
+                safe_poster = _safe_inline_url(kp_meta.poster_url)
+                thumb = _build_inline_thumb(safe_poster)
+                stream_kp_url = _safe_inline_url(f"{FQDN}/watch/kp{kp_meta.kp_id}") if FQDN else ""
 
                 if is_same_bot_pm:
                     card_text = (
                         f"🎬 <b>{html.escape(title)}</b>\n"
                         f"🎞 <code>kp{kp_meta.kp_id}</code>"
                     )
-                    card_buttons = [[Button.url("🎬 Смотреть онлайн", stream_kp_url)]]
+                    card_buttons = _safe_buttons([[("🎬 Смотреть онлайн", stream_kp_url)]])
                     use_preview = False
                 else:
                     bot_start = f"https://t.me/{BOT_USERNAME}?start=kp_{kp_meta.kp_id}" if BOT_USERNAME else stream_kp_url
-                    poster_anchor = f'<a href="{html.escape(kp_meta.poster_url)}">&#8203;</a>' if kp_meta.poster_url else ""
+                    poster_anchor = f'<a href="{html.escape(safe_poster)}">&#8203;</a>' if safe_poster else ""
                     card_text = (
                         f"{poster_anchor}🎬 <b>{html.escape(title)}</b>\n\n"
-                        f"📂 {html.escape(kp_meta.category)}"
-                        + (f" · ⭐️ KP: <code>{kp_meta.rating_kp:.1f}</code>" if kp_meta.rating_kp else "")
+                        f"📂 {html.escape(str(kp_meta.category or 'Фильм'))}"
+                        + (f" · ⭐️ KP: <code>{kp_r}</code>" if kp_r else "")
                         + f"\n🎞 <code>kp{kp_meta.kp_id}</code>"
                     )
-                    card_buttons = [[
-                        Button.url("▶️ Смотреть в боте", bot_start),
-                        Button.url("🌐 Онлайн", stream_kp_url),
+                    btn_rows: list[list[tuple[str, str]]] = [[
+                        ("▶️ Смотреть в боте", bot_start),
+                        ("🌐 Онлайн", stream_kp_url),
                     ]]
                     miniapp_link = build_miniapp_deep_link(f"kp_{kp_meta.kp_id}")
                     if miniapp_link:
-                        card_buttons.append([Button.url("📱 Открыть в Mini App", miniapp_link)])
-                    use_preview = bool(kp_meta.poster_url)
+                        btn_rows.append([("📱 Открыть в Mini App", miniapp_link)])
+                    card_buttons = _safe_buttons(btn_rows)
+                    use_preview = bool(safe_poster)
 
+                seen_ids.add(res_id)
                 INLINE_SELECTION_CACHE[(event.sender_id, res_id)] = {
                     "peer_type": peer_name,
                     "storage": None,
@@ -4594,6 +4644,13 @@ async def handle_inline_query(event):
                     "kp_id": kp_meta.kp_id,
                     "ts": time.monotonic(),
                 }
+                fallback_specs.append({
+                    "id": res_id,
+                    "title": title[:120],
+                    "description": desc[:160],
+                    "text": card_text,
+                    "buttons": card_buttons,
+                })
                 results.append(
                     await builder.article(
                         id=res_id,
@@ -4610,172 +4667,244 @@ async def handle_inline_query(event):
         # If user queried an IMDb tt-ID directly and it's not yet in catalog, offer live TMDB/OMDb preview card
         imdb_query_id = parse_imdb_id(query)
         if imdb_query_id and not any((m.get("imdb_id") or "").lower() == imdb_query_id for m in matched):
-            t_live = await tmdb_client.get_by_imdb_id(imdb_query_id) if tmdb_client.is_configured() else None
-            o_live = await omdb_client.get_by_imdb_id(imdb_query_id) if omdb_client.is_configured() else None
+            t_live = None
+            o_live = None
+            try:
+                if tmdb_client.is_configured():
+                    t_live = await asyncio.wait_for(tmdb_client.get_by_imdb_id(imdb_query_id), timeout=2.5)
+            except Exception as te:
+                logger.warning(f"Inline TMDB lookup timeout/error for {imdb_query_id}: {te}")
+            try:
+                if omdb_client.is_configured():
+                    o_live = await asyncio.wait_for(omdb_client.get_by_imdb_id(imdb_query_id), timeout=2.5)
+            except Exception as oe:
+                logger.warning(f"Inline OMDb lookup timeout/error for {imdb_query_id}: {oe}")
             if t_live or o_live:
                 res_id = f"tt_{imdb_query_id}"
-                live_title = (t_live.display_title() if t_live else "") or (o_live.display_title() if o_live else imdb_query_id)
-                live_cat = (t_live.category if t_live else "") or (o_live.category if o_live else "Фильм")
-                live_poster = (t_live.poster_url if t_live else "") or (o_live.poster_url if o_live else "")
+                if res_id not in seen_ids:
+                    live_title = str((t_live.display_title() if t_live else "") or (o_live.display_title() if o_live else imdb_query_id))
+                    live_cat = str((t_live.category if t_live else "") or (o_live.category if o_live else "Фильм"))
+                    live_poster = _safe_inline_url((t_live.poster_url if t_live else "") or (o_live.poster_url if o_live else ""))
+                    imdb_r = _safe_float_fmt(o_live.rating_imdb if o_live else None)
+                    tmdb_r = _safe_float_fmt(t_live.rating_tmdb if t_live else None)
+                    desc_parts = []
+                    if imdb_r:
+                        desc_parts.append(f"IMDb: {imdb_r}")
+                    if tmdb_r:
+                        desc_parts.append(f"TMDB: {tmdb_r}")
+                    desc_parts.append(imdb_query_id)
+                    if t_live and getattr(t_live, "tmdb_id", None):
+                        desc_parts.append(f"tmdb{t_live.tmdb_id}")
+                    desc_parts.append(live_cat)
+                    desc = " · ".join(desc_parts)
+                    thumb = _build_inline_thumb(live_poster)
+                    stream_tt_url = _safe_inline_url(f"{FQDN}/watch/{imdb_query_id}") if FQDN else ""
+
+                    if is_same_bot_pm:
+                        card_text = (
+                            f"🎬 <b>{html.escape(live_title)}</b>\n"
+                            f"🎥 <code>{html.escape(imdb_query_id)}</code>"
+                            + (f" · 🎬 <code>tmdb{t_live.tmdb_id}</code>" if (t_live and getattr(t_live, "tmdb_id", None)) else "")
+                        )
+                        card_buttons = _safe_buttons([[("🎬 Смотреть онлайн", stream_tt_url)]])
+                        use_preview = False
+                    else:
+                        bot_start = f"https://t.me/{BOT_USERNAME}?start={imdb_query_id}" if BOT_USERNAME else stream_tt_url
+                        poster_anchor = f'<a href="{html.escape(live_poster)}">&#8203;</a>' if live_poster else ""
+                        card_text = (
+                            f"{poster_anchor}🎬 <b>{html.escape(live_title)}</b>\n\n"
+                            f"📂 {html.escape(live_cat)}"
+                            + (f" · ⭐️ IMDb: <code>{imdb_r}</code>" if imdb_r else "")
+                            + (f" · ⭐️ TMDB: <code>{tmdb_r}</code>" if tmdb_r else "")
+                            + f"\n🎥 <code>{html.escape(imdb_query_id)}</code>"
+                            + (f" · 🎬 <code>tmdb{t_live.tmdb_id}</code>" if (t_live and getattr(t_live, "tmdb_id", None)) else "")
+                        )
+                        btn_rows = [[
+                            ("▶️ Смотреть в боте", bot_start),
+                            ("🌐 Онлайн", stream_tt_url),
+                        ]]
+                        miniapp_link = build_miniapp_deep_link(imdb_query_id)
+                        if miniapp_link:
+                            btn_rows.append([("📱 Открыть в Mini App", miniapp_link)])
+                        card_buttons = _safe_buttons(btn_rows)
+                        use_preview = bool(live_poster)
+
+                    seen_ids.add(res_id)
+                    INLINE_SELECTION_CACHE[(event.sender_id, res_id)] = {
+                        "peer_type": peer_name,
+                        "storage": None,
+                        "msg_id": None,
+                        "kp_id": None,
+                        "imdb_id": imdb_query_id,
+                        "ts": time.monotonic(),
+                    }
+                    fallback_specs.append({
+                        "id": res_id,
+                        "title": live_title[:120],
+                        "description": desc[:160],
+                        "text": card_text,
+                        "buttons": card_buttons,
+                    })
+                    results.append(
+                        await builder.article(
+                            id=res_id,
+                            title=live_title[:120],
+                            description=desc[:160],
+                            thumb=thumb,
+                            text=card_text,
+                            parse_mode="html",
+                            link_preview=use_preview,
+                            buttons=card_buttons,
+                        )
+                    )
+
+        for item in matched:
+            try:
+                raw_id = item.get("id")
+                if raw_id is None:
+                    continue
+                msg_id = int(raw_id)
+                storage = str(item.get("storage") or "bin")
+                res_id = f"vid_{storage}_{msg_id}"
+                if res_id in seen_ids:
+                    continue
+                seen_ids.add(res_id)
+
+                kp_id = item.get("kp_id")
+                raw_title = str(item.get("title") or f"Видео #{msg_id}")
+                raw_code = str(item.get("code") or build_code_id(storage, msg_id))
+                poster_url = _safe_inline_url(item.get("poster") or "")
+                watch_url = _safe_inline_url(build_watch_url(item))
+                escaped_title = html.escape(raw_title)
+                escaped_code = html.escape(raw_code)
+
+                kp_r = _safe_float_fmt(item.get("rating_kp"))
+                imdb_r = _safe_float_fmt(item.get("rating_imdb"))
+                tmdb_r = _safe_float_fmt(item.get("rating_tmdb"))
+
                 desc_parts = []
-                if o_live and o_live.rating_imdb:
-                    desc_parts.append(f"IMDb: {o_live.rating_imdb:.1f}")
-                if t_live and t_live.rating_tmdb:
-                    desc_parts.append(f"TMDB: {t_live.rating_tmdb:.1f}")
-                desc_parts.append(imdb_query_id)
-                if t_live:
-                    desc_parts.append(f"tmdb{t_live.tmdb_id}")
-                desc_parts.append(live_cat)
-                desc = " · ".join(desc_parts)
-                thumb = _build_inline_thumb(live_poster)
-                stream_tt_url = f"{FQDN}/watch/{imdb_query_id}"
+                if kp_r:
+                    desc_parts.append(f"kp: {kp_r}")
+                if imdb_r:
+                    desc_parts.append(f"imdb: {imdb_r}")
+                if tmdb_r:
+                    desc_parts.append(f"tmdb: {tmdb_r}")
+                if kp_id:
+                    desc_parts.append(f"kp{kp_id}")
+                if item.get("tmdb_id"):
+                    desc_parts.append(f"tmdb{item['tmdb_id']}")
+                if item.get("imdb_id"):
+                    desc_parts.append(str(item["imdb_id"]))
+                if item.get("category"):
+                    desc_parts.append(str(item["category"]))
+                seasons = item.get("seasons") or []
+                if len(seasons) > 1:
+                    desc_parts.append(f"{len(seasons)} сез.")
+                elif item.get("size"):
+                    desc_parts.append(str(item["size"]))
+                desc_parts.append(raw_code)
+                desc_line = " · ".join(str(p) for p in desc_parts if p)
+
+                thumb = _build_inline_thumb(poster_url)
+                tid = item.get("tmdb_id")
+                imdb_str = str(item.get("imdb_id") or "")
+                cast_inline = ", ".join(
+                    str(c.get("name") or "")
+                    for c in (item.get("cast") or [])[:4]
+                    if isinstance(c, dict) and c.get("name")
+                )
 
                 if is_same_bot_pm:
                     card_text = (
-                        f"🎬 <b>{html.escape(live_title)}</b>\n"
-                        f"🎥 <code>{html.escape(imdb_query_id)}</code>"
-                        + (f" · 🎬 <code>tmdb{t_live.tmdb_id}</code>" if t_live else "")
+                        f"🎬 <b>{escaped_title}</b>\n"
+                        f"🆔 <code>{escaped_code}</code>"
+                        + (f" · 🎞 <code>kp{kp_id}</code>" if kp_id else "")
+                        + (f" · 🎬 <code>tmdb{tid}</code>" if tid else "")
+                        + (f" · 🎥 <code>{html.escape(imdb_str)}</code>" if imdb_str else "")
                     )
-                    card_buttons = [[Button.url("🎬 Смотреть онлайн", stream_tt_url)]]
+                    card_buttons = _safe_buttons([[("🎬 Смотреть онлайн", watch_url)]])
                     use_preview = False
                 else:
-                    bot_start = f"https://t.me/{BOT_USERNAME}?start={imdb_query_id}" if BOT_USERNAME else stream_tt_url
-                    poster_anchor = f'<a href="{html.escape(live_poster)}">&#8203;</a>' if live_poster else ""
+                    poster_anchor = f'<a href="{html.escape(poster_url)}">&#8203;</a>' if poster_url else ""
                     card_text = (
-                        f"{poster_anchor}🎬 <b>{html.escape(live_title)}</b>\n\n"
-                        f"📂 {html.escape(live_cat)}"
-                        + (f" · ⭐️ IMDb: <code>{o_live.rating_imdb:.1f}</code>" if (o_live and o_live.rating_imdb) else "")
-                        + (f" · ⭐️ TMDB: <code>{t_live.rating_tmdb:.1f}</code>" if (t_live and t_live.rating_tmdb) else "")
-                        + f"\n🎥 <code>{html.escape(imdb_query_id)}</code>"
-                        + (f" · 🎬 <code>tmdb{t_live.tmdb_id}</code>" if t_live else "")
+                        f"{poster_anchor}🎬 <b>{escaped_title}</b>\n\n"
+                        f"📂 {html.escape(str(item.get('category') or 'Фильм'))}"
+                        + (f" · ⭐️ KP: <code>{kp_r}</code>" if kp_r else "")
+                        + (f" · ⭐️ IMDb: <code>{imdb_r}</code>" if imdb_r else "")
+                        + (f" · ⭐️ TMDB: <code>{tmdb_r}</code>" if tmdb_r else "")
+                        + f"\n🆔 <code>{escaped_code}</code>"
+                        + (f" · 🎞 <code>kp{kp_id}</code>" if kp_id else "")
+                        + (f" · 🎬 <code>tmdb{tid}</code>" if tid else "")
+                        + (f" · <code>{html.escape(imdb_str)}</code>" if imdb_str else "")
+                        + (f" · 📦 <code>{html.escape(str(item['size']))}</code>" if item.get("size") else "")
+                        + (f"\n👥 <b>В ролях:</b> {html.escape(cast_inline)}" if cast_inline else "")
                     )
-                    card_buttons = [[
-                        Button.url("▶️ Смотреть в боте", bot_start),
-                        Button.url("🌐 Онлайн", stream_tt_url),
-                    ]]
-                    miniapp_link = build_miniapp_deep_link(imdb_query_id)
-                    if miniapp_link:
-                        card_buttons.append([Button.url("📱 Открыть в Mini App", miniapp_link)])
-                    use_preview = bool(live_poster)
+                    if BRAND_FOOTER:
+                        card_text += f"\n\n{html.escape(BRAND_FOOTER)}"
+                    if BOT_USERNAME:
+                        btn_rows = [[
+                            ("▶️ Смотреть в боте", f"https://t.me/{BOT_USERNAME}?start=v_{storage}_{msg_id}"),
+                            ("🌐 Онлайн", watch_url),
+                        ]]
+                        start_param = f"kp_{kp_id}" if kp_id else (imdb_str or build_stream_token(storage, msg_id))
+                        miniapp_link = build_miniapp_deep_link(start_param)
+                        if miniapp_link:
+                            btn_rows.append([("📱 Открыть в Mini App", miniapp_link)])
+                        card_buttons = _safe_buttons(btn_rows)
+                    else:
+                        card_buttons = _safe_buttons([[("🎬 Смотреть", watch_url)]])
+                    use_preview = bool(poster_url)
 
                 INLINE_SELECTION_CACHE[(event.sender_id, res_id)] = {
                     "peer_type": peer_name,
-                    "storage": None,
-                    "msg_id": None,
-                    "kp_id": None,
-                    "imdb_id": imdb_query_id,
+                    "storage": storage,
+                    "msg_id": msg_id,
+                    "kp_id": kp_id,
                     "ts": time.monotonic(),
                 }
-                results.append(
-                    await builder.article(
-                        id=res_id,
-                        title=live_title[:120],
-                        description=desc[:160],
-                        thumb=thumb,
-                        text=card_text,
-                        parse_mode="html",
-                        link_preview=use_preview,
-                        buttons=card_buttons,
+                fallback_specs.append({
+                    "id": res_id,
+                    "title": raw_title[:120],
+                    "description": desc_line[:160],
+                    "text": card_text,
+                    "buttons": card_buttons,
+                })
+                res = await builder.article(
+                    id=res_id,
+                    title=raw_title[:120],
+                    description=desc_line[:160],
+                    thumb=thumb,
+                    text=card_text,
+                    parse_mode="html",
+                    link_preview=use_preview,
+                    buttons=card_buttons,
+                )
+                results.append(res)
+            except Exception as ie:
+                logger.warning(f"Skipping inline item due to error: {ie}")
+                continue
+
+        try:
+            await event.answer(results, cache_time=5)
+        except Exception as ae:
+            logger.warning(f"Inline answer with thumbs failed for '{query}': {ae}. Retrying without thumbs.")
+            plain_results = []
+            for spec in fallback_specs:
+                try:
+                    plain_results.append(
+                        await builder.article(
+                            id=spec["id"],
+                            title=spec["title"],
+                            description=spec["description"],
+                            text=spec["text"],
+                            parse_mode="html",
+                            link_preview=False,
+                            buttons=spec["buttons"],
+                        )
                     )
-                )
-
-        for item in matched:
-            msg_id = int(item["id"])
-            storage = item.get("storage") or "bin"
-            kp_id = item.get("kp_id")
-            poster_url = item.get("poster", "")
-            watch_url = build_watch_url(item)
-            escaped_title = html.escape(item["title"])
-            escaped_code = html.escape(item["code"])
-
-            desc_parts = []
-            if item.get("rating_kp"):
-                desc_parts.append(f"kp: {item['rating_kp']:.1f}")
-            if item.get("rating_imdb"):
-                desc_parts.append(f"imdb: {item['rating_imdb']:.1f}")
-            if item.get("rating_tmdb"):
-                desc_parts.append(f"tmdb: {item['rating_tmdb']:.1f}")
-            if kp_id:
-                desc_parts.append(f"kp{kp_id}")
-            if item.get("tmdb_id"):
-                desc_parts.append(f"tmdb{item['tmdb_id']}")
-            if item.get("imdb_id"):
-                desc_parts.append(item["imdb_id"])
-            if item.get("category"):
-                desc_parts.append(item["category"])
-            seasons = item.get("seasons") or []
-            if len(seasons) > 1:
-                desc_parts.append(f"{len(seasons)} сез.")
-            elif item.get("size"):
-                desc_parts.append(item["size"])
-            desc_parts.append(item["code"])
-            desc_line = " · ".join(str(p) for p in desc_parts if p)
-
-            res_id = f"vid_{storage}_{msg_id}"
-            thumb = _build_inline_thumb(poster_url)
-            tid = item.get("tmdb_id")
-            cast_inline = ", ".join(str(c.get("name") or "") for c in (item.get("cast") or [])[:4] if c.get("name"))
-
-            if is_same_bot_pm:
-                card_text = (
-                    f"🎬 <b>{escaped_title}</b>\n"
-                    f"🆔 <code>{escaped_code}</code>"
-                    + (f" · 🎞 <code>kp{kp_id}</code>" if kp_id else "")
-                    + (f" · 🎬 <code>tmdb{tid}</code>" if tid else "")
-                    + (f" · 🎥 <code>{html.escape(item['imdb_id'])}</code>" if item.get("imdb_id") else "")
-                )
-                card_buttons = [[Button.url("🎬 Смотреть онлайн", watch_url)]]
-                use_preview = False
-            else:
-                poster_anchor = f'<a href="{html.escape(poster_url)}">&#8203;</a>' if poster_url else ""
-                card_text = (
-                    f"{poster_anchor}🎬 <b>{escaped_title}</b>\n\n"
-                    f"📂 {html.escape(item.get('category', 'Фильм'))}"
-                    + (f" · ⭐️ KP: <code>{item['rating_kp']:.1f}</code>" if item.get("rating_kp") else "")
-                    + (f" · ⭐️ IMDb: <code>{item['rating_imdb']:.1f}</code>" if item.get("rating_imdb") else "")
-                    + (f" · ⭐️ TMDB: <code>{item['rating_tmdb']:.1f}</code>" if item.get("rating_tmdb") else "")
-                    + f"\n🆔 <code>{escaped_code}</code>"
-                    + (f" · 🎞 <code>kp{kp_id}</code>" if kp_id else "")
-                    + (f" · 🎬 <code>tmdb{tid}</code>" if tid else "")
-                    + (f" · <code>{html.escape(item['imdb_id'])}</code>" if item.get("imdb_id") else "")
-                    + (f" · 📦 <code>{html.escape(item['size'])}</code>" if item.get("size") else "")
-                    + (f"\n👥 <b>В ролях:</b> {html.escape(cast_inline)}" if cast_inline else "")
-                )
-                if BRAND_FOOTER:
-                    card_text += f"\n\n{html.escape(BRAND_FOOTER)}"
-                if BOT_USERNAME:
-                    card_buttons = [[
-                        Button.url("▶️ Смотреть в боте", f"https://t.me/{BOT_USERNAME}?start=v_{storage}_{msg_id}"),
-                        Button.url("🌐 Онлайн", watch_url),
-                    ]]
-                    start_param = f"kp_{kp_id}" if kp_id else (item.get("imdb_id") or build_stream_token(storage, msg_id))
-                    miniapp_link = build_miniapp_deep_link(start_param)
-                    if miniapp_link:
-                        card_buttons.append([Button.url("📱 Открыть в Mini App", miniapp_link)])
-                else:
-                    card_buttons = [[Button.url("🎬 Смотреть", watch_url)]]
-                use_preview = bool(poster_url)
-
-            INLINE_SELECTION_CACHE[(event.sender_id, res_id)] = {
-                "peer_type": peer_name,
-                "storage": storage,
-                "msg_id": msg_id,
-                "kp_id": kp_id,
-                "ts": time.monotonic(),
-            }
-            res = await builder.article(
-                id=res_id,
-                title=item["title"][:120],
-                description=desc_line[:160],
-                thumb=thumb,
-                text=card_text,
-                parse_mode="html",
-                link_preview=use_preview,
-                buttons=card_buttons,
-            )
-            results.append(res)
-
-        await event.answer(results, cache_time=5)
+                except Exception:
+                    continue
+            await event.answer(plain_results, cache_time=5)
     except Exception as e:
         logger.error(f"Inline query error for '{query}': {e}", exc_info=True)
         try:

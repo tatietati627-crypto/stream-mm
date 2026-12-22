@@ -8182,134 +8182,69 @@
         const box = document.getElementById("searchDiscovery");
         if (!box) return;
         if (open) {
-          renderSearchDiscovery();
+          const hasHistory = renderSearchDiscovery();
+          box.classList.toggle("open", hasHistory);
+          return;
         }
-        box.classList.toggle("open", Boolean(open));
+        box.classList.remove("open");
       }
 
       function renderSearchDiscovery() {
         const card = document.getElementById("searchDiscoveryCard");
-        if (!card) return;
+        if (!card) return false;
         card.innerHTML = "";
 
         const recent = getRecentSearches();
-        if (recent.length) {
-          const recWrap = document.createElement("div");
-          const recHead = document.createElement("div");
-          recHead.className = "search-disc-head";
-          const recTitle = document.createElement("h3");
-          recTitle.className = "search-disc-title";
-          recTitle.textContent = "Недавние запросы";
-          recHead.appendChild(recTitle);
+        if (!recent.length) return false;
 
-          const clearRecBtn = document.createElement("button");
-          clearRecBtn.type = "button";
-          clearRecBtn.className = "search-disc-action";
-          clearRecBtn.textContent = "Очистить";
-          clearRecBtn.addEventListener("click", function () {
+        const recWrap = document.createElement("div");
+        const recHead = document.createElement("div");
+        recHead.className = "search-disc-head";
+        const recTitle = document.createElement("h3");
+        recTitle.className = "search-disc-title";
+        recTitle.textContent = "История поиска";
+        recHead.appendChild(recTitle);
+
+        const clearRecBtn = document.createElement("button");
+        clearRecBtn.type = "button";
+        clearRecBtn.className = "search-disc-action";
+        clearRecBtn.textContent = "Очистить";
+        clearRecBtn.addEventListener("click", function () {
+          haptic("light");
+          clearRecentSearches();
+          setSearchDiscoveryOpen(false);
+        });
+        recHead.appendChild(clearRecBtn);
+        recWrap.appendChild(recHead);
+
+        const recRow = document.createElement("div");
+        recRow.className = "search-recent-row";
+        recent.forEach(function (term) {
+          const chip = document.createElement("button");
+          chip.type = "button";
+          chip.className = "search-recent-chip";
+          chip.innerHTML =
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>';
+          const span = document.createElement("span");
+          span.textContent = term;
+          chip.appendChild(span);
+          chip.addEventListener("click", function () {
             haptic("light");
-            clearRecentSearches();
-            renderSearchDiscovery();
-          });
-          recHead.appendChild(clearRecBtn);
-          recWrap.appendChild(recHead);
-
-          const recRow = document.createElement("div");
-          recRow.className = "search-recent-row";
-          recent.forEach(function (term) {
-            const chip = document.createElement("button");
-            chip.type = "button";
-            chip.className = "search-recent-chip";
-            chip.innerHTML =
-              '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>';
-            const span = document.createElement("span");
-            span.textContent = term;
-            chip.appendChild(span);
-            chip.addEventListener("click", function () {
-              haptic("light");
-              const inp = document.getElementById("searchInput");
-              const clr = document.getElementById("clearSearchBtn");
-              if (inp) inp.value = term;
-              state.query = term;
-              state.visibleCount = PAGE_SIZE;
-              if (clr) clr.classList.add("visible");
-              saveRecentSearch(term);
-              setSearchDiscoveryOpen(false);
-              renderCatalog();
-            });
-            recRow.appendChild(chip);
-          });
-          recWrap.appendChild(recRow);
-          card.appendChild(recWrap);
-        }
-
-        const pool = getProfileCatalogItems();
-        const isKid = isKidModeActive();
-        const availableTiles = GENRE_DISCOVERY_TILES.map(function (t) {
-          if (isKid && !t.kidSafe) return null;
-          const cnt = pool.filter(function (it) { return matchesCategory(it, t.key); }).length;
-          return cnt > 0 ? Object.assign({}, t, { count: cnt }) : null;
-        }).filter(Boolean).slice(0, 8);
-
-        if (availableTiles.length) {
-          const genWrap = document.createElement("div");
-          const genHead = document.createElement("div");
-          genHead.className = "search-disc-head";
-          const genTitle = document.createElement("h3");
-          genTitle.className = "search-disc-title";
-          genTitle.textContent = "Жанры и подборки";
-          genHead.appendChild(genTitle);
-
-          const hideBtn = document.createElement("button");
-          hideBtn.type = "button";
-          hideBtn.className = "search-disc-action";
-          hideBtn.textContent = "Скрыть";
-          hideBtn.addEventListener("click", function () {
-            haptic("light");
+            const inp = document.getElementById("searchInput");
+            const clr = document.getElementById("clearSearchBtn");
+            if (inp) inp.value = term;
+            state.query = term;
+            state.visibleCount = PAGE_SIZE;
+            if (clr) clr.classList.add("visible");
+            saveRecentSearch(term);
             setSearchDiscoveryOpen(false);
+            renderCatalog();
           });
-          genHead.appendChild(hideBtn);
-          genWrap.appendChild(genHead);
-
-          const grid = document.createElement("div");
-          grid.className = "genre-tiles-grid";
-          availableTiles.forEach(function (tile) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "genre-tile";
-            btn.style.setProperty("--tile-bg", tile.bg);
-
-            const top = document.createElement("div");
-            top.className = "genre-tile-top";
-            const nameEl = document.createElement("span");
-            nameEl.className = "genre-tile-name";
-            nameEl.textContent = tile.label;
-            const iconWrap = document.createElement("span");
-            iconWrap.className = "genre-tile-icon";
-            iconWrap.setAttribute("aria-hidden", "true");
-            iconWrap.innerHTML = tile.icon;
-            top.appendChild(nameEl);
-            top.appendChild(iconWrap);
-
-            const cntEl = document.createElement("span");
-            cntEl.className = "genre-tile-count";
-            const n100 = tile.count % 100;
-            const n10 = tile.count % 10;
-            const unit = (n100 >= 11 && n100 <= 19) ? "тайтлов" : (n10 === 1 ? "тайтл" : (n10 >= 2 && n10 <= 4 ? "тайтла" : "тайтлов"));
-            cntEl.textContent = tile.count + " " + unit;
-
-            btn.appendChild(top);
-            btn.appendChild(cntEl);
-            btn.addEventListener("click", function () {
-              haptic("light");
-              setSearchDiscoveryOpen(false);
-              applyFilterSelection(tile.key, "rating");
-            });
-            grid.appendChild(btn);
-          });
-          genWrap.appendChild(grid);
-          card.appendChild(genWrap);
-        }
+          recRow.appendChild(chip);
+        });
+        recWrap.appendChild(recRow);
+        card.appendChild(recWrap);
+        return true;
       }
 
       function applyFilterSelection(catKey, sortKey) {
