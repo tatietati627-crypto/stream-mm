@@ -1,0 +1,1753 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>Kino+ Developers — Публичное API и плеер</title>
+  <meta name="description" content="Документация, получение API-ключей и подключение Pro-тарифа с защищённым embed-плеером Kino+." />
+  <style>
+    :root {
+      --bg: #08080c;
+      --surface: #101017;
+      --surface-2: #171720;
+      --surface-3: #1f1f2b;
+      --line: rgba(255, 255, 255, 0.085);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --text: #f5f5f7;
+      --muted: #9b9ca9;
+      --dim: #6f7180;
+      --accent: #ee5087;
+      --accent-soft: rgba(238, 80, 135, 0.14);
+      --green: #22c55e;
+      --green-soft: rgba(34, 197, 94, 0.14);
+      --amber: #f59e0b;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-soft: rgba(239, 68, 68, 0.14);
+      --blue: #38bdf8;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+      --radius: 16px;
+      --radius-sm: 10px;
+      --container: 1120px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(900px 420px at 85% -6%, rgba(238, 80, 135, 0.12), transparent 60%),
+        radial-gradient(700px 360px at 10% 0%, rgba(56, 189, 248, 0.06), transparent 60%),
+        var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+
+    a { color: inherit; text-decoration: none; }
+    button, input, select, textarea { font-family: inherit; }
+
+    .container {
+      max-width: var(--container);
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* Header */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(8, 8, 12, 0.82);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border-bottom: 1px solid var(--line);
+    }
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+      height: 64px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      font-size: 17px;
+      white-space: nowrap;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 99px;
+      background: var(--accent);
+      box-shadow: 0 0 18px rgba(238, 80, 135, 0.75);
+    }
+    .brand-sub {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 12px;
+      letter-spacing: 0.02em;
+      padding: 2px 7px;
+      border: 1px solid var(--line-strong);
+      border-radius: 6px;
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: 8px;
+      flex: 1;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .nav::-webkit-scrollbar { display: none; }
+    .nav a {
+      padding: 7px 12px;
+      border-radius: 8px;
+      color: var(--muted);
+      font-size: 13.5px;
+      font-weight: 600;
+      white-space: nowrap;
+      transition: color .15s, background .15s;
+    }
+    .nav a:hover { color: var(--text); background: rgba(255,255,255,0.05); }
+    .topbar-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      white-space: nowrap;
+    }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      height: 40px;
+      padding: 0 16px;
+      border-radius: 10px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface-2);
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 650;
+      cursor: pointer;
+      transition: transform .12s, background .15s, border-color .15s, opacity .15s;
+      white-space: nowrap;
+    }
+    .btn:hover:not(:disabled) { background: var(--surface-3); border-color: rgba(255,255,255,0.24); }
+    .btn:active:not(:disabled) { transform: scale(0.985); }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) { background: #f26093; border-color: #f26093; }
+    .btn-light {
+      background: #f5f5f7;
+      border-color: #f5f5f7;
+      color: #0b0b10;
+    }
+    .btn-light:hover:not(:disabled) { background: #ffffff; border-color: #ffffff; }
+    .btn-ghost {
+      background: transparent;
+      border-color: transparent;
+      color: var(--muted);
+    }
+    .btn-ghost:hover:not(:disabled) { color: var(--text); background: rgba(255,255,255,0.06); border-color: transparent; }
+    .btn-danger {
+      background: var(--red-soft);
+      border-color: rgba(239, 68, 68, 0.28);
+      color: #fca5a5;
+    }
+    .btn-danger:hover:not(:disabled) { background: rgba(239, 68, 68, 0.24); }
+    .btn-sm { height: 32px; padding: 0 11px; font-size: 12.5px; border-radius: 8px; }
+
+    /* Sections */
+    section { padding: 64px 0; border-bottom: 1px solid var(--line); }
+    section:last-of-type { border-bottom: 0; }
+    .section-eyebrow {
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--accent);
+      font-weight: 700;
+      margin-bottom: 10px;
+    }
+    .section-title {
+      font-size: clamp(26px, 3.6vw, 34px);
+      font-weight: 800;
+      letter-spacing: -0.025em;
+      margin: 0 0 10px;
+      line-height: 1.15;
+    }
+    .section-sub {
+      margin: 0 0 28px;
+      color: var(--muted);
+      max-width: 660px;
+      font-size: 15.5px;
+    }
+
+    /* Hero */
+    .hero { padding: 68px 0 64px; }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 36px;
+      align-items: center;
+    }
+    .hero h1 {
+      font-size: clamp(32px, 5vw, 50px);
+      line-height: 1.07;
+      letter-spacing: -0.035em;
+      margin: 0 0 16px;
+      font-weight: 850;
+    }
+    .hero h1 span { color: var(--accent); }
+    .hero p {
+      margin: 0 0 26px;
+      color: var(--muted);
+      font-size: 16.5px;
+      max-width: 520px;
+    }
+    .hero-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 22px; }
+    .base-url-line {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: var(--surface);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      color: var(--text);
+      max-width: 100%;
+      overflow-x: auto;
+    }
+    .base-url-label { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+
+    /* Code blocks */
+    .code-card {
+      background: #0c0c12;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .code-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 10px 14px;
+      background: rgba(255,255,255,0.025);
+      border-bottom: 1px solid var(--line);
+    }
+    .code-tabs { display: flex; gap: 4px; }
+    .code-tab {
+      background: transparent;
+      border: 0;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 650;
+      padding: 5px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .code-tab.active { background: var(--surface-3); color: var(--text); }
+    pre.code {
+      margin: 0;
+      padding: 16px;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: #e4e4e7;
+      tab-size: 2;
+    }
+    .code-inline {
+      font-family: var(--mono);
+      font-size: 12.5px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--surface-2);
+      border: 1px solid var(--line);
+      color: #f4f4f5;
+    }
+
+    /* Cards & grids */
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 22px;
+    }
+    .plan-card {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      position: relative;
+    }
+    .plan-card.is-pro {
+      background: linear-gradient(180deg, rgba(238, 80, 135, 0.08) 0%, var(--surface) 45%);
+      border-color: rgba(238, 80, 135, 0.35);
+    }
+    .plan-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+    .plan-name { font-size: 20px; font-weight: 800; }
+    .plan-price { font-size: 32px; font-weight: 850; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+    .plan-price span { font-size: 14px; color: var(--muted); font-weight: 500; }
+    .plan-list {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      font-size: 14px;
+      color: #d4d4dc;
+      flex: 1;
+    }
+    .plan-list li { display: flex; align-items: flex-start; gap: 9px; }
+    .check { color: var(--green); font-weight: 800; flex-shrink: 0; }
+    .dash { color: var(--dim); font-weight: 700; flex-shrink: 0; }
+
+    /* Tags */
+    .tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 9px;
+      border-radius: 6px;
+      font-family: var(--mono);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      color: var(--muted);
+    }
+    .tag-pro { background: var(--accent-soft); border-color: rgba(238, 80, 135, 0.35); color: #ff8fb7; }
+    .tag-ok { background: var(--green-soft); border-color: rgba(34, 197, 94, 0.3); color: #86efac; }
+    .tag-warn { background: var(--amber-soft); border-color: rgba(245, 158, 11, 0.3); color: #fcd34d; }
+    .tag-err { background: var(--red-soft); border-color: rgba(239, 68, 68, 0.3); color: #fca5a5; }
+    .tag-get { background: rgba(56, 189, 248, 0.14); border-color: rgba(56, 189, 248, 0.3); color: #7dd3fc; }
+
+    /* Cabinet */
+    .stat-box {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      padding: 16px;
+    }
+    .stat-label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .stat-val { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+    .stat-sub { font-size: 12px; color: var(--dim); margin-top: 3px; }
+
+    .meter {
+      height: 6px;
+      border-radius: 99px;
+      background: var(--surface-3);
+      overflow: hidden;
+      margin-top: 10px;
+    }
+    .meter > span { display: block; height: 100%; background: var(--accent); border-radius: 99px; transition: width .3s; }
+
+    .chart-wrap {
+      display: flex;
+      align-items: flex-end;
+      gap: 6px;
+      height: 112px;
+      padding: 14px 4px 0;
+    }
+    .chart-col {
+      flex: 1;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      min-width: 0;
+    }
+    .chart-bar {
+      width: 100%;
+      max-width: 28px;
+      min-height: 3px;
+      border-radius: 5px 5px 2px 2px;
+      background: linear-gradient(180deg, var(--accent), rgba(238, 80, 135, 0.35));
+      transition: height .25s;
+    }
+    .chart-day { font-family: var(--mono); font-size: 10px; color: var(--dim); }
+
+    /* Keys & tables */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td {
+      text-align: left;
+      padding: 11px 10px;
+      border-bottom: 1px solid var(--line);
+      vertical-align: middle;
+    }
+    th { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--dim); font-weight: 700; }
+    tr:last-child td { border-bottom: 0; }
+    .mono { font-family: var(--mono); font-size: 12.5px; }
+
+    /* Docs layout */
+    .docs-grid {
+      display: grid;
+      grid-template-columns: 230px minmax(0, 1fr);
+      gap: 28px;
+      align-items: start;
+    }
+    .docs-toc {
+      position: sticky;
+      top: 84px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .docs-toc a {
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-size: 13px;
+      color: var(--muted);
+      transition: color .15s, background .15s;
+    }
+    .docs-toc a:hover { color: var(--text); background: var(--surface); }
+    .endpoint-block {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      padding: 20px;
+      margin-bottom: 18px;
+    }
+    .endpoint-head {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+    .endpoint-path { font-family: var(--mono); font-size: 14.5px; font-weight: 700; color: var(--text); }
+    .endpoint-desc { margin: 0 0 14px; color: var(--muted); font-size: 14px; }
+    .params-list {
+      margin: 0 0 14px;
+      padding: 0;
+      list-style: none;
+      border-top: 1px solid var(--line);
+    }
+    .params-list li {
+      display: grid;
+      grid-template-columns: 150px 1fr;
+      gap: 12px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+    }
+    .params-list li:last-child { border-bottom: 0; }
+
+    /* Form inputs */
+    .field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+    .field label { font-size: 12.5px; font-weight: 650; color: #d4d4dc; }
+    .input {
+      height: 40px;
+      padding: 0 12px;
+      border-radius: 9px;
+      border: 1px solid var(--line-strong);
+      background: #0b0b11;
+      color: var(--text);
+      font-size: 13.5px;
+      outline: none;
+      transition: border-color .15s;
+      width: 100%;
+    }
+    .input:focus { border-color: var(--accent); }
+    textarea.input { height: auto; padding: 10px 12px; min-height: 76px; resize: vertical; }
+    .input-hint { font-size: 12px; color: var(--dim); }
+
+    /* Modals */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      border: 1px solid var(--line-strong);
+      border-radius: 18px;
+      padding: 24px;
+      box-shadow: 0 28px 80px rgba(0,0,0,0.6);
+      max-height: 92vh;
+      overflow-y: auto;
+    }
+    .modal-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .modal-title { margin: 0; font-size: 18px; font-weight: 800; }
+    .modal-close {
+      background: transparent;
+      border: 0;
+      color: var(--muted);
+      font-size: 20px;
+      cursor: pointer;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+    }
+    .modal-close:hover { background: var(--surface-2); color: var(--text); }
+
+    .tabs-bar {
+      display: flex;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 10px;
+      background: #0b0b11;
+      border: 1px solid var(--line);
+      margin-bottom: 16px;
+    }
+    .tabs-bar button {
+      flex: 1;
+      height: 34px;
+      border: 0;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 650;
+      cursor: pointer;
+    }
+    .tabs-bar button.active { background: var(--surface-3); color: var(--text); }
+
+    .alert {
+      padding: 11px 13px;
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.45;
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      color: #d4d4dc;
+      margin-bottom: 14px;
+    }
+    .alert-warn { background: var(--amber-soft); border-color: rgba(245, 158, 11, 0.32); color: #fde68a; }
+    .alert-err { background: var(--red-soft); border-color: rgba(239, 68, 68, 0.32); color: #fecaca; }
+    .alert-ok { background: var(--green-soft); border-color: rgba(34, 197, 94, 0.32); color: #bbf7d0; }
+
+    .key-reveal {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 12px;
+      border-radius: 10px;
+      background: #09090e;
+      border: 1px solid rgba(238, 80, 135, 0.35);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      word-break: break-all;
+      margin: 10px 0 14px;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(16px);
+      background: #1b1b24;
+      border: 1px solid var(--line-strong);
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .2s, transform .2s;
+      z-index: 120;
+      box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    footer {
+      padding: 28px 0 42px;
+      border-top: 1px solid var(--line);
+      color: var(--dim);
+      font-size: 13px;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .playground-row {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    @media (max-width: 900px) {
+      .hero-grid, .grid-2, .docs-grid { grid-template-columns: 1fr; }
+      .grid-3 { grid-template-columns: 1fr 1fr; }
+      .docs-toc { position: static; flex-direction: row; overflow-x: auto; padding-bottom: 6px; }
+      .docs-toc a { white-space: nowrap; background: var(--surface); border: 1px solid var(--line); }
+      .playground-row { grid-template-columns: 1fr; }
+      .nav { display: none; }
+    }
+    @media (max-width: 560px) {
+      .grid-3 { grid-template-columns: 1fr; }
+      .params-list li { grid-template-columns: 1fr; gap: 3px; }
+      section { padding: 48px 0; }
+      .hero { padding: 44px 0 48px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="/">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span>Kino+</span>
+        <span class="brand-sub">Developers</span>
+      </a>
+      <nav class="nav" aria-label="Разделы">
+        <a href="#pricing">Тарифы</a>
+        <a href="#cabinet">Кабинет</a>
+        <a href="#docs">Документация</a>
+        <a href="#playground">Песочница</a>
+      </nav>
+      <div class="topbar-actions">
+        <a class="btn btn-ghost btn-sm" href="/">К сайту</a>
+        <button class="btn btn-primary btn-sm" id="headerAuthBtn" type="button">Войти</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero" id="overview">
+      <div class="container hero-grid">
+        <div>
+          <div class="section-eyebrow">Public REST API · v1</div>
+          <h1>Каталог, поиск и <span>плеер Kino+</span> для вашего проекта</h1>
+          <p>
+            Единый API с фильмами, сериалами, рейтингами Кинопоиска / IMDb / TMDB, постерами, описаниями и списком озвучек.
+            На тарифе Pro подключается защищённый embed-плеер с оплатой через Telegram <strong>@send</strong>.
+          </p>
+          <div class="hero-cta">
+            <a class="btn btn-primary" href="#cabinet" id="heroStartBtn">Получить API-ключ</a>
+            <a class="btn" href="#docs">Открыть документацию</a>
+          </div>
+          <div class="base-url-line">
+            <span class="base-url-label">Base URL</span>
+            <span id="baseUrlLabel">https://ikino.plus/api/v1</span>
+          </div>
+        </div>
+        <div class="code-card">
+          <div class="code-head">
+            <div class="code-tabs">
+              <span class="code-tab active" style="cursor:default;">Быстрый старт · cURL</span>
+            </div>
+            <button class="btn btn-ghost btn-sm" type="button" data-copy-target="heroCurl">Копировать</button>
+          </div>
+          <pre class="code" id="heroCurl">curl -H "Authorization: Bearer ik_live_YOUR_KEY" \
+  "https://ikino.plus/api/v1/search?q=Интерстеллар"
+
+# Ответ: JSON с рейтингами, постером, жанрами,
+# сезонами и (на Pro) ссылкой на embed-плеер</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pricing -->
+    <section id="pricing">
+      <div class="container">
+        <div class="section-eyebrow">Тарифы</div>
+        <h2 class="section-title">Начните бесплатно, подключите плеер за $5</h2>
+        <p class="section-sub">Регистрация общая с аккаунтом Kino+ (через Telegram-бота или Email). Оплата Pro проходит через официальный бот <strong>@send</strong> (Crypto Pay).</p>
+
+        <div class="grid-2">
+          <div class="card plan-card">
+            <div class="plan-head">
+              <div>
+                <div class="plan-name">Free</div>
+                <div style="font-size:13px;color:var(--muted);">Для каталогов, ботов и тестов</div>
+              </div>
+              <div class="plan-price">$0 <span>/ мес</span></div>
+            </div>
+            <ul class="plan-list">
+              <li><span class="check">✓</span><span>Полный каталог, поиск по названию / KP / IMDb / TMDB</span></li>
+              <li><span class="check">✓</span><span>Рейтинги, жанры, актёры, постеры, описания, озвучки</span></li>
+              <li><span class="check">✓</span><span>До <strong>60 запросов/мин</strong> и <strong>2 500/сутки</strong></span></li>
+              <li><span class="check">✓</span><span>1 активный API-ключ</span></li>
+              <li><span class="dash">—</span><span style="color:var(--dim);">Embed-плеер и ссылки на видеопотоки</span></li>
+            </ul>
+            <button class="btn" type="button" data-action="go-cabinet">Создать бесплатный ключ</button>
+          </div>
+
+          <div class="card plan-card is-pro">
+            <div class="plan-head">
+              <div>
+                <div class="plan-name" style="display:flex;align-items:center;gap:8px;">Pro <span class="tag tag-pro">Плеер</span></div>
+                <div style="font-size:13px;color:var(--muted);">Для сайтов, приложений и стриминга</div>
+              </div>
+              <div class="plan-price">$<span id="proPriceNum" style="font-size:inherit;color:inherit;font-weight:inherit;">5</span> <span>/ 30 дней</span></div>
+            </div>
+            <ul class="plan-list">
+              <li><span class="check">✓</span><span>Всё из тарифа Free без ограничений на метаданные</span></li>
+              <li><span class="check">✓</span><span><strong>Embed-плеер</strong> с переключением сезонов, серий и озвучек</span></li>
+              <li><span class="check">✓</span><span>Временные подписанные ссылки (защита от парсинга)</span></li>
+              <li><span class="check">✓</span><span>До <strong>300 запросов/мин</strong> и <strong>100 000/сутки</strong></span></li>
+              <li><span class="check">✓</span><span>До 5 ключей + привязка разрешённых доменов</span></li>
+            </ul>
+            <button class="btn btn-primary" type="button" id="pricingProBtn">Подключить Pro через @send</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Cabinet -->
+    <section id="cabinet">
+      <div class="container">
+        <div class="section-eyebrow">Кабинет разработчика</div>
+        <h2 class="section-title">API-ключи, подписка и статистика</h2>
+        <p class="section-sub">Ключи хранятся на сервере только в виде хэша — готовый ключ показывается один раз при создании.</p>
+
+        <div id="cabGuest" class="card" style="display:none;">
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;">
+            <div>
+              <div style="font-size:17px;font-weight:800;margin-bottom:4px;">Войдите, чтобы создать API-ключ</div>
+              <div style="color:var(--muted);font-size:14px;">Подойдёт ваш обычный аккаунт Kino+ через Telegram-бота или электронную почту.</div>
+            </div>
+            <button class="btn btn-primary" type="button" id="cabLoginBtn">Войти / Регистрация</button>
+          </div>
+        </div>
+
+        <div id="cabAuth" style="display:none;">
+          <div id="dbWarnBox" class="alert alert-warn" style="display:none;"></div>
+
+          <div class="grid-3" style="margin-bottom:18px;">
+            <div class="stat-box">
+              <div class="stat-label">Текущий тариф</div>
+              <div class="stat-val" id="statPlan" style="display:flex;align-items:center;gap:8px;">Free</div>
+              <div class="stat-sub" id="statPlanSub">Без плеера</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Запросов сегодня</div>
+              <div class="stat-val" id="statToday">0</div>
+              <div class="stat-sub" id="statTodaySub">из 2 500</div>
+              <div class="meter"><span id="statMeter" style="width:0%"></span></div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">За 14 дней</div>
+              <div class="stat-val" id="statPeriod">0</div>
+              <div class="stat-sub" id="statPeriodSub">Плеер: 0 запросов</div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:18px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;">
+              <div>
+                <div style="font-size:16px;font-weight:750;margin-bottom:3px;" id="accountTitle">Аккаунт</div>
+                <div style="font-size:13px;color:var(--muted);" id="subActionDesc">Подключите Pro за $5 / 30 дней через Telegram @send, чтобы открыть доступ к embed-плееру.</div>
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:8px;">
+                <button class="btn btn-primary" type="button" id="upgradeProBtn">Оплатить Pro ($5)</button>
+                <button class="btn" type="button" id="logoutBtn">Выйти</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Keys -->
+          <div class="card" style="margin-bottom:18px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;">
+              <div>
+                <div style="font-size:16px;font-weight:750;">Ваши API-ключи</div>
+                <div style="font-size:12.5px;color:var(--muted);" id="keysLimitLabel">Лимит ключей: 0 / 1</div>
+              </div>
+              <button class="btn btn-light btn-sm" type="button" id="newKeyBtn">+ Создать ключ</button>
+            </div>
+            <div id="keysContainer"></div>
+          </div>
+
+          <!-- Usage chart -->
+          <div class="card" style="margin-bottom:18px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+              <div style="font-size:16px;font-weight:750;">Активность за 14 дней</div>
+              <div style="font-size:12px;color:var(--dim);">Обновляется каждые 30 сек</div>
+            </div>
+            <div class="chart-wrap" id="usageChart"></div>
+          </div>
+
+          <!-- Payments -->
+          <div class="card" id="paymentsCard" style="display:none;">
+            <div style="font-size:16px;font-weight:750;margin-bottom:12px;">История оплат (@send)</div>
+            <div class="table-wrap" id="paymentsContainer"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Documentation -->
+    <section id="docs">
+      <div class="container">
+        <div class="section-eyebrow">Документация</div>
+        <h2 class="section-title">Справочник REST API v1</h2>
+        <p class="section-sub">Передавайте ключ в заголовке <code class="code-inline">Authorization: Bearer ik_live_...</code> или <code class="code-inline">X-API-Key: ik_live_...</code>. Все ответы возвращаются в UTF-8 JSON.</p>
+
+        <div class="docs-grid">
+          <aside class="docs-toc" aria-label="Навигация по документации">
+            <a href="#doc-auth">Авторизация</a>
+            <a href="#doc-catalog">GET /catalog</a>
+            <a href="#doc-search">GET /search</a>
+            <a href="#doc-genres">GET /genres</a>
+            <a href="#doc-title">GET /titles/{id}</a>
+            <a href="#doc-player">GET /titles/{id}/player</a>
+            <a href="#doc-usage">GET /me/usage</a>
+            <a href="#doc-errors">Коды ошибок</a>
+          </aside>
+
+          <div>
+            <div class="endpoint-block" id="doc-auth">
+              <div class="endpoint-head">
+                <span class="endpoint-path">Авторизация и лимиты</span>
+              </div>
+              <p class="endpoint-desc">
+                Каждый ответ содержит заголовки квоты: <code class="code-inline">X-RateLimit-Limit</code>,
+                <code class="code-inline">X-RateLimit-Remaining</code>, <code class="code-inline">X-RateLimit-Daily-Limit</code> и
+                <code class="code-inline">X-RateLimit-Daily-Remaining</code>. При превышении возвращается <code class="code-inline">429</code> с заголовком <code class="code-inline">Retry-After</code>.
+              </p>
+              <div class="code-card">
+                <div class="code-head">
+                  <div class="code-tabs" data-lang-tabs="auth">
+                    <button class="code-tab active" type="button" data-lang="curl">cURL</button>
+                    <button class="code-tab" type="button" data-lang="js">JavaScript</button>
+                    <button class="code-tab" type="button" data-lang="py">Python</button>
+                  </div>
+                  <button class="btn btn-ghost btn-sm" type="button" data-copy-snippet="auth">Копировать</button>
+                </div>
+                <pre class="code" data-snippet-out="auth"></pre>
+              </div>
+            </div>
+
+            <div class="endpoint-block" id="doc-catalog">
+              <div class="endpoint-head">
+                <span class="tag tag-get">GET</span>
+                <span class="endpoint-path">/api/v1/catalog</span>
+                <span class="tag">Free &amp; Pro</span>
+              </div>
+              <p class="endpoint-desc">Постраничный список фильмов, сериалов, мультфильмов и аниме с фильтрами.</p>
+              <ul class="params-list">
+                <li><code class="code-inline">page</code><span>Номер страницы (по умолчанию <code>1</code>)</span></li>
+                <li><code class="code-inline">limit</code><span>Элементов на странице: <code>1..100</code> (по умолчанию <code>24</code>)</span></li>
+                <li><code class="code-inline">type</code><span><code>Фильм</code>, <code>Сериал</code>, <code>Мультфильм</code>, <code>Аниме</code></span></li>
+                <li><code class="code-inline">genre</code><span>Название жанра, например <code>Фантастика</code></span></li>
+                <li><code class="code-inline">year</code><span>Год выхода, например <code>2024</code></span></li>
+                <li><code class="code-inline">min_rating</code><span>Минимальный рейтинг, например <code>7.5</code></span></li>
+                <li><code class="code-inline">sort</code><span><code>recent</code> | <code>rating</code> | <code>year</code> | <code>title</code></span></li>
+              </ul>
+            </div>
+
+            <div class="endpoint-block" id="doc-search">
+              <div class="endpoint-head">
+                <span class="tag tag-get">GET</span>
+                <span class="endpoint-path">/api/v1/search</span>
+                <span class="tag">Free &amp; Pro</span>
+              </div>
+              <p class="endpoint-desc">Поиск по русскому/оригинальному названию, жанру, <code class="code-inline">kp_id</code>, <code class="code-inline">imdb_id</code> (tt...) или <code class="code-inline">tmdb_id</code>.</p>
+              <ul class="params-list">
+                <li><code class="code-inline">q</code><span>Обязательный поисковый запрос (до 120 символов)</span></li>
+                <li><code class="code-inline">limit</code><span>Максимум результатов: <code>1..50</code> (по умолчанию <code>20</code>)</span></li>
+              </ul>
+            </div>
+
+            <div class="endpoint-block" id="doc-genres">
+              <div class="endpoint-head">
+                <span class="tag tag-get">GET</span>
+                <span class="endpoint-path">/api/v1/genres</span>
+                <span class="tag">Free &amp; Pro</span>
+              </div>
+              <p class="endpoint-desc">Справочник всех доступных жанров и типов контента с количеством тайтлов.</p>
+            </div>
+
+            <div class="endpoint-block" id="doc-title">
+              <div class="endpoint-head">
+                <span class="tag tag-get">GET</span>
+                <span class="endpoint-path">/api/v1/titles/{id}</span>
+                <span class="tag">Free &amp; Pro</span>
+              </div>
+              <p class="endpoint-desc">Полная карточка тайтла по <code>bot_id</code>, <code>kp_id</code>, <code>imdb_id</code> (<code>tt1234567</code>) или <code>tmdb_id</code>. Включает сезоны, серии и список озвучек (без видео-ссылок на Free).</p>
+            </div>
+
+            <div class="endpoint-block" id="doc-player">
+              <div class="endpoint-head">
+                <span class="tag tag-get">GET</span>
+                <span class="endpoint-path">/api/v1/titles/{id}/player</span>
+                <span class="tag tag-pro">Только Pro</span>
+              </div>
+              <p class="endpoint-desc">Возвращает готовую <strong>временную подписанную ссылку</strong> на embed-плеер (срок жизни — 4 часа), HTML-код <code>&lt;iframe&gt;</code> и ссылки по каждой серии/озвучке. Постоянные внутренние ссылки на видеопоток никогда не раскрываются.</p>
+              <div class="code-card">
+                <div class="code-head">
+                  <div class="code-tabs">
+                    <span class="code-tab active" style="cursor:default;">Пример ответа (Pro)</span>
+                  </div>
+                </div>
+                <pre class="code">{
+  "id": "kp258687",
+  "title": "Интерстеллар",
+  "embed_url": "https://ikino.plus/embed/eyJrIjoiZW1iIi...",
+  "iframe": "&lt;iframe src=\"https://ikino.plus/embed/...\" ...&gt;&lt;/iframe&gt;",
+  "expires_at": "2026-12-22T14:20:00+00:00",
+  "seasons": [
+    {
+      "season": 1,
+      "episodes": [
+        {
+          "number": 1,
+          "embed_url": "https://ikino.plus/embed/...",
+          "audio_tracks": [
+            { "lang": "ru", "label": "Русский", "embed_url": "..." },
+            { "lang": "en", "label": "English", "embed_url": "..." }
+          ]
+        }
+      ]
+    }
+  ]
+}</pre>
+              </div>
+            </div>
+
+            <div class="endpoint-block" id="doc-usage">
+              <div class="endpoint-head">
+                <span class="tag tag-get">GET</span>
+                <span class="endpoint-path">/api/v1/me/usage</span>
+                <span class="tag">Free &amp; Pro</span>
+              </div>
+              <p class="endpoint-desc">Текущий тариф, дата окончания Pro, лимиты и остаток дневной квоты по используемому ключу.</p>
+            </div>
+
+            <div class="endpoint-block" id="doc-errors">
+              <div class="endpoint-head">
+                <span class="endpoint-path">Коды ошибок</span>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>HTTP</th><th>code</th><th>Описание</th></tr>
+                  </thead>
+                  <tbody>
+                    <tr><td class="mono">400</td><td class="mono">invalid_param</td><td>Некорректный параметр запроса</td></tr>
+                    <tr><td class="mono">401</td><td class="mono">missing_api_key / invalid_api_key</td><td>Ключ не передан, неверен или отозван</td></tr>
+                    <tr><td class="mono">403</td><td class="mono">pro_required</td><td>Для доступа к плееру нужен активный тариф Pro</td></tr>
+                    <tr><td class="mono">403</td><td class="mono">domain_not_allowed</td><td>Запрос с домена, не указанного в настройках ключа</td></tr>
+                    <tr><td class="mono">404</td><td class="mono">not_found</td><td>Тайтл не найден в базе</td></tr>
+                    <tr><td class="mono">429</td><td class="mono">rate_limit_minute / rate_limit_daily</td><td>Превышен лимит — дождитесь <code>Retry-After</code></td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Playground -->
+    <section id="playground">
+      <div class="container">
+        <div class="section-eyebrow">Песочница</div>
+        <h2 class="section-title">Попробуйте запрос прямо сейчас</h2>
+        <p class="section-sub">Ключ используется только в памяти браузера на время сессии и никуда не сохраняется.</p>
+
+        <div class="card">
+          <div class="playground-row">
+            <input class="input mono" id="pgKeyInput" type="password" placeholder="ik_live_..." autocomplete="off" />
+            <select class="input mono" id="pgEndpointSel" aria-label="Эндпоинт">
+              <option value="/api/v1/catalog?limit=3">GET /api/v1/catalog?limit=3</option>
+              <option value="/api/v1/genres">GET /api/v1/genres</option>
+              <option value="/api/v1/search?q=Интерстеллар">GET /api/v1/search?q=Интерстеллар</option>
+              <option value="/api/v1/me/usage">GET /api/v1/me/usage</option>
+              <option value="/api/v1/titles/kp258687/player">GET /api/v1/titles/kp258687/player (Pro)</option>
+            </select>
+            <button class="btn btn-primary" type="button" id="pgSendBtn">Отправить</button>
+          </div>
+          <div class="field" style="margin-bottom:12px;">
+            <label for="pgCustomPath">Путь запроса (можно редактировать)</label>
+            <input class="input mono" id="pgCustomPath" type="text" value="/api/v1/catalog?limit=3" />
+          </div>
+          <div id="pgMeta" style="font-family:var(--mono);font-size:12px;color:var(--muted);margin-bottom:8px;"></div>
+          <div class="code-card">
+            <pre class="code" id="pgOutput" style="max-height:360px;">// Нажмите «Отправить», чтобы увидеть ответ API</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>© Kino+ Developers · API v1</div>
+      <div style="display:flex;gap:16px;">
+        <a href="/">Кинотеатр</a>
+        <a href="#pricing">Тарифы</a>
+        <a href="#docs">Документация</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Auth Modal -->
+  <div class="modal-backdrop" id="authModal" role="dialog" aria-modal="true" aria-labelledby="authModalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 class="modal-title" id="authModalTitle">Вход в кабинет разработчика</h3>
+        <button class="modal-close" type="button" data-close-modal="authModal" aria-label="Закрыть">×</button>
+      </div>
+      <div class="tabs-bar">
+        <button type="button" class="active" data-auth-tab="tg">Telegram-бот</button>
+        <button type="button" data-auth-tab="email">Почта (Email)</button>
+      </div>
+      <div id="authError" class="alert alert-err" style="display:none;"></div>
+
+      <div id="authPaneTg">
+        <p style="font-size:13.5px;color:var(--muted);margin:0 0 12px;" id="tgAuthHint">
+          Откройте бота Kino+, нажмите команду <strong>/code</strong> и введите 6-значный код ниже.
+        </p>
+        <div style="margin-bottom:14px;display:none;" id="tgBotLinkWrap">
+          <a class="btn btn-sm" id="tgBotLink" target="_blank" rel="noopener noreferrer">Открыть бота в Telegram</a>
+        </div>
+        <div class="field">
+          <label for="tgCodeInput">Код из бота</label>
+          <input class="input mono" id="tgCodeInput" inputmode="numeric" maxlength="6" placeholder="123456" />
+        </div>
+        <button class="btn btn-primary" style="width:100%;" type="button" id="tgVerifyBtn">Войти по коду</button>
+      </div>
+
+      <div id="authPaneEmail" style="display:none;">
+        <div class="field">
+          <label for="emailInput">Email</label>
+          <input class="input" id="emailInput" type="email" placeholder="you@example.com" />
+        </div>
+        <button class="btn" style="width:100%;margin-bottom:14px;" type="button" id="emailSendBtn">Отправить код на почту</button>
+        <div id="emailCodeWrap" style="display:none;">
+          <div class="field">
+            <label for="emailCodeInput">6-значный код из письма</label>
+            <input class="input mono" id="emailCodeInput" inputmode="numeric" maxlength="6" placeholder="123456" />
+          </div>
+          <button class="btn btn-primary" style="width:100%;" type="button" id="emailVerifyBtn">Подтвердить и войти</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Create / Edit Key Modal -->
+  <div class="modal-backdrop" id="keyModal" role="dialog" aria-modal="true" aria-labelledby="keyModalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 class="modal-title" id="keyModalTitle">Новый API-ключ</h3>
+        <button class="modal-close" type="button" data-close-modal="keyModal" aria-label="Закрыть">×</button>
+      </div>
+      <div id="keyModalErr" class="alert alert-err" style="display:none;"></div>
+      <div class="field">
+        <label for="keyNameInput">Название ключа</label>
+        <input class="input" id="keyNameInput" maxlength="48" placeholder="Например: Мой киносайт" />
+      </div>
+      <div class="field">
+        <label for="keyDomainsInput">Разрешённые домены для плеера (необязательно)</label>
+        <textarea class="input mono" id="keyDomainsInput" placeholder="mysite.com&#10;*.mysite.com"></textarea>
+        <div class="input-hint">Оставьте пустым, чтобы разрешить все домены. По одному на строку или через запятую.</div>
+      </div>
+      <button class="btn btn-primary" style="width:100%;" type="button" id="keySaveBtn">Создать ключ</button>
+    </div>
+  </div>
+
+  <!-- One-time Reveal Key Modal -->
+  <div class="modal-backdrop" id="revealModal" role="dialog" aria-modal="true" aria-labelledby="revealModalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 class="modal-title" id="revealModalTitle">Ваш новый API-ключ</h3>
+        <button class="modal-close" type="button" data-close-modal="revealModal" aria-label="Закрыть">×</button>
+      </div>
+      <div class="alert alert-warn">
+        Сохраните этот ключ сейчас! Из соображений безопасности он показывается <strong>только один раз</strong> и больше не будет доступен.
+      </div>
+      <div class="key-reveal" id="revealKeyText"></div>
+      <div style="display:flex;gap:10px;">
+        <button class="btn btn-primary" style="flex:1;" type="button" id="revealCopyBtn">Скопировать ключ</button>
+        <button class="btn" type="button" data-close-modal="revealModal">Готово</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- @send Payment Modal -->
+  <div class="modal-backdrop" id="payModal" role="dialog" aria-modal="true" aria-labelledby="payModalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 class="modal-title" id="payModalTitle">Оплата Pro через @send</h3>
+        <button class="modal-close" type="button" data-close-modal="payModal" aria-label="Закрыть">×</button>
+      </div>
+      <div id="payModalStatus" class="alert">Счёт создан на сумму <strong>$5.00</strong> (30 дней Pro). Нажмите кнопку ниже, чтобы оплатить в Telegram через <strong>@send</strong>.</div>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <a class="btn btn-primary" id="payOpenLink" target="_blank" rel="noopener noreferrer">Открыть счёт в @send</a>
+        <button class="btn" type="button" id="payCheckBtn">Я оплатил — проверить статус</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (function () {
+      const state = {
+        overview: null,
+        editingKeyId: null,
+        pendingInvoiceId: null,
+        sandboxKey: "",
+        payPollTimer: null,
+      };
+
+      const BASE_ORIGIN = window.location.origin.startsWith("http") ? window.location.origin : "https://ikino.plus";
+      const API_BASE = BASE_ORIGIN + "/api/v1";
+
+      function esc(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function safeHttpsUrl(url) {
+        const u = String(url || "").trim();
+        return u.startsWith("https://") ? u : "";
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById("toast");
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.add("show");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () { el.classList.remove("show"); }, 2200);
+      }
+
+      function copyText(text, label) {
+        if (!text) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () {
+            showToast(label || "Скопировано");
+          }).catch(function () {
+            showToast("Не удалось скопировать");
+          });
+        } else {
+          showToast("Скопируйте вручную");
+        }
+      }
+
+      async function apiFetch(path, opts) {
+        const options = opts || {};
+        const headers = Object.assign({ "X-Requested-With": "XMLHttpRequest" }, options.headers || {});
+        if (options.body && typeof options.body === "object" && !(options.body instanceof FormData)) {
+          headers["Content-Type"] = "application/json";
+          options.body = JSON.stringify(options.body);
+        }
+        options.headers = headers;
+        options.credentials = "same-origin";
+        const resp = await fetch(path, options);
+        let data = {};
+        try { data = await resp.json(); } catch (_) {}
+        return { ok: resp.ok, status: resp.status, data: data, headers: resp.headers };
+      }
+
+      function openModal(id) {
+        const el = document.getElementById(id);
+        if (el) el.classList.add("open");
+      }
+      function closeModal(id) {
+        const el = document.getElementById(id);
+        if (el) el.classList.remove("open");
+        if (id === "payModal" && state.payPollTimer) {
+          clearInterval(state.payPollTimer);
+          state.payPollTimer = null;
+        }
+      }
+
+      document.querySelectorAll("[data-close-modal]").forEach(function (btn) {
+        btn.addEventListener("click", function () { closeModal(btn.getAttribute("data-close-modal")); });
+      });
+      document.querySelectorAll(".modal-backdrop").forEach(function (bd) {
+        bd.addEventListener("click", function (e) { if (e.target === bd) closeModal(bd.id); });
+      });
+
+      // Code snippets
+      const SNIPPETS = {
+        auth: {
+          curl: 'curl -H "Authorization: Bearer ik_live_YOUR_KEY" \\\n  "' + API_BASE + '/catalog?limit=10&sort=rating"',
+          js: 'const res = await fetch("' + API_BASE + '/catalog?limit=10&sort=rating", {\n  headers: { Authorization: "Bearer ik_live_YOUR_KEY" }\n});\nconst data = await res.json();\nconsole.log(data.items);',
+          py: 'import requests\n\nr = requests.get(\n    "' + API_BASE + '/catalog",\n    params={"limit": 10, "sort": "rating"},\n    headers={"Authorization": "Bearer ik_live_YOUR_KEY"},\n    timeout=10,\n)\nprint(r.json()["items"])',
+        },
+      };
+
+      function renderSnippet(group, lang) {
+        const out = document.querySelector('[data-snippet-out="' + group + '"]');
+        if (out && SNIPPETS[group] && SNIPPETS[group][lang]) {
+          out.textContent = SNIPPETS[group][lang];
+        }
+      }
+      renderSnippet("auth", "curl");
+
+      document.querySelectorAll("[data-lang-tabs]").forEach(function (wrap) {
+        const group = wrap.getAttribute("data-lang-tabs");
+        wrap.querySelectorAll(".code-tab").forEach(function (tab) {
+          tab.addEventListener("click", function () {
+            wrap.querySelectorAll(".code-tab").forEach(function (t) { t.classList.remove("active"); });
+            tab.classList.add("active");
+            renderSnippet(group, tab.getAttribute("data-lang"));
+          });
+        });
+      });
+
+      document.querySelectorAll("[data-copy-target]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const el = document.getElementById(btn.getAttribute("data-copy-target"));
+          if (el) copyText(el.textContent, "Код скопирован");
+        });
+      });
+      document.querySelectorAll("[data-copy-snippet]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          const el = document.querySelector('[data-snippet-out="' + btn.getAttribute("data-copy-snippet") + '"]');
+          if (el) copyText(el.textContent, "Пример скопирован");
+        });
+      });
+
+      // Sync hero base URL
+      const baseLbl = document.getElementById("baseUrlLabel");
+      if (baseLbl) baseLbl.textContent = API_BASE;
+      const heroCurl = document.getElementById("heroCurl");
+      if (heroCurl) {
+        heroCurl.textContent =
+          'curl -H "Authorization: Bearer ik_live_YOUR_KEY" \\\n  "' + API_BASE + '/search?q=Интерстеллар"\n\n# Ответ: JSON с рейтингами, постером, жанрами,\n# сезонами и (на Pro) ссылкой на embed-плеер';
+      }
+
+      function fmtDate(iso) {
+        if (!iso) return "—";
+        try {
+          return new Date(iso).toLocaleString("ru-RU", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
+        } catch (_) {
+          return String(iso).slice(0, 16);
+        }
+      }
+
+      function renderOverview() {
+        const ov = state.overview || {};
+        const headerAuthBtn = document.getElementById("headerAuthBtn");
+        const cabGuest = document.getElementById("cabGuest");
+        const cabAuth = document.getElementById("cabAuth");
+        const proPlan = (ov.plans || []).find(function (p) { return p.id === "pro"; });
+        const proPrice = proPlan ? String(proPlan.price_usd).replace(/\.0$/, "") : "5";
+        document.getElementById("proPriceNum").textContent = proPrice;
+
+        if (ov.bot_username) {
+          const cleanBot = String(ov.bot_username).replace(/[^A-Za-z0-9_]/g, "");
+          if (cleanBot) {
+            const linkWrap = document.getElementById("tgBotLinkWrap");
+            const linkEl = document.getElementById("tgBotLink");
+            linkEl.href = "https://t.me/" + cleanBot;
+            linkEl.textContent = "Открыть @" + cleanBot;
+            linkWrap.style.display = "block";
+            document.getElementById("tgAuthHint").textContent = "Откройте @" + cleanBot + ", отправьте /code и введите 6-значный код ниже.";
+          }
+        }
+
+        if (!ov.authenticated) {
+          headerAuthBtn.textContent = "Войти";
+          cabGuest.style.display = "block";
+          cabAuth.style.display = "none";
+          return;
+        }
+
+        const user = ov.user || {};
+        const sub = ov.subscription || { plan: "free", is_pro: false, limits: { req_per_day: 2500, max_keys: 1 } };
+        const keys = Array.isArray(ov.keys) ? ov.keys : [];
+        const payments = Array.isArray(ov.payments) ? ov.payments : [];
+        const usage = ov.usage || { today_requests: 0, total_period_requests: 0, total_period_player_requests: 0, series: [] };
+
+        headerAuthBtn.textContent = user.display_name || "Кабинет";
+        cabGuest.style.display = "none";
+        cabAuth.style.display = "block";
+
+        const dbWarn = document.getElementById("dbWarnBox");
+        if (!ov.db_configured) {
+          dbWarn.textContent = "База данных Supabase ещё не подключена. Задайте переменные и выполните supabase_schema.sql.";
+          dbWarn.style.display = "block";
+        } else {
+          dbWarn.style.display = "none";
+        }
+
+        // Plan stats
+        const statPlan = document.getElementById("statPlan");
+        const statPlanSub = document.getElementById("statPlanSub");
+        const upgradeBtn = document.getElementById("upgradeProBtn");
+        const subDesc = document.getElementById("subActionDesc");
+        if (sub.is_pro) {
+          statPlan.innerHTML = 'Pro <span class="tag tag-pro">Активен</span>';
+          statPlanSub.textContent = "До " + fmtDate(sub.expires_at) + " (" + sub.days_left + " дн.)";
+          upgradeBtn.textContent = "Продлить Pro (+30 дн. · $" + proPrice + ")";
+          subDesc.textContent = "У вас открыт доступ к защищённому embed-плееру и повышенным лимитам (300 req/мин, 100 000/сутки).";
+        } else {
+          statPlan.innerHTML = 'Free <span class="tag">Базовый</span>';
+          statPlanSub.textContent = sub.status === "expired" ? "Pro истёк " + fmtDate(sub.expires_at) : "Без доступа к плееру";
+          upgradeBtn.textContent = "Оплатить Pro ($" + proPrice + ")";
+          subDesc.textContent = "Подключите Pro за $" + proPrice + " / 30 дней через Telegram @send, чтобы открыть доступ к embed-плееру.";
+        }
+        if (!ov.cryptopay_enabled) {
+          upgradeBtn.title = "Оплата @send ожидает настройки CRYPTO_PAY_TOKEN";
+        }
+
+        document.getElementById("accountTitle").textContent = (user.display_name || "Аккаунт") + (user.email ? " · " + user.email : "") + (user.telegram_username ? " · @" + user.telegram_username : "");
+
+        // Quota meter
+        const dayLimit = Number((sub.limits && sub.limits.req_per_day) || 2500);
+        const todayReq = Number(usage.today_requests || 0);
+        document.getElementById("statToday").textContent = todayReq.toLocaleString("ru-RU");
+        document.getElementById("statTodaySub").textContent = "из " + dayLimit.toLocaleString("ru-RU");
+        const pct = Math.min(100, dayLimit > 0 ? Math.round((todayReq / dayLimit) * 100) : 0);
+        document.getElementById("statMeter").style.width = pct + "%";
+
+        document.getElementById("statPeriod").textContent = Number(usage.total_period_requests || 0).toLocaleString("ru-RU");
+        document.getElementById("statPeriodSub").textContent = "Плеер: " + Number(usage.total_period_player_requests || 0).toLocaleString("ru-RU") + " запросов";
+
+        // Keys list
+        const maxKeys = Number((sub.limits && sub.limits.max_keys) || 1);
+        const activeKeys = keys.filter(function (k) { return k.is_active; }).length;
+        document.getElementById("keysLimitLabel").textContent = "Активных ключей: " + activeKeys + " / " + maxKeys;
+        const keysContainer = document.getElementById("keysContainer");
+        if (!keys.length) {
+          keysContainer.innerHTML = '<div style="color:var(--muted);font-size:13.5px;padding:12px 0;">У вас пока нет API-ключей. Нажмите «+ Создать ключ», чтобы начать.</div>';
+        } else {
+          const wrap = document.createElement("div");
+          wrap.className = "table-wrap";
+          const tbl = document.createElement("table");
+          tbl.innerHTML = "<thead><tr><th>Название</th><th>Префикс</th><th>Домены</th><th>Последний запрос</th><th></th></tr></thead>";
+          const tbody = document.createElement("tbody");
+          keys.forEach(function (k) {
+            const tr = document.createElement("tr");
+            const tdName = document.createElement("td");
+            tdName.textContent = k.name || "Без названия";
+            const tdPref = document.createElement("td");
+            tdPref.className = "mono";
+            tdPref.textContent = k.key_prefix || "—";
+            const tdDom = document.createElement("td");
+            const doms = Array.isArray(k.allowed_domains) ? k.allowed_domains : [];
+            tdDom.style.color = doms.length ? "var(--text)" : "var(--dim)";
+            tdDom.style.fontSize = "12.5px";
+            tdDom.textContent = doms.length ? doms.join(", ") : "Все домены";
+            const tdLast = document.createElement("td");
+            tdLast.style.color = "var(--muted)";
+            tdLast.style.fontSize = "12.5px";
+            tdLast.textContent = k.last_used_at ? fmtDate(k.last_used_at) : "Не использовался";
+            const tdAct = document.createElement("td");
+            tdAct.style.textAlign = "right";
+            tdAct.style.whiteSpace = "nowrap";
+
+            const editBtn = document.createElement("button");
+            editBtn.className = "btn btn-sm";
+            editBtn.type = "button";
+            editBtn.textContent = "Домены";
+            editBtn.style.marginRight = "6px";
+            editBtn.addEventListener("click", function () {
+              state.editingKeyId = k.id;
+              document.getElementById("keyModalTitle").textContent = "Настройки ключа";
+              document.getElementById("keySaveBtn").textContent = "Сохранить изменения";
+              document.getElementById("keyNameInput").value = k.name || "";
+              document.getElementById("keyDomainsInput").value = doms.join("\n");
+              document.getElementById("keyModalErr").style.display = "none";
+              openModal("keyModal");
+            });
+
+            const delBtn = document.createElement("button");
+            delBtn.className = "btn btn-danger btn-sm";
+            delBtn.type = "button";
+            delBtn.textContent = "Удалить";
+            delBtn.addEventListener("click", async function () {
+              if (!confirm("Отозвать и удалить ключ «" + (k.name || "") + "»?")) return;
+              const res = await apiFetch("/api/developer/keys/" + encodeURIComponent(k.id), { method: "DELETE" });
+              if (!res.ok) {
+                showToast((res.data && res.data.error) || "Ошибка удаления");
+                return;
+              }
+              showToast("Ключ удалён");
+              loadOverview();
+            });
+
+            tdAct.appendChild(editBtn);
+            tdAct.appendChild(delBtn);
+            tr.appendChild(tdName);
+            tr.appendChild(tdPref);
+            tr.appendChild(tdDom);
+            tr.appendChild(tdLast);
+            tr.appendChild(tdAct);
+            tbody.appendChild(tr);
+          });
+          tbl.appendChild(tbody);
+          wrap.appendChild(tbl);
+          keysContainer.innerHTML = "";
+          keysContainer.appendChild(wrap);
+        }
+
+        // Usage chart
+        const chart = document.getElementById("usageChart");
+        chart.innerHTML = "";
+        const series = Array.isArray(usage.series) ? usage.series : [];
+        const maxVal = Math.max(1, ...series.map(function (s) { return Number(s.requests || 0); }));
+        series.forEach(function (pt) {
+          const col = document.createElement("div");
+          col.className = "chart-col";
+          const val = Number(pt.requests || 0);
+          col.title = pt.date + ": " + val + " req (плеер: " + Number(pt.player_requests || 0) + ")";
+          const bar = document.createElement("div");
+          bar.className = "chart-bar";
+          bar.style.height = Math.max(3, Math.round((val / maxVal) * 86)) + "px";
+          const day = document.createElement("div");
+          day.className = "chart-day";
+          day.textContent = String(pt.date || "").slice(8, 10);
+          col.appendChild(bar);
+          col.appendChild(day);
+          chart.appendChild(col);
+        });
+
+        // Payments
+        const payCard = document.getElementById("paymentsCard");
+        const payBox = document.getElementById("paymentsContainer");
+        if (!payments.length) {
+          payCard.style.display = "none";
+        } else {
+          payCard.style.display = "block";
+          const tbl = document.createElement("table");
+          tbl.innerHTML = "<thead><tr><th>Счёт</th><th>Сумма</th><th>Статус</th><th>Дата</th><th></th></tr></thead>";
+          const tbody = document.createElement("tbody");
+          payments.forEach(function (p) {
+            const tr = document.createElement("tr");
+            const sCls = p.status === "paid" ? "tag-ok" : (p.status === "pending" ? "tag-warn" : "tag-err");
+            const sTxt = p.status === "paid" ? "Оплачено" : (p.status === "pending" ? "Ожидание" : "Истёк");
+            tr.innerHTML =
+              '<td class="mono">#' + esc(p.invoice_id) + '</td>' +
+              '<td class="mono">$' + esc(Number(p.amount_usd || 0).toFixed(2)) + '</td>' +
+              '<td><span class="tag ' + sCls + '">' + sTxt + '</span></td>' +
+              '<td style="color:var(--muted);font-size:12.5px;">' + esc(fmtDate(p.paid_at || p.created_at)) + '</td>';
+            const tdAct = document.createElement("td");
+            tdAct.style.textAlign = "right";
+            if (p.status === "pending") {
+              const safePay = safeHttpsUrl(p.pay_url);
+              if (safePay) {
+                const a = document.createElement("a");
+                a.className = "btn btn-sm";
+                a.href = safePay;
+                a.target = "_blank";
+                a.rel = "noopener noreferrer";
+                a.textContent = "Оплатить";
+                a.style.marginRight = "6px";
+                tdAct.appendChild(a);
+              }
+              const chk = document.createElement("button");
+              chk.className = "btn btn-sm";
+              chk.type = "button";
+              chk.textContent = "Проверить";
+              chk.addEventListener("click", function () { checkInvoice(p.invoice_id, true); });
+              tdAct.appendChild(chk);
+            }
+            tr.appendChild(tdAct);
+            tbody.appendChild(tr);
+          });
+          tbl.appendChild(tbody);
+          payBox.innerHTML = "";
+          payBox.appendChild(tbl);
+        }
+      }
+
+      async function loadOverview() {
+        const res = await apiFetch("/api/developer/overview");
+        if (res.ok) {
+          state.overview = res.data;
+          renderOverview();
+        }
+      }
+
+      // Auth modal logic
+      document.querySelectorAll("[data-auth-tab]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          document.querySelectorAll("[data-auth-tab]").forEach(function (b) { b.classList.remove("active"); });
+          btn.classList.add("active");
+          const tab = btn.getAttribute("data-auth-tab");
+          document.getElementById("authPaneTg").style.display = tab === "tg" ? "block" : "none";
+          document.getElementById("authPaneEmail").style.display = tab === "email" ? "block" : "none";
+          document.getElementById("authError").style.display = "none";
+        });
+      });
+
+      function showAuthErr(msg) {
+        const el = document.getElementById("authError");
+        el.textContent = msg;
+        el.style.display = "block";
+      }
+
+      function openAuthOrCabinet() {
+        if (state.overview && state.overview.authenticated) {
+          document.getElementById("cabinet").scrollIntoView({ behavior: "smooth" });
+        } else {
+          document.getElementById("authError").style.display = "none";
+          openModal("authModal");
+        }
+      }
+      document.getElementById("headerAuthBtn").addEventListener("click", openAuthOrCabinet);
+      document.getElementById("cabLoginBtn").addEventListener("click", function () { openModal("authModal"); });
+      document.querySelectorAll('[data-action="go-cabinet"]').forEach(function (b) {
+        b.addEventListener("click", openAuthOrCabinet);
+      });
+
+      document.getElementById("tgVerifyBtn").addEventListener("click", async function () {
+        const code = document.getElementById("tgCodeInput").value.trim();
+        const btn = this;
+        btn.disabled = true;
+        const res = await apiFetch("/api/auth/telegram/verify", {
+          method: "POST",
+          body: { code: code, mode: "login" },
+        });
+        btn.disabled = false;
+        if (!res.ok) {
+          showAuthErr((res.data && res.data.error) || "Не удалось войти по коду");
+          return;
+        }
+        closeModal("authModal");
+        showToast("Вход выполнен");
+        await loadOverview();
+        document.getElementById("cabinet").scrollIntoView({ behavior: "smooth" });
+      });
+
+      document.getElementById("emailSendBtn").addEventListener("click", async function () {
+        const email = document.getElementById("emailInput").value.trim();
+        const btn = this;
+        btn.disabled = true;
+        const res = await apiFetch("/api/auth/email/send", {
+          method: "POST",
+          body: { email: email, mode: "login" },
+        });
+        btn.disabled = false;
+        if (!res.ok) {
+          showAuthErr((res.data && res.data.error) || "Не удалось отправить письмо");
+          return;
+        }
+        document.getElementById("authError").style.display = "none";
+        document.getElementById("emailCodeWrap").style.display = "block";
+        showToast("Код отправлен на " + email);
+      });
+
+      document.getElementById("emailVerifyBtn").addEventListener("click", async function () {
+        const email = document.getElementById("emailInput").value.trim();
+        const code = document.getElementById("emailCodeInput").value.trim();
+        const btn = this;
+        btn.disabled = true;
+        const res = await apiFetch("/api/auth/email/verify", {
+          method: "POST",
+          body: { email: email, code: code, mode: "login" },
+        });
+        btn.disabled = false;
+        if (!res.ok) {
+          showAuthErr((res.data && res.data.error) || "Неверный код");
+          return;
+        }
+        closeModal("authModal");
+        showToast("Вход выполнен");
+        await loadOverview();
+        document.getElementById("cabinet").scrollIntoView({ behavior: "smooth" });
+      });
+
+      document.getElementById("logoutBtn").addEventListener("click", async function () {
+        await apiFetch("/api/auth/logout", { method: "POST" });
+        showToast("Вы вышли из аккаунта");
+        loadOverview();
+      });
+
+      // Key create/update
+      document.getElementById("newKeyBtn").addEventListener("click", function () {
+        state.editingKeyId = null;
+        document.getElementById("keyModalTitle").textContent = "Новый API-ключ";
+        document.getElementById("keySaveBtn").textContent = "Создать ключ";
+        document.getElementById("keyNameInput").value = "";
+        document.getElementById("keyDomainsInput").value = "";
+        document.getElementById("keyModalErr").style.display = "none";
+        openModal("keyModal");
+      });
+
+      document.getElementById("keySaveBtn").addEventListener("click", async function () {
+        const name = document.getElementById("keyNameInput").value.trim();
+        const domains = document.getElementById("keyDomainsInput").value.trim();
+        const errEl = document.getElementById("keyModalErr");
+        const btn = this;
+        btn.disabled = true;
+        errEl.style.display = "none";
+
+        let res;
+        if (state.editingKeyId) {
+          res = await apiFetch("/api/developer/keys/" + encodeURIComponent(state.editingKeyId), {
+            method: "PATCH",
+            body: { name: name || "Default Key", allowed_domains: domains },
+          });
+        } else {
+          res = await apiFetch("/api/developer/keys", {
+            method: "POST",
+            body: { name: name || "Default Key", allowed_domains: domains },
+          });
+        }
+        btn.disabled = false;
+        if (!res.ok) {
+          errEl.textContent = (res.data && res.data.error) || "Не удалось сохранить ключ";
+          errEl.style.display = "block";
+          return;
+        }
+        closeModal("keyModal");
+        if (!state.editingKeyId && res.data && res.data.api_key) {
+          document.getElementById("revealKeyText").textContent = res.data.api_key;
+          openModal("revealModal");
+          state.sandboxKey = res.data.api_key;
+          document.getElementById("pgKeyInput").value = res.data.api_key;
+        } else {
+          showToast("Ключ обновлён");
+        }
+        loadOverview();
+      });
+
+      document.getElementById("revealCopyBtn").addEventListener("click", function () {
+        copyText(document.getElementById("revealKeyText").textContent, "API-ключ скопирован");
+      });
+
+      // Billing (@send Crypto Pay)
+      async function startProCheckout() {
+        if (!state.overview || !state.overview.authenticated) {
+          openModal("authModal");
+          return;
+        }
+        const btn = document.getElementById("upgradeProBtn");
+        btn.disabled = true;
+        const res = await apiFetch("/api/developer/billing/create-invoice", { method: "POST" });
+        btn.disabled = false;
+        if (!res.ok) {
+          showToast((res.data && res.data.error) || "Не удалось создать счёт");
+          return;
+        }
+        const inv = res.data.invoice || {};
+        const safeUrl = safeHttpsUrl(inv.pay_url);
+        if (!safeUrl) {
+          showToast("Некорректная ссылка оплаты");
+          return;
+        }
+        state.pendingInvoiceId = inv.invoice_id;
+        const stEl = document.getElementById("payModalStatus");
+        stEl.className = "alert";
+        stEl.innerHTML = 'Счёт <strong>#' + esc(inv.invoice_id) + '</strong> на сумму <strong>$' + esc(Number(inv.amount_usd || 5).toFixed(2)) + '</strong> (30 дней Pro) готов. Оплатите его в Telegram через <strong>@send</strong>.';
+        const openLink = document.getElementById("payOpenLink");
+        openLink.href = safeUrl;
+        openModal("payModal");
+        if (state.payPollTimer) clearInterval(state.payPollTimer);
+        state.payPollTimer = setInterval(function () {
+          if (state.pendingInvoiceId) checkInvoice(state.pendingInvoiceId, false);
+        }, 6000);
+        loadOverview();
+      }
+
+      async function checkInvoice(invoiceId, notifyPending) {
+        const res = await apiFetch("/api/developer/billing/check/" + encodeURIComponent(invoiceId), { method: "POST" });
+        if (!res.ok) {
+          if (notifyPending) showToast((res.data && res.data.error) || "Ошибка проверки");
+          return;
+        }
+        const st = res.data.status;
+        if (st === "paid") {
+          if (state.payPollTimer) { clearInterval(state.payPollTimer); state.payPollTimer = null; }
+          const stEl = document.getElementById("payModalStatus");
+          if (stEl) {
+            stEl.className = "alert alert-ok";
+            stEl.textContent = "Оплата подтверждена! Тариф Pro активирован на 30 дней.";
+          }
+          showToast("Тариф Pro активирован!");
+          loadOverview();
+        } else if (st === "expired") {
+          if (state.payPollTimer) { clearInterval(state.payPollTimer); state.payPollTimer = null; }
+          if (notifyPending) showToast("Срок действия счёта истёк");
+          loadOverview();
+        } else if (notifyPending) {
+          showToast("Оплата ещё не поступила");
+        }
+      }
+
+      document.getElementById("upgradeProBtn").addEventListener("click", startProCheckout);
+      document.getElementById("pricingProBtn").addEventListener("click", startProCheckout);
+      document.getElementById("payCheckBtn").addEventListener("click", function () {
+        if (state.pendingInvoiceId) checkInvoice(state.pendingInvoiceId, true);
+      });
+
+      // Playground
+      document.getElementById("pgEndpointSel").addEventListener("change", function () {
+        document.getElementById("pgCustomPath").value = this.value;
+      });
+      document.getElementById("pgKeyInput").addEventListener("input", function () {
+        state.sandboxKey = this.value.trim();
+      });
+      document.getElementById("pgSendBtn").addEventListener("click", async function () {
+        const key = (document.getElementById("pgKeyInput").value || state.sandboxKey).trim();
+        let path = document.getElementById("pgCustomPath").value.trim() || "/api/v1/catalog?limit=3";
+        if (!path.startsWith("/api/v1/")) {
+          document.getElementById("pgOutput").textContent = "// Разрешены только пути /api/v1/...";
+          return;
+        }
+        const metaEl = document.getElementById("pgMeta");
+        const outEl = document.getElementById("pgOutput");
+        metaEl.textContent = "Выполняется запрос...";
+        const t0 = performance.now();
+        try {
+          const headers = key ? { Authorization: "Bearer " + key } : {};
+          const resp = await fetch(path, { headers: headers });
+          const ms = Math.round(performance.now() - t0);
+          const text = await resp.text();
+          let formatted = text;
+          try { formatted = JSON.stringify(JSON.parse(text), null, 2); } catch (_) {}
+          const rem = resp.headers.get("X-RateLimit-Daily-Remaining");
+          metaEl.textContent = "HTTP " + resp.status + " · " + ms + " мс" + (rem !== null ? " · Остаток за день: " + rem : "");
+          outEl.textContent = formatted;
+        } catch (err) {
+          metaEl.textContent = "Ошибка сети";
+          outEl.textContent = String(err);
+        }
+      });
+
+      loadOverview();
+    })();
+  </script>
+</body>
+</html>

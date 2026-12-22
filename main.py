@@ -63,6 +63,13 @@ from grabber import (
 from kinopoisk import KinopoiskClient, parse_kp_id
 from omdb import OmdbClient, parse_imdb_id
 from supabase_auth import SESSION_COOKIE_NAME, SESSION_TTL_DAYS, SupabaseAuthManager
+from developer_api import (
+    DeveloperAPIManager,
+    PLAN_CONFIGS,
+    extract_request_origin_host,
+    host_matches_allowed_domains,
+    serialize_public_title,
+)
 from tmdb import TmdbClient, parse_tmdb_id
 
 load_dotenv(override=True)
@@ -154,6 +161,20 @@ auth_manager = SupabaseAuthManager(
     auth_secret=AUTH_CODE_SECRET,
     site_name="Kino+",
 )
+# Developer API & Crypto Pay (@send)
+CRYPTO_PAY_TOKEN = os.getenv("CRYPTO_PAY_TOKEN", "").strip()
+CRYPTO_PAY_TESTNET = os.getenv("CRYPTO_PAY_TESTNET", "false").strip().lower() in ("1", "true", "yes", "on")
+PRO_PRICE_USD = os.getenv("PRO_PRICE_USD", "5.00").strip() or "5.00"
+EMBED_TOKEN_SECRET = os.getenv("EMBED_TOKEN_SECRET", "").strip()
+dev_api = DeveloperAPIManager(
+    auth_manager=auth_manager,
+    crypto_pay_token=CRYPTO_PAY_TOKEN,
+    crypto_pay_testnet=CRYPTO_PAY_TESTNET,
+    pro_price_usd=PRO_PRICE_USD,
+    embed_secret=EMBED_TOKEN_SECRET,
+)
+_DEVELOPER_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "developer.html")
+_DEVELOPER_HTML_CACHE: dict[str, Any] = {"mtime": 0.0, "raw": b"", "gz": b""}
 _tg_avatar_cache: dict[int, tuple[float, bytes | None, str]] = {}
 
 # Basic Validation
@@ -10563,7 +10584,7 @@ async def handle_options(request):
     }
     return web.Response(status=204, headers=headers)
 
-async def handle_stream(request):
+async def handle_stream(request, override_message_id: str | None = None):
     """
     Main Video Streaming Endpoint.
     Handles HTTP Range headers (206 Partial Content) for streaming chunks from Telegram
@@ -10578,7 +10599,7 @@ async def handle_stream(request):
         "Vary": "Range, Origin",
     }
 
-    if REQUIRE_AUTH_TO_WATCH:
+    if REQUIRE_AUTH_TO_WATCH and not override_message_id:
         reg_user, _, _ = await _get_authenticated_user(request)
         if not reg_user:
             return web.Response(
@@ -10588,7 +10609,8 @@ async def handle_stream(request):
             )
 
     try:
-        storage, msg_id, _ = await resolve_stream_target(request.match_info["message_id"], request)
+        raw_target_id = override_message_id if override_message_id is not None else request.match_info["message_id"]
+        storage, msg_id, _ = await resolve_stream_target(raw_target_id, request)
     except LookupError as nf:
         return web.Response(status=404, headers=common_cors, text=str(nf))
     except (ValueError, KeyError):
@@ -11595,6 +11617,8 @@ async def handle_robots_txt(request):
             "Disallow: /api/",
             "Disallow: /stream/",
             "Disallow: /watch/",
+            "Disallow: /embed/",
+            "Disallow: /embed-stream/",
             "Disallow: /app",
             "Disallow: /miniapp",
             "",
@@ -12924,6 +12948,790 @@ async def handle_pwa_public_asset(request):
     return web.Response(body=data, content_type=ctype, headers=headers)
 
 
+# =============================================================================
+# Developer Portal (/developer), Public API (/api/v1/*), Crypto Pay & Embeds
+# =============================================================================
+
+_V1_CORS_HEADERS = {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET, OPTIONS",
+    "Access-Control-Allow-Headers": "Authorization, X-API-Key, Content-Type",
+    "Access-Control-Expose-Headers": "X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Daily-Limit, X-RateLimit-Daily-Remaining, Retry-After",
+    "Access-Control-Max-Age": "600",
+}
+
+
+def _v1_json(payload: dict[str, Any], status: int = 200, extra_headers: dict[str, str] | None = None) -> web.Response:
+    headers = {**_V1_CORS_HEADERS, "Cache-Control": "no-store"}
+    if extra_headers:
+        headers.update(extra_headers)
+    return web.json_response(payload, status=status, headers=headers)
+
+
+def _v1_error(code: str, message: str, status: int, extra_headers: dict[str, str] | None = None) -> web.Response:
+    return _v1_json({"error": {"code": code, "message": message}}, status=status, extra_headers=extra_headers)
+
+
+async def handle_v1_options(request):
+    return web.Response(status=204, headers=_V1_CORS_HEADERS)
+
+
+async def _authenticate_v1(request, *, require_pro: bool = False, is_player: bool = False) -> tuple[dict[str, Any] | None, dict[str, str], web.Response | None]:
+    raw_key = dev_api.extract_api_key(request)
+    if not raw_key:
+        return None, {}, _v1_error(
+            "missing_api_key",
+            "Передайте API-ключ в заголовке Authorization: Bearer ik_live_... или X-API-Key.",
+            401,
+        )
+    ctx = await dev_api.resolve_key_context(raw_key)
+    if not ctx:
+        return None, {}, _v1_error("invalid_api_key", "Неверный или отозванный API-ключ.", 401)
+
+    await dev_api.sync_today_quota_from_db(str(ctx["key_id"]))
+
+    if require_pro and not ctx.get("is_pro"):
+        return None, {}, _v1_error(
+            "pro_required",
+            f"Доступ к плееру доступен только на тарифе Pro (${dev_api.pro_price_usd}/мес).",
+            403,
+        )
+
+    allowed, retry_after, rate_headers, err_code = dev_api.check_and_record_rate_limit(ctx, is_player=is_player)
+    if not allowed:
+        msg = (
+            f"Превышен минутный лимит запросов. Повторите через {retry_after} сек."
+            if err_code == "rate_limit_minute"
+            else "Превышен дневной лимит запросов по вашему тарифу."
+        )
+        return None, rate_headers, _v1_error(err_code, msg, 429, extra_headers=rate_headers)
+
+    return ctx, rate_headers, None
+
+
+def _find_public_title_raw(raw_ident: str) -> dict[str, Any] | None:
+    ident = (raw_ident or "").strip()
+    if not ident or len(ident) > 64:
+        return None
+    kp_cand = parse_kp_id(ident)
+    tmdb_cand = parse_tmdb_id(ident)
+    imdb_cand = parse_imdb_id(ident)
+    matched: list[dict[str, Any]] = []
+    if kp_cand:
+        matched = _build_site_catalog_items(include_unbound=True, kp_id_filter=kp_cand)
+    if not matched and imdb_cand:
+        matched = _build_site_catalog_items(include_unbound=True, imdb_id_filter=imdb_cand)
+    if not matched and tmdb_cand:
+        matched = _build_site_catalog_items(include_unbound=True, tmdb_id_filter=tmdb_cand[1])
+    if not matched and ident.lower().startswith("kp_"):
+        kp_suf = parse_kp_id(ident[3:])
+        if kp_suf:
+            matched = _build_site_catalog_items(include_unbound=True, kp_id_filter=kp_suf)
+    if not matched:
+        matched = _build_site_catalog_items(include_unbound=True, bot_id_filter=ident)
+    if not matched:
+        matched = _build_site_catalog_items(include_unbound=True, stream_id_filter=ident)
+    return matched[0] if matched else None
+
+
+def _sort_public_items(items: list[dict[str, Any]], sort_mode: str) -> list[dict[str, Any]]:
+    mode = (sort_mode or "recent").strip().lower()
+    if mode == "rating":
+        return sorted(
+            items,
+            key=lambda it: (
+                float(it.get("rating_kp") or it.get("rating_imdb") or it.get("rating_tmdb") or 0.0),
+                int(it.get("year") or 0),
+            ),
+            reverse=True,
+        )
+    if mode == "year":
+        return sorted(
+            items,
+            key=lambda it: (
+                int(it.get("year") or 0),
+                float(it.get("rating_kp") or it.get("rating_imdb") or 0.0),
+            ),
+            reverse=True,
+        )
+    if mode == "title":
+        return sorted(items, key=lambda it: str(it.get("title") or "").lower())
+    return sorted(items, key=lambda it: (str(it.get("updated_at") or ""), str(it.get("bot_id") or "")), reverse=True)
+
+
+async def handle_developer_page(request):
+    """Serve the standalone Kino+ Developer Portal (/developer)."""
+    try:
+        st = os.stat(_DEVELOPER_HTML_PATH)
+    except FileNotFoundError:
+        return web.Response(status=404, text="developer.html not found")
+
+    if st.st_mtime != _DEVELOPER_HTML_CACHE["mtime"] or not _DEVELOPER_HTML_CACHE["raw"]:
+        with open(_DEVELOPER_HTML_PATH, "rb") as f:
+            raw_bytes = f.read()
+        _DEVELOPER_HTML_CACHE["mtime"] = st.st_mtime
+        _DEVELOPER_HTML_CACHE["raw"] = raw_bytes
+        _DEVELOPER_HTML_CACHE["gz"] = gzip.compress(raw_bytes, compresslevel=5)
+
+    accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
+    headers = {"Cache-Control": "no-cache, must-revalidate", "X-Content-Type-Options": "nosniff"}
+    if "gzip" in accept_enc and _DEVELOPER_HTML_CACHE["gz"]:
+        headers["Content-Encoding"] = "gzip"
+        return web.Response(status=200, content_type="text/html", charset="utf-8", headers=headers, body=_DEVELOPER_HTML_CACHE["gz"])
+    return web.Response(status=200, content_type="text/html", charset="utf-8", headers=headers, body=_DEVELOPER_HTML_CACHE["raw"])
+
+
+async def handle_dev_overview(request):
+    user, _, _ = await _get_authenticated_user(request)
+    base_url = _request_base_url(request)
+    plans_list = [PLAN_CONFIGS["free"], PLAN_CONFIGS["pro"]]
+    if not user:
+        return _no_store_json({
+            "authenticated": False,
+            "db_configured": dev_api.db_configured,
+            "cryptopay_enabled": dev_api.cryptopay_configured,
+            "cryptopay_testnet": dev_api.crypto_pay_testnet,
+            "resend_enabled": auth_manager.resend_configured,
+            "bot_username": BOT_USERNAME,
+            "base_url": base_url,
+            "plans": plans_list,
+        })
+    uid = str(user.get("id") or "")
+    sub = await dev_api.get_user_subscription(uid)
+    keys = await dev_api.list_user_keys(uid)
+    payments = await dev_api.list_user_payments(uid, limit=12)
+    usage = await dev_api.get_user_usage_series(uid, days=14)
+    return _no_store_json({
+        "authenticated": True,
+        "db_configured": dev_api.db_configured,
+        "cryptopay_enabled": dev_api.cryptopay_configured,
+        "cryptopay_testnet": dev_api.crypto_pay_testnet,
+        "resend_enabled": auth_manager.resend_configured,
+        "bot_username": BOT_USERNAME,
+        "base_url": base_url,
+        "plans": plans_list,
+        "user": auth_manager.serialize_user(user),
+        "subscription": sub,
+        "keys": keys,
+        "payments": payments,
+        "usage": usage,
+    })
+
+
+async def handle_dev_create_key(request):
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    if not user:
+        return _no_store_json({"error": "Сначала войдите в аккаунт"}, 401)
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный JSON"}, 400)
+    status, payload = await dev_api.create_user_key(
+        str(user.get("id") or ""),
+        body.get("name"),
+        body.get("allowed_domains"),
+    )
+    return _no_store_json(payload, status)
+
+
+async def handle_dev_update_key(request):
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    if not user:
+        return _no_store_json({"error": "Сначала войдите в аккаунт"}, 401)
+    body = await _read_json_dict(request)
+    if body is None:
+        return _no_store_json({"error": "Некорректный JSON"}, 400)
+    key_id = str(request.match_info.get("id") or "").strip()
+    domains_arg = body["allowed_domains"] if "allowed_domains" in body else ...
+    status, payload = await dev_api.update_user_key(
+        str(user.get("id") or ""),
+        key_id,
+        name_raw=body.get("name") if "name" in body else None,
+        domains_raw=domains_arg,
+    )
+    return _no_store_json(payload, status)
+
+
+async def handle_dev_delete_key(request):
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    if not user:
+        return _no_store_json({"error": "Сначала войдите в аккаунт"}, 401)
+    key_id = str(request.match_info.get("id") or "").strip()
+    status, payload = await dev_api.delete_user_key(str(user.get("id") or ""), key_id)
+    return _no_store_json(payload, status)
+
+
+async def handle_dev_create_invoice(request):
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    if not user:
+        return _no_store_json({"error": "Сначала войдите в аккаунт"}, 401)
+    base_url = _request_base_url(request)
+    return_url = f"{base_url}/developer#cabinet" if base_url.startswith("https://") else ""
+    status, payload = await dev_api.create_pro_invoice(str(user.get("id") or ""), return_url=return_url)
+    return _no_store_json(payload, status)
+
+
+async def handle_dev_check_invoice(request):
+    user, _, used_cookie = await _get_authenticated_user(request)
+    if not _passes_csrf_check(request, used_cookie):
+        return _no_store_json({"error": "Запрос отклонён"}, 403)
+    if not user:
+        return _no_store_json({"error": "Сначала войдите в аккаунт"}, 401)
+    invoice_id = str(request.match_info.get("invoice_id") or "").strip()
+    status, payload = await dev_api.refresh_invoice_status(str(user.get("id") or ""), invoice_id)
+    return _no_store_json(payload, status)
+
+
+async def handle_cryptopay_webhook(request):
+    raw_body = await request.read()
+    sig = str(request.headers.get("crypto-pay-api-signature") or "").strip()
+    status, payload = await dev_api.process_cryptopay_webhook(raw_body, sig)
+    return web.json_response(payload, status=status, headers={"Cache-Control": "no-store"})
+
+
+async def handle_v1_catalog(request):
+    ctx, rate_headers, err_resp = await _authenticate_v1(request)
+    if err_resp is not None or ctx is None:
+        return err_resp
+
+    q = request.query
+    try:
+        page = max(1, int((q.get("page") or "1").strip()))
+    except ValueError:
+        return _v1_error("invalid_param", "Параметр page должен быть числом.", 400, rate_headers)
+    try:
+        limit = max(1, min(100, int((q.get("limit") or "24").strip())))
+    except ValueError:
+        return _v1_error("invalid_param", "Параметр limit должен быть числом от 1 до 100.", 400, rate_headers)
+
+    type_filter = (q.get("type") or "").strip().lower()
+    genre_filter = (q.get("genre") or "").strip().lower()
+    sort_mode = (q.get("sort") or "recent").strip().lower()
+    year_filter = None
+    if (q.get("year") or "").strip():
+        try:
+            year_filter = int(q.get("year").strip())
+        except ValueError:
+            return _v1_error("invalid_param", "Параметр year должен быть числом.", 400, rate_headers)
+    min_rating = None
+    if (q.get("min_rating") or "").strip():
+        try:
+            min_rating = float(q.get("min_rating").strip())
+        except ValueError:
+            return _v1_error("invalid_param", "Параметр min_rating должен быть числом.", 400, rate_headers)
+
+    all_items = _get_cached_site_items()
+    filtered: list[dict[str, Any]] = []
+    for it in all_items:
+        if type_filter and str(it.get("type") or "").strip().lower() != type_filter:
+            continue
+        if year_filter is not None and it.get("year") != year_filter:
+            continue
+        if genre_filter:
+            g_list = [str(g or "").strip().lower() for g in (it.get("genres") or [])]
+            if genre_filter not in g_list:
+                continue
+        if min_rating is not None:
+            r_val = float(it.get("rating_kp") or it.get("rating_imdb") or it.get("rating_tmdb") or 0.0)
+            if r_val < min_rating:
+                continue
+        filtered.append(it)
+
+    sorted_items = _sort_public_items(filtered, sort_mode)
+    total = len(sorted_items)
+    offset = (page - 1) * limit
+    base_url = _request_base_url(request)
+    is_pro = bool(ctx.get("is_pro"))
+    serialized = [
+        serialize_public_title(it, include_player_hint=is_pro, base_url=base_url)
+        for it in sorted_items[offset : offset + limit]
+    ]
+    return _v1_json(
+        {
+            "items": serialized,
+            "pagination": {
+                "page": page,
+                "limit": limit,
+                "total": total,
+                "pages": max(1, (total + limit - 1) // limit),
+                "has_more": (offset + limit) < total,
+            },
+            "plan": ctx["plan"],
+        },
+        extra_headers=rate_headers,
+    )
+
+
+async def handle_v1_search(request):
+    ctx, rate_headers, err_resp = await _authenticate_v1(request)
+    if err_resp is not None or ctx is None:
+        return err_resp
+
+    raw_q = str(request.query.get("q") or "").strip()
+    if not raw_q:
+        return _v1_error("missing_query", "Передайте поисковый запрос в параметре ?q=...", 400, rate_headers)
+    if len(raw_q) > 120:
+        raw_q = raw_q[:120]
+
+    try:
+        limit = max(1, min(50, int((request.query.get("limit") or "20").strip())))
+    except ValueError:
+        return _v1_error("invalid_param", "Параметр limit должен быть числом от 1 до 50.", 400, rate_headers)
+
+    q_low = raw_q.lower()
+    kp_q = parse_kp_id(raw_q)
+    imdb_q = parse_imdb_id(raw_q)
+    tmdb_q = parse_tmdb_id(raw_q)
+    all_items = _get_cached_site_items()
+    matches: list[tuple[int, dict[str, Any]]] = []
+    for it in all_items:
+        score = 0
+        title_l = str(it.get("title") or "").lower()
+        orig_l = str(it.get("original_title") or "").lower()
+        if kp_q and it.get("kp_id") == kp_q:
+            score = 100
+        elif imdb_q and str(it.get("imdb_id") or "").lower() == imdb_q.lower():
+            score = 100
+        elif tmdb_q and it.get("tmdb_id") == tmdb_q[1]:
+            score = 95
+        elif str(it.get("bot_id") or "").lower() == q_low:
+            score = 95
+        elif title_l == q_low or orig_l == q_low:
+            score = 90
+        elif title_l.startswith(q_low) or orig_l.startswith(q_low):
+            score = 70
+        elif q_low in title_l or q_low in orig_l:
+            score = 50
+        elif any(q_low in str(g or "").lower() for g in (it.get("genres") or [])):
+            score = 20
+        if score > 0:
+            matches.append((score, it))
+
+    matches.sort(key=lambda pair: (pair[0], float(pair[1].get("rating_kp") or pair[1].get("rating_imdb") or 0.0)), reverse=True)
+    base_url = _request_base_url(request)
+    is_pro = bool(ctx.get("is_pro"))
+    serialized = [
+        serialize_public_title(it, include_player_hint=is_pro, base_url=base_url)
+        for _, it in matches[:limit]
+    ]
+    return _v1_json({"query": raw_q, "total": len(matches), "items": serialized, "plan": ctx["plan"]}, extra_headers=rate_headers)
+
+
+async def handle_v1_genres(request):
+    ctx, rate_headers, err_resp = await _authenticate_v1(request)
+    if err_resp is not None or ctx is None:
+        return err_resp
+
+    counts: dict[str, int] = {}
+    type_counts: dict[str, int] = {}
+    for it in _get_cached_site_items():
+        t_name = str(it.get("type") or "").strip()
+        if t_name:
+            type_counts[t_name] = type_counts.get(t_name, 0) + 1
+        for g in it.get("genres") or []:
+            g_name = str(g or "").strip()
+            if g_name:
+                counts[g_name] = counts.get(g_name, 0) + 1
+
+    genres = [{"name": name, "count": cnt} for name, cnt in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))]
+    types = [{"name": name, "count": cnt} for name, cnt in sorted(type_counts.items(), key=lambda kv: (-kv[1], kv[0].lower()))]
+    return _v1_json({"genres": genres, "types": types}, extra_headers=rate_headers)
+
+
+async def handle_v1_title(request):
+    ctx, rate_headers, err_resp = await _authenticate_v1(request)
+    if err_resp is not None or ctx is None:
+        return err_resp
+
+    raw_id = str(request.match_info.get("id") or "").strip()
+    raw_item = _find_public_title_raw(raw_id)
+    if not raw_item:
+        return _v1_error("not_found", "Фильм или сериал не найден.", 404, rate_headers)
+
+    base_url = _request_base_url(request)
+    return _v1_json(
+        {
+            "item": serialize_public_title(raw_item, include_player_hint=bool(ctx.get("is_pro")), base_url=base_url),
+            "plan": ctx["plan"],
+        },
+        extra_headers=rate_headers,
+    )
+
+
+async def handle_v1_title_player(request):
+    ctx, rate_headers, err_resp = await _authenticate_v1(request, require_pro=True, is_player=True)
+    if err_resp is not None or ctx is None:
+        return err_resp
+
+    origin_host = extract_request_origin_host(request)
+    allowed_domains = list(ctx.get("allowed_domains") or [])
+    if origin_host and allowed_domains and not host_matches_allowed_domains(origin_host, allowed_domains, own_host=request.host):
+        return _v1_error("domain_not_allowed", "Запрос с этого домена не разрешён для данного API-ключа.", 403, rate_headers)
+
+    raw_id = str(request.match_info.get("id") or "").strip()
+    raw_item = _find_public_title_raw(raw_id)
+    if not raw_item:
+        return _v1_error("not_found", "Фильм или сериал не найден.", 404, rate_headers)
+
+    bot_id = str(raw_item.get("bot_id") or "")
+    key_id = str(ctx["key_id"])
+    embed_tok, exp_ts = dev_api.create_embed_token(title_id=bot_id, key_id=key_id)
+    base_url = _request_base_url(request)
+    embed_url = f"{base_url}/embed/{embed_tok}"
+
+    # Build per-episode signed stream entries (never exposing raw /stream/ or /watch/ URLs)
+    seasons_payload: list[dict[str, Any]] = []
+    for s_obj in raw_item.get("seasons") or []:
+        s_num = int(s_obj.get("season") or 1)
+        eps_payload: list[dict[str, Any]] = []
+        for ep in s_obj.get("episodes") or []:
+            ep_num = int(ep.get("number") or 1)
+            raw_tracks = ep.get("audio_tracks") or []
+            tracks_payload = []
+            if raw_tracks:
+                for tr in raw_tracks:
+                    sid = str(tr.get("stream_id") or "")
+                    if not sid:
+                        continue
+                    e_tok, _ = dev_api.create_embed_token(title_id=bot_id, key_id=key_id, stream_id=sid)
+                    tracks_payload.append({
+                        "lang": str(tr.get("lang") or "ru"),
+                        "label": str(tr.get("label") or ("English" if tr.get("lang") == "en" else "Русский")),
+                        "voice": tr.get("voice") or None,
+                        "embed_url": f"{base_url}/embed/{e_tok}",
+                    })
+            else:
+                sid = str(ep.get("stream_id") or "")
+                if sid:
+                    e_tok, _ = dev_api.create_embed_token(title_id=bot_id, key_id=key_id, stream_id=sid)
+                    lang = str(ep.get("lang") or "ru")
+                    tracks_payload.append({
+                        "lang": lang,
+                        "label": "English" if lang == "en" else "Русский",
+                        "voice": None,
+                        "embed_url": f"{base_url}/embed/{e_tok}",
+                    })
+            eps_payload.append({
+                "number": ep_num,
+                "title": ep.get("title") or None,
+                "embed_url": tracks_payload[0]["embed_url"] if tracks_payload else embed_url,
+                "audio_tracks": tracks_payload,
+            })
+        seasons_payload.append({"season": s_num, "episodes": eps_payload})
+
+    iframe_html = (
+        f'<iframe src="{html.escape(embed_url, quote=True)}" '
+        f'width="100%" height="480" frameborder="0" allowfullscreen '
+        f'allow="autoplay; fullscreen; picture-in-picture" referrerpolicy="strict-origin-when-cross-origin"></iframe>'
+    )
+    return _v1_json(
+        {
+            "id": bot_id,
+            "title": raw_item.get("title"),
+            "embed_url": embed_url,
+            "iframe": iframe_html,
+            "expires_at": datetime.fromtimestamp(exp_ts, tz=timezone.utc).isoformat(),
+            "seasons": seasons_payload,
+        },
+        extra_headers=rate_headers,
+    )
+
+
+async def handle_v1_usage(request):
+    ctx, rate_headers, err_resp = await _authenticate_v1(request)
+    if err_resp is not None or ctx is None:
+        return err_resp
+
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    day_counts = dev_api._daily_counts.get((str(ctx["key_id"]), today_str)) or [0, 0]
+    limits = ctx["limits"]
+    return _v1_json(
+        {
+            "key_name": ctx.get("name"),
+            "key_prefix": ctx.get("key_prefix"),
+            "plan": ctx["plan"],
+            "is_pro": bool(ctx.get("is_pro")),
+            "expires_at": ctx.get("expires_at"),
+            "allowed_domains": ctx.get("allowed_domains") or [],
+            "limits": {
+                "req_per_min": int(limits["req_per_min"]),
+                "req_per_day": int(limits["req_per_day"]),
+                "player_access": bool(limits["has_player"]),
+            },
+            "today": {
+                "date": today_str,
+                "requests": int(day_counts[0]),
+                "player_requests": int(day_counts[1]),
+                "remaining": max(0, int(limits["req_per_day"]) - int(day_counts[0])),
+            },
+        },
+        extra_headers=rate_headers,
+    )
+
+
+def _embed_error_html(title: str, message: str, status: int = 403) -> web.Response:
+    page = (
+        "<!doctype html><html lang='ru'><head><meta charset='utf-8'/>"
+        "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
+        f"<title>{html.escape(title)}</title>"
+        "<style>html,body{margin:0;height:100%;background:#07070a;color:#f4f4f5;"
+        "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;"
+        "display:grid;place-items:center;text-align:center;padding:24px;box-sizing:border-box}"
+        ".box{max-width:360px}.t{font-size:18px;font-weight:700;margin:0 0 8px}"
+        ".m{font-size:13px;color:#9ea4b3;margin:0;line-height:1.5}</style></head>"
+        f"<body><div class='box'><p class='t'>{html.escape(title)}</p><p class='m'>{html.escape(message)}</p></div></body></html>"
+    )
+    return web.Response(status=status, content_type="text/html", charset="utf-8", text=page, headers={"Cache-Control": "no-store"})
+
+
+async def handle_embed_player(request):
+    """Short-lived signed iframe player exclusively for active Pro API keys."""
+    token = str(request.match_info.get("token") or "").strip()
+    payload = dev_api.verify_embed_token(token)
+    if not payload:
+        return _embed_error_html("Ссылка плеера истекла", "Запросите новую embed-ссылку через API.", 403)
+
+    key_id = str(payload.get("kid") or "")
+    title_id = str(payload.get("tid") or "")
+    forced_sid = str(payload.get("sid") or "")
+
+    ctx = await dev_api.get_key_context_by_id(key_id)
+    if not ctx or not ctx.get("is_active") or not ctx.get("is_pro"):
+        return _embed_error_html("Доступ приостановлен", "API-ключ отозван или срок тарифа Pro истёк.", 403)
+
+    allowed_domains = list(ctx.get("allowed_domains") or [])
+    if allowed_domains:
+        origin_host = extract_request_origin_host(request)
+        if not host_matches_allowed_domains(origin_host, allowed_domains, own_host=request.host):
+            return _embed_error_html("Домен не разрешён", "Этот домен не указан в списке разрешённых для API-ключа.", 403)
+
+    raw_item = _find_public_title_raw(title_id)
+    if not raw_item:
+        return _embed_error_html("Видео не найдено", "Тайтл был удалён или временно недоступен.", 404)
+
+    seasons_js: list[dict[str, Any]] = []
+    initial_stream_url = ""
+    initial_s = 0
+    initial_e = 0
+    initial_t = 0
+    for s_idx, s_obj in enumerate(raw_item.get("seasons") or []):
+        eps_js = []
+        for e_idx, ep in enumerate(s_obj.get("episodes") or []):
+            raw_tracks = ep.get("audio_tracks") or []
+            tracks_js = []
+            if raw_tracks:
+                for t_idx, tr in enumerate(raw_tracks):
+                    sid = str(tr.get("stream_id") or "")
+                    if not sid:
+                        continue
+                    s_tok, _ = dev_api.create_embed_stream_token(stream_id=sid, key_id=key_id)
+                    s_url = f"/embed-stream/{s_tok}"
+                    tracks_js.append({
+                        "label": str(tr.get("label") or ("English" if tr.get("lang") == "en" else "Русский")),
+                        "lang": str(tr.get("lang") or "ru"),
+                        "url": s_url,
+                    })
+                    if (not initial_stream_url and not forced_sid) or (forced_sid and sid == forced_sid):
+                        initial_stream_url = s_url
+                        initial_s, initial_e, initial_t = s_idx, e_idx, t_idx
+            else:
+                sid = str(ep.get("stream_id") or "")
+                if sid:
+                    s_tok, _ = dev_api.create_embed_stream_token(stream_id=sid, key_id=key_id)
+                    s_url = f"/embed-stream/{s_tok}"
+                    lang = str(ep.get("lang") or "ru")
+                    tracks_js.append({
+                        "label": "English" if lang == "en" else "Русский",
+                        "lang": lang,
+                        "url": s_url,
+                    })
+                    if (not initial_stream_url and not forced_sid) or (forced_sid and sid == forced_sid):
+                        initial_stream_url = s_url
+                        initial_s, initial_e, initial_t = s_idx, e_idx, 0
+            eps_js.append({"number": int(ep.get("number") or 1), "tracks": tracks_js})
+        seasons_js.append({"season": int(s_obj.get("season") or 1), "episodes": eps_js})
+
+    if not initial_stream_url:
+        return _embed_error_html("Поток недоступен", "Для этого тайтла пока нет готовых видеопотоков.", 404)
+
+    title_txt = str(raw_item.get("title") or "Kino+ Player")
+    poster_url = str(raw_item.get("backdrop") or raw_item.get("poster") or "")
+    if not poster_url.startswith("https://"):
+        poster_url = ""
+    embed_data_json = json.dumps(
+        {
+            "title": title_txt,
+            "seasons": seasons_js,
+            "initial": {"s": initial_s, "e": initial_e, "t": initial_t, "url": initial_stream_url},
+        },
+        ensure_ascii=False,
+    ).replace("</", "<\\/")
+
+    headers = {"Cache-Control": "no-store", "Referrer-Policy": "strict-origin-when-cross-origin"}
+    if allowed_domains:
+        ancestors = ["'self'"]
+        for d in allowed_domains:
+            clean_d = str(d or "").strip().lower()
+            if clean_d and re.match(r"^(?:\*\.)?[a-z0-9.\-]+$", clean_d):
+                ancestors.append(f"https://{clean_d}")
+        headers["Content-Security-Policy"] = "frame-ancestors " + " ".join(ancestors)
+
+    page_html = f"""<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <title>{html.escape(title_txt)}</title>
+  <style>
+    *{{box-sizing:border-box}}
+    html,body{{margin:0;padding:0;width:100%;height:100%;background:#000;color:#fff;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif}}
+    .wrap{{position:relative;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:#000}}
+    video{{width:100%;height:100%;object-fit:contain;background:#000}}
+    .bar{{position:absolute;top:0;left:0;right:0;display:flex;align-items:center;gap:8px;padding:10px 12px;background:linear-gradient(180deg,rgba(0,0,0,.78),rgba(0,0,0,0));opacity:1;transition:opacity .25s;z-index:5;flex-wrap:wrap}}
+    .wrap.idle .bar{{opacity:0;pointer-events:none}}
+    .title{{font-size:13px;font-weight:700;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw;text-shadow:0 1px 4px rgba(0,0,0,.7)}}
+    select{{background:rgba(18,18,22,.82);color:#fff;border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:5px 8px;font-size:12px;font-weight:600;outline:none;cursor:pointer;backdrop-filter:blur(8px)}}
+    select option{{background:#141418;color:#fff}}
+  </style>
+</head>
+<body>
+  <div class="wrap" id="wrap">
+    <div class="bar" id="bar">
+      <div class="title" id="titleEl">{html.escape(title_txt)}</div>
+      <select id="seasonSel" style="display:none" aria-label="Сезон"></select>
+      <select id="epSel" style="display:none" aria-label="Серия"></select>
+      <select id="trackSel" style="display:none" aria-label="Озвучка"></select>
+    </div>
+    <video id="vid" controls playsinline preload="metadata"{f' poster="{html.escape(poster_url, quote=True)}"' if poster_url else ''}></video>
+  </div>
+  <script>
+    (function(){{
+      var data = {embed_data_json};
+      var wrap = document.getElementById("wrap");
+      var vid = document.getElementById("vid");
+      var sSel = document.getElementById("seasonSel");
+      var eSel = document.getElementById("epSel");
+      var tSel = document.getElementById("trackSel");
+      var curS = data.initial.s, curE = data.initial.e, curT = data.initial.t;
+      var idleTimer = null;
+
+      function wake(){{
+        wrap.classList.remove("idle");
+        clearTimeout(idleTimer);
+        if (!vid.paused) idleTimer = setTimeout(function(){{ wrap.classList.add("idle"); }}, 3000);
+      }}
+      ["mousemove","touchstart","click","keydown"].forEach(function(ev){{ wrap.addEventListener(ev, wake, {{passive:true}}); }});
+      vid.addEventListener("play", wake);
+      vid.addEventListener("pause", function(){{ clearTimeout(idleTimer); wrap.classList.remove("idle"); }});
+
+      function setSrc(url, keepTime){{
+        var resume = keepTime ? vid.currentTime : 0;
+        var wasPlaying = !vid.paused;
+        vid.src = url;
+        vid.load();
+        if (resume > 1) {{
+          var onReady = function(){{ try{{ vid.currentTime = resume; }}catch(e){{}} }};
+          vid.addEventListener("loadedmetadata", onReady, {{once:true}});
+          vid.addEventListener("canplay", onReady, {{once:true}});
+        }}
+        if (wasPlaying || keepTime) {{ vid.play().catch(function(){{}}); }}
+      }}
+
+      function renderSelectors(){{
+        var seasons = data.seasons || [];
+        sSel.innerHTML = "";
+        if (seasons.length > 1) {{
+          seasons.forEach(function(s, i){{
+            var o = document.createElement("option");
+            o.value = String(i); o.textContent = "Сезон " + s.season;
+            if (i === curS) o.selected = true;
+            sSel.appendChild(o);
+          }});
+          sSel.style.display = "inline-block";
+        }} else {{ sSel.style.display = "none"; }}
+
+        var eps = (seasons[curS] && seasons[curS].episodes) || [];
+        eSel.innerHTML = "";
+        if (eps.length > 1) {{
+          eps.forEach(function(ep, i){{
+            var o = document.createElement("option");
+            o.value = String(i); o.textContent = "Серия " + ep.number;
+            if (i === curE) o.selected = true;
+            eSel.appendChild(o);
+          }});
+          eSel.style.display = "inline-block";
+        }} else {{ eSel.style.display = "none"; }}
+
+        var trks = (eps[curE] && eps[curE].tracks) || [];
+        tSel.innerHTML = "";
+        if (trks.length > 1) {{
+          trks.forEach(function(tr, i){{
+            var o = document.createElement("option");
+            o.value = String(i); o.textContent = tr.label;
+            if (i === curT) o.selected = true;
+            tSel.appendChild(o);
+          }});
+          tSel.style.display = "inline-block";
+        }} else {{ tSel.style.display = "none"; }}
+      }}
+
+      sSel.addEventListener("change", function(){{
+        curS = parseInt(sSel.value, 10) || 0; curE = 0; curT = 0;
+        var tr = data.seasons[curS].episodes[0].tracks[0];
+        renderSelectors(); if (tr) setSrc(tr.url, false);
+      }});
+      eSel.addEventListener("change", function(){{
+        curE = parseInt(eSel.value, 10) || 0; curT = 0;
+        var tr = data.seasons[curS].episodes[curE].tracks[0];
+        renderSelectors(); if (tr) setSrc(tr.url, false);
+      }});
+      tSel.addEventListener("change", function(){{
+        curT = parseInt(tSel.value, 10) || 0;
+        var tr = data.seasons[curS].episodes[curE].tracks[curT];
+        if (tr) setSrc(tr.url, true);
+      }});
+
+      renderSelectors();
+      setSrc(data.initial.url, false);
+    }})();
+  </script>
+</body>
+</html>"""
+    return web.Response(status=200, content_type="text/html", charset="utf-8", text=page_html, headers=headers)
+
+
+async def handle_embed_stream(request):
+    """Stream proxy for signed Pro embed tokens (never reveals permanent /stream/{id})."""
+    token = str(request.match_info.get("token") or "").strip()
+    payload = dev_api.verify_embed_stream_token(token)
+    if not payload:
+        return web.Response(status=403, text="Embed stream token expired", headers={"Cache-Control": "no-store"})
+
+    key_id = str(payload.get("kid") or "")
+    stream_id = str(payload.get("sid") or "")
+    if not stream_id:
+        return web.Response(status=404, text="Invalid stream token", headers={"Cache-Control": "no-store"})
+
+    ctx = await dev_api.get_key_context_by_id(key_id)
+    if not ctx or not ctx.get("is_active") or not ctx.get("is_pro"):
+        return web.Response(status=403, text="Subscription expired or API key revoked", headers={"Cache-Control": "no-store"})
+
+    allowed_domains = list(ctx.get("allowed_domains") or [])
+    if allowed_domains:
+        origin_host = extract_request_origin_host(request)
+        if not host_matches_allowed_domains(origin_host, allowed_domains, own_host=request.host):
+            return web.Response(status=403, text="Origin domain not allowed", headers={"Cache-Control": "no-store"})
+
+    return await handle_stream(request, override_message_id=stream_id)
+
+
 def create_app():
     """Create aiohttp application with routes."""
     app = web.Application(middlewares=[_http_error_safety_middleware])
@@ -12933,9 +13741,13 @@ def create_app():
     app.router.add_get("/sitemap.xml", handle_sitemap_xml)
     app.router.add_get("/app", handle_miniapp)
     app.router.add_get("/miniapp", handle_miniapp)
+    app.router.add_get("/developer", handle_developer_page)
+    app.router.add_get("/developer/", handle_developer_page)
     app.router.add_get("/film/{id}", handle_miniapp)
     app.router.add_get(r"/film/{id}/season-{season:\d+}", handle_miniapp)
     app.router.add_get("/watch/{message_id}", handle_watch)
+    app.router.add_get("/embed/{token}", handle_embed_player)
+    app.router.add_get("/embed-stream/{token}", handle_embed_stream)
     app.router.add_get("/assets/qr_frame.png", handle_qr_frame_asset)
     app.router.add_get("/assets/poster_wall.jpg", handle_poster_wall_asset)
     for _pwa_route in _PWA_PUBLIC_FILES:
@@ -12944,6 +13756,24 @@ def create_app():
     app.router.add_get("/api/title/{id}", handle_api_title)
     app.router.add_get("/api/miniapp/catalog", handle_miniapp_catalog)
     app.router.add_get("/api/miniapp/tmdb", handle_miniapp_tmdb)
+
+    # Developer Portal Management API & Crypto Pay (@send) Webhook
+    app.router.add_get("/api/developer/overview", handle_dev_overview)
+    app.router.add_post("/api/developer/keys", handle_dev_create_key)
+    app.router.add_patch("/api/developer/keys/{id}", handle_dev_update_key)
+    app.router.add_delete("/api/developer/keys/{id}", handle_dev_delete_key)
+    app.router.add_post("/api/developer/billing/create-invoice", handle_dev_create_invoice)
+    app.router.add_post("/api/developer/billing/check/{invoice_id}", handle_dev_check_invoice)
+    app.router.add_post("/api/payments/cryptopay/webhook", handle_cryptopay_webhook)
+
+    # Public Developer API v1
+    app.router.add_options("/api/v1/{tail:.*}", handle_v1_options)
+    app.router.add_get("/api/v1/catalog", handle_v1_catalog)
+    app.router.add_get("/api/v1/search", handle_v1_search)
+    app.router.add_get("/api/v1/genres", handle_v1_genres)
+    app.router.add_get("/api/v1/titles/{id}", handle_v1_title)
+    app.router.add_get("/api/v1/titles/{id}/player", handle_v1_title_player)
+    app.router.add_get("/api/v1/me/usage", handle_v1_usage)
 
     # Cloudflare Turnstile verification + Profile & Auth API + Support & Video Reports
     app.router.add_post("/api/verify/turnstile", handle_verify_turnstile)
@@ -13080,6 +13910,15 @@ async def main():
         else:
             logger.error(f"Supabase Auth check failed (key_kind={key_kind}): {sb_msg}")
 
+    async def _dev_usage_flush_loop():
+        while True:
+            await asyncio.sleep(30)
+            try:
+                await dev_api.flush_usage()
+            except Exception as fe:
+                logger.debug(f"dev_api flush loop error: {fe}")
+
+    usage_flush_task = asyncio.create_task(_dev_usage_flush_loop())
     bootstrap_task = asyncio.create_task(_bootstrap_telegram_clients())
 
     # Keep running until interrupted
@@ -13088,11 +13927,14 @@ async def main():
     except (KeyboardInterrupt, SystemExit):
         logger.info("Shutting down service...")
     finally:
+        if not usage_flush_task.done():
+            usage_flush_task.cancel()
         if not bootstrap_task.done():
             bootstrap_task.cancel()
         if grabber.is_running() and grabber.current_task:
             grabber.stop_event.set()
             grabber.current_task.cancel()
+        await dev_api.close()
         await runner.cleanup()
         await auth_manager.close()
         if user_client and user_client.is_connected():
