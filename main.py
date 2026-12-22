@@ -165,6 +165,14 @@ auth_manager = SupabaseAuthManager(
 CRYPTO_PAY_TOKEN = os.getenv("CRYPTO_PAY_TOKEN", "").strip()
 CRYPTO_PAY_TESTNET = os.getenv("CRYPTO_PAY_TESTNET", "false").strip().lower() in ("1", "true", "yes", "on")
 PRO_PRICE_USD = os.getenv("PRO_PRICE_USD", "5.00").strip() or "5.00"
+PRO_MAX_CONCURRENT_VIEWERS_RAW = os.getenv("PRO_MAX_CONCURRENT_VIEWERS", "25").strip()
+try:
+    PRO_MAX_CONCURRENT_VIEWERS = max(3, min(500, int(PRO_MAX_CONCURRENT_VIEWERS_RAW or "25")))
+except ValueError:
+    PRO_MAX_CONCURRENT_VIEWERS = 25
+STREAM_ANTI_HOTLINK = os.getenv("STREAM_ANTI_HOTLINK", "true").strip().lower() in ("1", "true", "yes", "on")
+STREAM_PASS_COOKIE_NAME = "kino_stream_pass"
+STREAM_PASS_COOKIE_TTL_SEC = 3 * 3600
 EMBED_TOKEN_SECRET = os.getenv("EMBED_TOKEN_SECRET", "").strip()
 dev_api = DeveloperAPIManager(
     auth_manager=auth_manager,
@@ -172,6 +180,7 @@ dev_api = DeveloperAPIManager(
     crypto_pay_testnet=CRYPTO_PAY_TESTNET,
     pro_price_usd=PRO_PRICE_USD,
     embed_secret=EMBED_TOKEN_SECRET,
+    max_concurrent_viewers=PRO_MAX_CONCURRENT_VIEWERS,
 )
 _DEVELOPER_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "developer.html")
 _DEVELOPER_HTML_CACHE: dict[str, Any] = {"mtime": 0.0, "raw": b"", "gz": b""}
@@ -10570,34 +10579,201 @@ async def handle_health(request):
     """Railway health check endpoint."""
     return web.Response(status=200, text="OK")
 
-async def handle_options(request):
-    """CORS preflight handler."""
+def _make_stream_pass_cookie_value() -> str:
+    exp = int(time.time()) + STREAM_PASS_COOKIE_TTL_SEC
+    nonce = secrets.token_hex(8)
+    payload = f"sp.{exp}.{nonce}"
+    sig = hmac.new(_VERIFY_SIGNING_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return f"{payload}.{sig}"
+
+
+def _has_valid_stream_pass_cookie(request) -> bool:
+    raw = str(request.cookies.get(STREAM_PASS_COOKIE_NAME) or "").strip()
+    if not raw or len(raw) > 200:
+        return False
+    parts = raw.split(".")
+    if len(parts) != 4 or parts[0] != "sp":
+        return False
+    _, exp_s, nonce, sig = parts
+    if not (exp_s.isdigit() and re.match(r"^[0-9a-f]{16}$", nonce) and re.match(r"^[0-9a-f]{64}$", sig)):
+        return False
+    try:
+        if int(exp_s) <= int(time.time()):
+            return False
+    except Exception:
+        return False
+    payload = f"sp.{exp_s}.{nonce}"
+    expected = hmac.new(_VERIFY_SIGNING_SECRET, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(sig, expected)
+
+
+def _set_stream_pass_cookie(resp: web.Response, request) -> None:
+    val = _make_stream_pass_cookie_value()
+    is_https = _is_https_request(request)
+    if is_https:
+        cookie = (
+            f"{STREAM_PASS_COOKIE_NAME}={val}; Path=/; Max-Age={STREAM_PASS_COOKIE_TTL_SEC}; "
+            "HttpOnly; Secure; SameSite=None; Partitioned"
+        )
+    else:
+        cookie = (
+            f"{STREAM_PASS_COOKIE_NAME}={val}; Path=/; Max-Age={STREAM_PASS_COOKIE_TTL_SEC}; "
+            "HttpOnly; SameSite=Lax"
+        )
+    resp.headers.add("Set-Cookie", cookie)
+
+
+def _extract_host_only(raw_host: str) -> str:
+    h = str(raw_host or "").strip().lower().split(",", 1)[0].strip()
+    if not h:
+        return ""
+    if h.startswith("["):
+        return h.split("]", 1)[0] + "]"
+    return h.split(":", 1)[0]
+
+
+def _get_own_hosts(request) -> set[str]:
+    hosts: set[str] = {"ikino.plus", "www.ikino.plus", "localhost", "127.0.0.1"}
+    for cand in (request.host, request.headers.get("X-Forwarded-Host") or ""):
+        ch = _extract_host_only(cand)
+        if ch:
+            hosts.add(ch)
+    if FQDN:
+        try:
+            fh = (urlparse(FQDN if "://" in FQDN else f"https://{FQDN}").hostname or "").lower()
+            if fh:
+                hosts.add(fh)
+        except Exception:
+            pass
+    return hosts
+
+
+def _is_own_or_tg_host(host: str, request) -> bool:
+    norm = _extract_host_only(host)
+    if not norm:
+        return False
+    if norm in _get_own_hosts(request):
+        return True
+    if norm.endswith(".ikino.plus") or norm == "telegram.org" or norm.endswith(".telegram.org"):
+        return True
+    return False
+
+
+def _normalize_origin_header(raw_origin: str) -> tuple[str, str]:
+    """Return (origin_url, hostname) for valid http(s) Origin headers."""
+    val = str(raw_origin or "").strip()
+    if not val or val.lower() == "null":
+        return "", ""
+    try:
+        parsed = urlparse(val)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        if scheme not in ("http", "https") or not host:
+            return "", ""
+        if scheme == "http" and host not in ("localhost", "127.0.0.1"):
+            return "", ""
+        return f"{scheme}://{parsed.netloc.lower()}", host
+    except Exception:
+        return "", ""
+
+
+def _build_embed_allowed_origin(request, allowed_domains: list[str]) -> str:
+    raw_origin = str(request.headers.get("Origin") or "").strip()
+    origin_url, origin_host = _normalize_origin_header(raw_origin)
+    if origin_url and origin_host and host_matches_allowed_domains(origin_host, allowed_domains, own_host=request.host):
+        return origin_url
+    return ""
+
+
+def _build_stream_cors_headers(request, *, is_embed: bool = False, allowed_origin: str = "") -> dict[str, str]:
     headers = {
-        "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
         "Access-Control-Allow-Headers": "Range, Content-Type, Authorization, If-Range",
         "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, Content-Type, Content-Disposition, ETag",
+        "Vary": "Range, Origin, Sec-Fetch-Site",
+    }
+    if is_embed:
+        if allowed_origin:
+            headers["Access-Control-Allow-Origin"] = allowed_origin
+            headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+        else:
+            headers["Cross-Origin-Resource-Policy"] = "same-site"
+        return headers
+
+    raw_origin = str(request.headers.get("Origin") or "").strip()
+    origin_url, origin_host = _normalize_origin_header(raw_origin)
+    if origin_url and _is_own_or_tg_host(origin_host, request):
+        headers["Access-Control-Allow-Origin"] = origin_url
+        headers["Access-Control-Allow-Credentials"] = "true"
+    headers["Cross-Origin-Resource-Policy"] = "same-site"
+    return headers
+
+
+def _is_direct_stream_allowed(request) -> bool:
+    """Block cross-site hotlinking while keeping ikino.plus, Telegram WebView, and iOS AppleCoreMedia working."""
+    fetch_site = str(request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+    if fetch_site == "cross-site":
+        return False
+
+    raw_origin = str(request.headers.get("Origin") or "").strip()
+    raw_referer = str(request.headers.get("Referer") or "").strip()
+
+    has_origin = bool(raw_origin)
+    has_referer = bool(raw_referer)
+    if has_origin and raw_origin.lower() == "null":
+        if not has_referer:
+            return False
+    elif has_origin:
+        _, orig_host = _normalize_origin_header(raw_origin)
+        if not _is_own_or_tg_host(orig_host, request):
+            return False
+
+    if has_referer:
+        try:
+            ref_host = (urlparse(raw_referer).hostname or "").lower()
+        except Exception:
+            ref_host = ""
+        if not _is_own_or_tg_host(ref_host, request):
+            return False
+
+    if has_origin or has_referer:
+        return True
+
+    # Neither Origin nor Referer present (common on iOS Safari / AppleCoreMedia / native WebView).
+    if fetch_site == "same-origin":
+        return True
+    if _has_valid_stream_pass_cookie(request) or _is_verified_cookie_valid(request):
+        return True
+    return False
+
+
+async def handle_options(request):
+    """CORS preflight handler (strict origin allowlist, no wildcard)."""
+    headers = {
+        **_build_stream_cors_headers(request),
         "Access-Control-Max-Age": "86400",
-        "Cross-Origin-Resource-Policy": "cross-origin",
-        "Vary": "Range, Origin",
         "Cache-Control": "no-cache, no-store, must-revalidate",
     }
     return web.Response(status=204, headers=headers)
 
-async def handle_stream(request, override_message_id: str | None = None):
+async def handle_stream(request, override_message_id: str | None = None, embed_allowed_origin: str = ""):
     """
     Main Video Streaming Endpoint.
     Handles HTTP Range headers (206 Partial Content) for streaming chunks from Telegram
     with full compatibility for iPadOS / iOS Safari / WebKit / AppleCoreMedia.
     """
-    common_cors = {
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, HEAD, OPTIONS",
-        "Access-Control-Allow-Headers": "Range, Content-Type, Authorization, If-Range",
-        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, Content-Type, Content-Disposition, ETag",
-        "Cross-Origin-Resource-Policy": "cross-origin",
-        "Vary": "Range, Origin",
-    }
+    common_cors = _build_stream_cors_headers(
+        request,
+        is_embed=bool(override_message_id),
+        allowed_origin=embed_allowed_origin,
+    )
+
+    if STREAM_ANTI_HOTLINK and not override_message_id and not _is_direct_stream_allowed(request):
+        return web.Response(
+            status=403,
+            headers={**common_cors, "Cache-Control": "no-store"},
+            text="Direct hotlinking is not allowed",
+        )
 
     if REQUIRE_AUTH_TO_WATCH and not override_message_id:
         reg_user, _, _ = await _get_authenticated_user(request)
@@ -10735,6 +10911,7 @@ async def handle_stream(request, override_message_id: str | None = None):
         "ETag": etag,
         "Cache-Control": "private, max-age=60",
         "X-Accel-Buffering": "no",
+        "X-Content-Type-Options": "nosniff",
     }
 
     if content_range:
@@ -11104,7 +11281,7 @@ async def handle_watch(request):
     <div class="meta">{html.escape(meta_text)}</div>
     {_build_watch_extras_html(meta)}
     <div class="player-box" id="watchPlayerBox">
-      <video id="watchVideo" src="{html.escape(initial_video_src)}" controls playsinline webkit-playsinline x5-playsinline="true" x5-video-player-type="h5-page" x5-video-player-fullscreen="true" autoplay preload="metadata"></video>
+      <video id="watchVideo" src="{html.escape(initial_video_src)}" controls controlsList="nodownload" oncontextmenu="return false;" playsinline webkit-playsinline x5-playsinline="true" x5-video-player-type="h5-page" x5-video-player-fullscreen="true" autoplay preload="metadata"></video>
       <div class="watch-top-ctrls">
         <button class="watch-ctrl-pill" id="watchZoomBtn" type="button">Масштаб</button>
         <button class="watch-ctrl-pill" id="watchFsBtn" type="button">На весь экран</button>
@@ -11116,13 +11293,20 @@ async def handle_watch(request):
 {intro_script}
 </body>
 </html>"""
-    return web.Response(
+    resp = web.Response(
         status=200,
         content_type="text/html",
         charset="utf-8",
-        headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate",
+            "Referrer-Policy": "strict-origin-when-cross-origin",
+            "X-Robots-Tag": "noindex, nofollow",
+            "Content-Security-Policy": "frame-ancestors 'self' https://ikino.plus https://*.ikino.plus https://web.telegram.org https://*.telegram.org",
+        },
         text=page_html,
     )
+    _set_stream_pass_cookie(resp, request)
+    return resp
 
 async def handle_api_catalog(request):
     """Protected Pull endpoint returning catalog items for website synchronization."""
@@ -11743,7 +11927,7 @@ async def handle_miniapp(request):
 
     accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
     if "gzip" in accept_enc:
-        return web.Response(
+        resp = web.Response(
             status=200,
             body=gz_out,
             content_type="text/html",
@@ -11754,16 +11938,19 @@ async def handle_miniapp(request):
                 "Cache-Control": "no-cache, no-store, must-revalidate",
             },
         )
-    return web.Response(
-        status=200,
-        body=raw_out,
-        content_type="text/html",
-        charset="utf-8",
-        headers={
-            "Vary": "Accept-Encoding",
-            "Cache-Control": "no-cache, no-store, must-revalidate",
-        },
-    )
+    else:
+        resp = web.Response(
+            status=200,
+            body=raw_out,
+            content_type="text/html",
+            charset="utf-8",
+            headers={
+                "Vary": "Accept-Encoding",
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+            },
+        )
+    _set_stream_pass_cookie(resp, request)
+    return resp
 
 
 def _make_verified_cookie_value(tg_user_id: int | None = None) -> str:
@@ -13372,7 +13559,15 @@ async def handle_v1_title_player(request):
 
     origin_host = extract_request_origin_host(request)
     allowed_domains = list(ctx.get("allowed_domains") or [])
-    if origin_host and allowed_domains and not host_matches_allowed_domains(origin_host, allowed_domains, own_host=request.host):
+    if not allowed_domains:
+        return _v1_error(
+            "domain_required",
+            "Для embed-плеера укажите хотя бы один разрешённый домен в настройках API-ключа.",
+            403,
+            rate_headers,
+        )
+    if origin_host and not host_matches_allowed_domains(origin_host, allowed_domains, own_host=request.host):
+        dev_api.record_domain_violation(str(ctx["key_id"]), origin_host)
         return _v1_error("domain_not_allowed", "Запрос с этого домена не разрешён для данного API-ключа.", 403, rate_headers)
 
     raw_id = str(request.match_info.get("id") or "").strip()
@@ -13507,10 +13702,27 @@ async def handle_embed_player(request):
         return _embed_error_html("Доступ приостановлен", "API-ключ отозван или срок тарифа Pro истёк.", 403)
 
     allowed_domains = list(ctx.get("allowed_domains") or [])
-    if allowed_domains:
-        origin_host = extract_request_origin_host(request)
-        if not host_matches_allowed_domains(origin_host, allowed_domains, own_host=request.host):
-            return _embed_error_html("Домен не разрешён", "Этот домен не указан в списке разрешённых для API-ключа.", 403)
+    if not allowed_domains:
+        return _embed_error_html(
+            "Не указан домен",
+            "Для защиты видео от копирования укажите разрешённые домены в настройках API-ключа.",
+            403,
+        )
+    origin_host = extract_request_origin_host(request)
+    if not host_matches_allowed_domains(origin_host, allowed_domains, own_host=request.host):
+        dev_api.record_domain_violation(key_id, origin_host)
+        return _embed_error_html("Домен не разрешён", "Этот домен не указан в списке разрешённых для API-ключа.", 403)
+
+    net_hash = dev_api.make_viewer_net_hash(_get_request_client_ip(request), request.headers.get("User-Agent", ""))
+    slot_ok, retry_after = dev_api.check_embed_viewer_slot(key_id, net_hash)
+    if not slot_ok:
+        err_resp = _embed_error_html(
+            "Лимит просмотров",
+            "Превышен лимит одновременных зрителей для этого API-ключа. Попробуйте позже.",
+            429,
+        )
+        err_resp.headers["Retry-After"] = str(retry_after)
+        return err_resp
 
     raw_item = _find_public_title_raw(title_id)
     if not raw_item:
@@ -13531,7 +13743,7 @@ async def handle_embed_player(request):
                     sid = str(tr.get("stream_id") or "")
                     if not sid:
                         continue
-                    s_tok, _ = dev_api.create_embed_stream_token(stream_id=sid, key_id=key_id)
+                    s_tok, _ = dev_api.create_embed_stream_token(stream_id=sid, key_id=key_id, net_hash=net_hash)
                     s_url = f"/embed-stream/{s_tok}"
                     tracks_js.append({
                         "label": str(tr.get("label") or ("English" if tr.get("lang") == "en" else "Русский")),
@@ -13544,7 +13756,7 @@ async def handle_embed_player(request):
             else:
                 sid = str(ep.get("stream_id") or "")
                 if sid:
-                    s_tok, _ = dev_api.create_embed_stream_token(stream_id=sid, key_id=key_id)
+                    s_tok, _ = dev_api.create_embed_stream_token(stream_id=sid, key_id=key_id, net_hash=net_hash)
                     s_url = f"/embed-stream/{s_tok}"
                     lang = str(ep.get("lang") or "ru")
                     tracks_js.append({
@@ -13574,20 +13786,27 @@ async def handle_embed_player(request):
         ensure_ascii=False,
     ).replace("</", "<\\/")
 
-    headers = {"Cache-Control": "no-store", "Referrer-Policy": "strict-origin-when-cross-origin"}
-    if allowed_domains:
-        ancestors = ["'self'"]
-        for d in allowed_domains:
-            clean_d = str(d or "").strip().lower()
-            if clean_d and re.match(r"^(?:\*\.)?[a-z0-9.\-]+$", clean_d):
-                ancestors.append(f"https://{clean_d}")
-        headers["Content-Security-Policy"] = "frame-ancestors " + " ".join(ancestors)
+    ancestors = ["'self'", "https://ikino.plus"]
+    for d in allowed_domains:
+        clean_d = str(d or "").strip().lower()
+        if clean_d == "localhost":
+            ancestors.append("http://localhost:*")
+            ancestors.append("https://localhost:*")
+        elif clean_d and re.match(r"^(?:\*\.)?[a-z0-9.\-]+$", clean_d):
+            ancestors.append(f"https://{clean_d}")
+    headers = {
+        "Cache-Control": "no-store",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "X-Robots-Tag": "noindex, nofollow, noarchive",
+        "Content-Security-Policy": "frame-ancestors " + " ".join(dict.fromkeys(ancestors)),
+    }
 
     page_html = f"""<!doctype html>
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+  <meta name="robots" content="noindex,nofollow,noarchive" />
   <title>{html.escape(title_txt)}</title>
   <style>
     *{{box-sizing:border-box}}
@@ -13599,6 +13818,7 @@ async def handle_embed_player(request):
     .title{{font-size:13px;font-weight:700;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw;text-shadow:0 1px 4px rgba(0,0,0,.7)}}
     select{{background:rgba(18,18,22,.82);color:#fff;border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:5px 8px;font-size:12px;font-weight:600;outline:none;cursor:pointer;backdrop-filter:blur(8px)}}
     select option{{background:#141418;color:#fff}}
+    .wm{{position:absolute;right:14px;bottom:56px;font-size:11px;font-weight:800;letter-spacing:.04em;color:#fff;opacity:.28;pointer-events:none;user-select:none;text-shadow:0 1px 4px rgba(0,0,0,.85);z-index:4}}
   </style>
 </head>
 <body>
@@ -13609,7 +13829,8 @@ async def handle_embed_player(request):
       <select id="epSel" style="display:none" aria-label="Серия"></select>
       <select id="trackSel" style="display:none" aria-label="Озвучка"></select>
     </div>
-    <video id="vid" controls playsinline preload="metadata"{f' poster="{html.escape(poster_url, quote=True)}"' if poster_url else ''}></video>
+    <div class="wm" aria-hidden="true">Kino+</div>
+    <video id="vid" controls controlsList="nodownload" oncontextmenu="return false;" playsinline preload="metadata"{f' poster="{html.escape(poster_url, quote=True)}"' if poster_url else ''}></video>
   </div>
   <script>
     (function(){{
@@ -13708,11 +13929,12 @@ async def handle_embed_player(request):
 
 
 async def handle_embed_stream(request):
-    """Stream proxy for signed Pro embed tokens (never reveals permanent /stream/{id})."""
+    """Stream proxy for signed Pro embed tokens (subnet-bound, domain-checked, concurrency-capped)."""
     token = str(request.match_info.get("token") or "").strip()
-    payload = dev_api.verify_embed_stream_token(token)
+    net_hash = dev_api.make_viewer_net_hash(_get_request_client_ip(request), request.headers.get("User-Agent", ""))
+    payload = dev_api.verify_embed_stream_token(token, net_hash=net_hash)
     if not payload:
-        return web.Response(status=403, text="Embed stream token expired", headers={"Cache-Control": "no-store"})
+        return web.Response(status=403, text="Embed stream token expired or bound to another device", headers={"Cache-Control": "no-store"})
 
     key_id = str(payload.get("kid") or "")
     stream_id = str(payload.get("sid") or "")
@@ -13724,12 +13946,24 @@ async def handle_embed_stream(request):
         return web.Response(status=403, text="Subscription expired or API key revoked", headers={"Cache-Control": "no-store"})
 
     allowed_domains = list(ctx.get("allowed_domains") or [])
-    if allowed_domains:
-        origin_host = extract_request_origin_host(request)
-        if not host_matches_allowed_domains(origin_host, allowed_domains, own_host=request.host):
-            return web.Response(status=403, text="Origin domain not allowed", headers={"Cache-Control": "no-store"})
+    if not allowed_domains:
+        return web.Response(status=403, text="Allowed domains are required for Pro embed playback", headers={"Cache-Control": "no-store"})
 
-    return await handle_stream(request, override_message_id=stream_id)
+    origin_host = extract_request_origin_host(request)
+    if not host_matches_allowed_domains(origin_host, allowed_domains, own_host=request.host):
+        dev_api.record_domain_violation(key_id, origin_host)
+        return web.Response(status=403, text="Origin domain not allowed", headers={"Cache-Control": "no-store"})
+
+    slot_ok, retry_after = dev_api.check_embed_viewer_slot(key_id, net_hash)
+    if not slot_ok:
+        return web.Response(
+            status=429,
+            text="Too many concurrent viewers for this API key",
+            headers={"Cache-Control": "no-store", "Retry-After": str(retry_after)},
+        )
+
+    embed_allowed_origin = _build_embed_allowed_origin(request, allowed_domains)
+    return await handle_stream(request, override_message_id=stream_id, embed_allowed_origin=embed_allowed_origin)
 
 
 def create_app():

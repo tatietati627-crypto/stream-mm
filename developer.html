@@ -718,7 +718,7 @@
             <ul class="plan-list">
               <li><span class="check">✓</span><span>Всё из Free</span></li>
               <li><span class="check">✓</span><span><strong>Embed-плеер</strong> с сериями и озвучками</span></li>
-              <li><span class="check">✓</span><span>Временные подписанные ссылки (4ч)</span></li>
+              <li><span class="check">✓</span><span>Подписанные ссылки (90 мин) + привязка к домену</span></li>
               <li><span class="check">✓</span><span>300 req/мин · 100 000/сутки</span></li>
               <li><span class="check">✓</span><span>5 ключей · привязка доменов</span></li>
             </ul>
@@ -886,7 +886,7 @@
                 <span class="endpoint-path">/api/v1/titles/{id}/player</span>
                 <span class="tag tag-pro">Pro</span>
               </div>
-              <p class="endpoint-desc">Временная ссылка на <code class="code-inline">iframe</code> (4 часа) + серии и озвучки.</p>
+              <p class="endpoint-desc">Временная ссылка на <code class="code-inline">iframe</code> (90 мин) + серии и озвучки. Нужны домены в ключе.</p>
               <div class="code-card">
                 <pre class="code">{
   "id": "kp258687",
@@ -912,7 +912,7 @@
                   <tbody>
                     <tr><td class="mono">400</td><td class="mono">invalid_param</td></tr>
                     <tr><td class="mono">401</td><td class="mono">missing_api_key / invalid_api_key</td></tr>
-                    <tr><td class="mono">403</td><td class="mono">pro_required / domain_not_allowed</td></tr>
+                    <tr><td class="mono">403</td><td class="mono">pro_required / domain_required / domain_not_allowed</td></tr>
                     <tr><td class="mono">404</td><td class="mono">not_found</td></tr>
                     <tr><td class="mono">429</td><td class="mono">rate_limit_minute / rate_limit_daily</td></tr>
                   </tbody>
@@ -1020,7 +1020,7 @@
           <input class="input" id="keyNameInput" maxlength="48" placeholder="Мой сайт" />
         </div>
         <div class="field">
-          <label for="keyDomainsInput">Домены (необязательно)</label>
+          <label for="keyDomainsInput">Домены (обязательно для Pro-плеера)</label>
           <textarea class="input mono" id="keyDomainsInput" placeholder="mysite.com&#10;*.mysite.com"></textarea>
         </div>
         <button class="btn btn-primary" style="width:100%;" type="button" id="keySaveBtn">Создать</button>

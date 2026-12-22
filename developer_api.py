@@ -34,7 +34,9 @@ logger = logging.getLogger("kino_dev_api")
 KEY_PREFIX_TAG = "ik_live_"
 KEY_NAME_MAX = 48
 MAX_DOMAINS_PER_KEY = 10
-EMBED_TOKEN_TTL_SEC = 4 * 3600  # 4 hours
+EMBED_TOKEN_TTL_SEC = 90 * 60  # 90 minutes
+STREAM_TOKEN_TTL_SEC = 90 * 60  # 90 minutes
+VIEWER_ACTIVE_WINDOW_SEC = 5 * 60  # 5 minutes active slot window
 KEY_CACHE_TTL_SEC = 45.0
 SUB_DURATION_DAYS = 30
 INVOICE_TTL_SEC = 3600
@@ -100,6 +102,39 @@ def _b64u_encode(data: bytes) -> str:
 def _b64u_decode(data: str) -> bytes:
     pad = "=" * (-len(data) % 4)
     return base64.urlsafe_b64decode((data + pad).encode("ascii"))
+
+
+def compute_client_net_hash(ip_str: str, user_agent: str = "", secret_key: bytes = b"") -> str:
+    """Hash viewer IP subnet (/24 IPv4, /64 IPv6) + short UA marker without storing raw IPs."""
+    import ipaddress
+
+    raw_ip = str(ip_str or "").strip().split(",", 1)[0].strip()
+    net_part = raw_ip
+    try:
+        addr = ipaddress.ip_address(raw_ip)
+        if addr.version == 4:
+            net_part = str(ipaddress.ip_network(f"{addr}/24", strict=False))
+        else:
+            net_part = str(ipaddress.ip_network(f"{addr}/64", strict=False))
+    except Exception:
+        net_part = raw_ip[:32]
+    ua_low = str(user_agent or "").lower()
+    if "iphone" in ua_low or "ipad" in ua_low or "applecoremedia" in ua_low:
+        ua_fam = "apple"
+    elif "android" in ua_low:
+        ua_fam = "android"
+    elif "windows" in ua_low:
+        ua_fam = "win"
+    elif "macintosh" in ua_low or "mac os" in ua_low:
+        ua_fam = "mac"
+    elif "linux" in ua_low:
+        ua_fam = "linux"
+    else:
+        ua_fam = "other"
+    msg = f"{net_part}|{ua_fam}".encode("utf-8")
+    if secret_key:
+        return hmac.new(secret_key, msg, hashlib.sha256).hexdigest()[:16]
+    return hashlib.sha256(msg).hexdigest()[:16]
 
 
 def sanitize_key_name(raw: Any) -> str:
@@ -278,10 +313,12 @@ class DeveloperAPIManager:
         crypto_pay_testnet: bool = False,
         pro_price_usd: str = "5.00",
         embed_secret: str = "",
+        max_concurrent_viewers: int = 25,
     ) -> None:
         self.auth = auth_manager
         self.crypto_pay_token = str(crypto_pay_token or "").strip().strip('"').strip("'")
         self.crypto_pay_testnet = bool(crypto_pay_testnet)
+        self.max_concurrent_viewers = max(3, min(500, int(max_concurrent_viewers or 25)))
         try:
             d_price = Decimal(str(pro_price_usd or "5.00").strip())
             if d_price <= 0:
@@ -308,6 +345,8 @@ class DeveloperAPIManager:
         self._minute_buckets: dict[str, list[float]] = {}  # key_id -> monotonic timestamps
         self._daily_counts: dict[tuple[str, str], list[int]] = {}  # (key_id, YYYY-MM-DD) -> [total, player]
         self._pending_flush: dict[tuple[str, str], list[int]] = {}  # (key_id, YYYY-MM-DD) -> [delta_total, delta_player]
+        self._active_viewers: dict[str, dict[str, float]] = {}  # key_id -> {net_hash: last_seen_monotonic}
+        self._domain_violations: dict[str, list[tuple[float, str]]] = {}  # key_id -> [(ts, host)]
         self._http_session: aiohttp.ClientSession | None = None
         self._flush_lock = asyncio.Lock()
 
@@ -867,6 +906,45 @@ class DeveloperAPIManager:
         except Exception:
             return None
 
+    def make_viewer_net_hash(self, ip_str: str, user_agent: str = "") -> str:
+        return compute_client_net_hash(ip_str, user_agent, secret_key=self._embed_hmac_key)
+
+    def check_embed_viewer_slot(self, key_id: str, net_hash: str) -> tuple[bool, int]:
+        """Limit simultaneous unique viewer subnets per Pro key to block cheap key reselling."""
+        kid = str(key_id or "")
+        nh = str(net_hash or "")
+        if not kid or not nh:
+            return True, 0
+        now = time.monotonic()
+        cutoff = now - VIEWER_ACTIVE_WINDOW_SEC
+        slots = {h: ts for h, ts in self._active_viewers.get(kid, {}).items() if ts > cutoff}
+        if nh in slots:
+            slots[nh] = now
+            self._active_viewers[kid] = slots
+            return True, 0
+        if len(slots) >= self.max_concurrent_viewers:
+            self._active_viewers[kid] = slots
+            return False, 30
+        slots[nh] = now
+        self._active_viewers[kid] = slots
+        if len(self._active_viewers) > 4000:
+            stale = [k for k, v in self._active_viewers.items() if not v or max(v.values()) < cutoff]
+            for k in stale:
+                self._active_viewers.pop(k, None)
+        return True, 0
+
+    def record_domain_violation(self, key_id: str, host: str) -> int:
+        """Record unauthorized embed origin attempts in the last hour; return recent count."""
+        kid = str(key_id or "")
+        now = time.monotonic()
+        cutoff = now - 3600.0
+        entries = [(ts, h) for ts, h in self._domain_violations.get(kid, []) if ts > cutoff]
+        entries.append((now, str(host or "unknown")[:80]))
+        if len(entries) > 200:
+            entries = entries[-200:]
+        self._domain_violations[kid] = entries
+        return len(entries)
+
     def create_embed_token(self, *, title_id: str, key_id: str, stream_id: str = "", ttl_sec: int = EMBED_TOKEN_TTL_SEC) -> tuple[str, int]:
         exp = int(time.time()) + max(60, int(ttl_sec))
         payload: dict[str, Any] = {
@@ -882,12 +960,34 @@ class DeveloperAPIManager:
     def verify_embed_token(self, token: str) -> dict[str, Any] | None:
         return self._verify_token(token, "emb")
 
-    def create_embed_stream_token(self, *, stream_id: str, key_id: str, ttl_sec: int = EMBED_TOKEN_TTL_SEC) -> tuple[str, int]:
+    def create_embed_stream_token(
+        self,
+        *,
+        stream_id: str,
+        key_id: str,
+        net_hash: str = "",
+        ttl_sec: int = STREAM_TOKEN_TTL_SEC,
+    ) -> tuple[str, int]:
         exp = int(time.time()) + max(60, int(ttl_sec))
-        return self._sign_token({"k": "est", "sid": str(stream_id), "kid": str(key_id), "exp": exp}), exp
+        payload: dict[str, Any] = {
+            "k": "est",
+            "sid": str(stream_id),
+            "kid": str(key_id),
+            "exp": exp,
+        }
+        if net_hash:
+            payload["nh"] = str(net_hash)
+        return self._sign_token(payload), exp
 
-    def verify_embed_stream_token(self, token: str) -> dict[str, Any] | None:
-        return self._verify_token(token, "est")
+    def verify_embed_stream_token(self, token: str, *, net_hash: str = "") -> dict[str, Any] | None:
+        payload = self._verify_token(token, "est")
+        if not payload:
+            return None
+        bound_nh = str(payload.get("nh") or "")
+        if bound_nh:
+            if not net_hash or not hmac.compare_digest(bound_nh, str(net_hash)):
+                return None
+        return payload
 
     # ------------------------------------------------------------------
     # Crypto Pay (@send) Billing
