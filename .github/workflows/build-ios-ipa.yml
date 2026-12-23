@@ -1,0 +1,123 @@
+name: Build Kino+ Native iOS IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Версия iOS-приложения (например 1.0.0)"
+        required: false
+        default: "1.0.0"
+      icon_theme:
+        description: "Тема иконки"
+        type: choice
+        options:
+          - dark
+          - light
+        default: dark
+  push:
+    branches:
+      - main
+    paths:
+      - "ios-app/**"
+      - ".github/workflows/build-ios-ipa.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-ipa:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: ios-app
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Setup Python and generate AppIcon
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Prepare Kino+ iOS AppIcon
+        run: |
+          pip install --quiet Pillow
+          THEME="${{ github.event.inputs.icon_theme || 'dark' }}"
+          python3 scripts/prepare-ios-assets.py --theme "$THEME"
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned Release .app (iPhone + iPad)
+        id: build
+        env:
+          VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          xcodebuild build \
+            -project KinoPlus.xcodeproj \
+            -scheme KinoPlus \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build/DerivedData \
+            MARKETING_VERSION="$VERSION_NAME" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            KINO_GITHUB_REPO="$GITHUB_REPO" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM=""
+
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/KinoPlus.app"
+          test -d "$APP_PATH"
+          rm -rf build/Payload KinoPlus.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/KinoPlus.app
+          cd build
+          zip -qry ../KinoPlus.ipa Payload
+          cd ..
+          rm -rf build/Payload
+
+      - name: Verify IPA integrity and size
+        id: ipainfo
+        run: |
+          test -s KinoPlus.ipa
+          unzip -t KinoPlus.ipa > /dev/null
+          SIZE_MB="$(du -m KinoPlus.ipa | cut -f1)"
+          echo "KinoPlus.ipa is valid (${SIZE_MB} MB)"
+          echo "size_mb=${SIZE_MB}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload KinoPlus.ipa as Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KinoPlus-iOS-IPA
+          path: ios-app/KinoPlus.ipa
+          if-no-files-found: error
+
+      - name: Publish GitHub Release with KinoPlus.ipa
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-v${{ github.event.inputs.version_name || '1.0.0' }}-${{ github.run_number }}
+          name: Kino+ iOS v${{ github.event.inputs.version_name || '1.0.0' }} (native)
+          body: |
+            Нативное приложение **Kino+** (`plus.ikino.ios`) для iPhone и iPad на Swift + SwiftUI + AVPlayer (БЕЗ WebView).
+            - Адаптивный **Liquid Glass** дизайн (нативный `.glassEffect()` на iOS 26+ при сборке в Xcode 26, стеклянный фолбэк `ultraThinMaterial` на iOS 17–25).
+            - Работает напрямую с **https://ikino.plus** (каталог, поиск, QR-вход, профили, `Kino+ Kids`, PIN, PiP, AirPlay).
+            - Неподписанный `.ipa` — устанавливается через **SideStore / AltStore / Sideloadly / платный сертификат**.
+            - Размер: **~${{ steps.ipainfo.outputs.size_mb }} МБ**
+          files: ios-app/KinoPlus.ipa
