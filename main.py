@@ -13812,6 +13812,11 @@ _PWA_PUBLIC_FILES: dict[str, tuple[str, str, str]] = {
     "/pwa-maskable-512x512.png": ("pwa-maskable-512x512.png", "image/png", "public, max-age=604800"),
     "/favicon-32x32.png": ("favicon-32x32.png", "image/png", "public, max-age=604800"),
     "/favicon.ico": ("favicon.ico", "image/x-icon", "public, max-age=604800"),
+    "/assets/liquid-glass/engine-zniq-GV3.js": ("assets/liquid-glass/engine-zniq-GV3.js", "application/javascript", "public, max-age=604800, immutable"),
+    "/assets/liquid-glass/index.js": ("assets/liquid-glass/index.js", "application/javascript", "public, max-age=604800, immutable"),
+    "/assets/liquid-glass/tabbar.js": ("assets/liquid-glass/tabbar.js", "application/javascript", "public, max-age=86400"),
+    "/assets/liquid-glass/styles.css": ("assets/liquid-glass/styles.css", "text/css", "public, max-age=604800, immutable"),
+    "/assets/liquid-glass/LICENSE": ("assets/liquid-glass/LICENSE", "text/plain; charset=utf-8", "public, max-age=604800"),
 }
 _pwa_asset_cache: dict[str, tuple[float, bytes]] = {}
 
