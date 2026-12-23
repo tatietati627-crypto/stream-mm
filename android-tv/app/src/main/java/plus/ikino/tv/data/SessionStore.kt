@@ -87,6 +87,7 @@ class SessionStore(context: Context) {
 
     companion object {
         const val PROFILE_ADULT = "adult"
+        const val PROFILE_KINO_KIDS = "kino_kids"
         private const val KEY_SESSION_TOKEN = "session_token"
         private const val KEY_ACTIVE_PROFILE = "active_profile_id"
         private const val KEY_AUTOPLAY_NEXT = "autoplay_next"

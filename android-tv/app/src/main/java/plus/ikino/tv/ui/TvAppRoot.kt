@@ -66,7 +66,8 @@ fun TvAppRoot(
     fun loadProfileState(u: UserAccount?, profileId: String) {
         val localFavs = sessionStore.getLocalFavorites(profileId)
         val localProg = sessionStore.getLocalProgress(profileId)
-        if (u != null && profileId != SessionStore.PROFILE_ADULT) {
+        val isBuiltInKids = profileId == SessionStore.PROFILE_KINO_KIDS
+        if (u != null && !isBuiltInKids && profileId != SessionStore.PROFILE_ADULT) {
             val child = u.profiles.firstOrNull { it.id == profileId }
             val mergedFavs = (localFavs + child?.favorites.orEmpty()).distinct()
             val mergedProg = buildMap<String, WatchProgressEntry> {
@@ -78,7 +79,7 @@ fun TvAppRoot(
             }
             favorites = mergedFavs.toSet()
             progressMap = mergedProg
-        } else if (u != null) {
+        } else if (u != null && profileId == SessionStore.PROFILE_ADULT) {
             val mergedFavs = (localFavs + u.favorites).distinct()
             val mergedProg = buildMap<String, WatchProgressEntry> {
                 putAll(u.progress)
@@ -121,7 +122,7 @@ fun TvAppRoot(
         if (!next.add(item.botId)) next.remove(item.botId)
         favorites = next
         sessionStore.saveLocalFavorites(activeProfileId, next.toList())
-        if (user != null) {
+        if (user != null && activeProfileId != SessionStore.PROFILE_KINO_KIDS) {
             scope.launch {
                 apiClient.syncLibrary(activeProfileId, next.toList(), progressMap)
             }
@@ -133,15 +134,17 @@ fun TvAppRoot(
         next[botId] = entry
         progressMap = next
         sessionStore.saveLocalProgress(activeProfileId, next)
-        if (pushNow && user != null) {
+        if (pushNow && user != null && activeProfileId != SessionStore.PROFILE_KINO_KIDS) {
             scope.launch {
                 apiClient.syncLibrary(activeProfileId, favorites.toList(), next)
             }
         }
     }
 
-    // Startup sequence: instant cache hydrate -> auth check -> fresh catalog -> profile picker / home
+    // Startup sequence: show real handwritten splash animation -> optional intro -> "Кто смотрит?"
     LaunchedEffect(Unit) {
+        val startMs = System.currentTimeMillis()
+
         sessionStore.cachedCatalogRaw?.let { cached ->
             runCatching {
                 val parsed = apiClient.parseCatalogJson(cached)
@@ -154,10 +157,13 @@ fun TvAppRoot(
             botUsername = me.botUsername
             requireAuthToWatch = me.requireAuthToWatch
             user = me.user
-            val validPid = if (me.user != null &&
-                activeProfileId != SessionStore.PROFILE_ADULT &&
-                me.user.profiles.none { it.id == activeProfileId }
-            ) SessionStore.PROFILE_ADULT else activeProfileId
+            val validPid = when {
+                activeProfileId == SessionStore.PROFILE_KINO_KIDS -> SessionStore.PROFILE_KINO_KIDS
+                me.user != null &&
+                    activeProfileId != SessionStore.PROFILE_ADULT &&
+                    me.user.profiles.none { it.id == activeProfileId } -> SessionStore.PROFILE_ADULT
+                else -> activeProfileId
+            }
             selectProfile(validPid)
         }.onFailure {
             loadProfileState(null, activeProfileId)
@@ -171,40 +177,78 @@ fun TvAppRoot(
             if (payload.requireAuthToWatch) requireAuthToWatch = true
         }
 
-        delay(450)
-        val afterIntro = when {
-            requireAuthToWatch && user == null -> TvRoute.Auth
-            user != null && user!!.profiles.isNotEmpty() -> TvRoute.ProfilePicker(allowBack = false)
-            else -> TvRoute.Home
+        // Guarantee full handwritten Kino+ & Britney Spears Studio reveal plays cleanly
+        val elapsed = System.currentTimeMillis() - startMs
+        val remaining = (1950L - elapsed).coerceAtLeast(0L)
+        if (remaining > 0L) delay(remaining)
+
+        val afterIntro = if (requireAuthToWatch && user == null) {
+            TvRoute.Auth
+        } else {
+            TvRoute.ProfilePicker(allowBack = false)
         }
         val introUrl = introInfo?.takeIf { it.enabled && playIntroOnLaunch }?.url
         route = if (!introUrl.isNullOrBlank()) TvRoute.Intro(introUrl) else afterIntro
     }
 
-    // Active profile filtering (enforces kid age_limit automatically)
+    // Active profile filtering (supports built-in Kino+ Kids 0–12+ and custom child profiles)
+    val isBuiltInKids = activeProfileId == SessionStore.PROFILE_KINO_KIDS
     val activeChild = remember(user, activeProfileId) {
-        if (activeProfileId == SessionStore.PROFILE_ADULT) null
+        if (activeProfileId == SessionStore.PROFILE_ADULT || activeProfileId == SessionStore.PROFILE_KINO_KIDS) null
         else user?.profiles?.firstOrNull { it.id == activeProfileId }
     }
-    val visibleItems = remember(allItems, activeChild) {
-        if (activeChild != null && activeChild.isKid) {
-            allItems.filter { it.numericAgeRating <= activeChild.ageLimit }
+    val isKidProfile = isBuiltInKids || (activeChild?.isKid == true)
+    val kidAgeLimit = if (isBuiltInKids) 12 else (activeChild?.ageLimit ?: 18)
+
+    val visibleItems = remember(allItems, isKidProfile, kidAgeLimit) {
+        if (isKidProfile) {
+            allItems.filter { item ->
+                val withinAge = item.numericAgeRating <= kidAgeLimit
+                if (!withinAge) return@filter false
+                if (kidAgeLimit <= 6) {
+                    val isKidsType = item.type.contains("мульт", ignoreCase = true) ||
+                        item.type.contains("детск", ignoreCase = true) ||
+                        item.type.contains("сказк", ignoreCase = true)
+                    val isKidsGenre = item.genres.any { g ->
+                        g.contains("мульт", ignoreCase = true) ||
+                            g.contains("семейн", ignoreCase = true) ||
+                            g.contains("детск", ignoreCase = true) ||
+                            g.contains("сказк", ignoreCase = true) ||
+                            g.contains("family", ignoreCase = true) ||
+                            g.contains("kids", ignoreCase = true)
+                    }
+                    isKidsType || isKidsGenre
+                } else {
+                    true
+                }
+            }
         } else {
             allItems
         }
     }
-    val activeProfileName = remember(user, activeChild) {
-        activeChild?.name ?: user?.displayName ?: "Гость"
+
+    val activeProfileName = remember(user, isBuiltInKids, activeChild) {
+        when {
+            isBuiltInKids -> "Kino+ Kids"
+            activeChild != null -> activeChild.name
+            user != null -> user!!.displayName
+            else -> "Гость"
+        }
     }
 
     // Global back handler
-    BackHandler(enabled = route !is TvRoute.Home && route !is TvRoute.Splash && route !is TvRoute.Player) {
+    BackHandler(
+        enabled = route !is TvRoute.Home &&
+            route !is TvRoute.Splash &&
+            route !is TvRoute.Player &&
+            !(route is TvRoute.ProfilePicker && !(route as TvRoute.ProfilePicker).allowBack)
+    ) {
         route = when (val r = route) {
             is TvRoute.Details -> TvRoute.Home
             is TvRoute.Search -> TvRoute.Home
             is TvRoute.Account -> TvRoute.Home
-            is TvRoute.ProfilePicker -> if (r.allowBack) TvRoute.Home else TvRoute.Home
-            is TvRoute.Auth -> if (requireAuthToWatch && user == null) TvRoute.Auth else TvRoute.Home
+            is TvRoute.ProfilePicker -> if (r.allowBack) TvRoute.Account else TvRoute.ProfilePicker(false)
+            is TvRoute.Auth -> if (requireAuthToWatch && user == null) TvRoute.Auth else TvRoute.ProfilePicker(false)
             else -> TvRoute.Home
         }
     }
@@ -216,10 +260,10 @@ fun TvAppRoot(
             introUrl = r.url,
             sessionToken = sessionStore.sessionToken,
             onFinished = {
-                route = when {
-                    requireAuthToWatch && user == null -> TvRoute.Auth
-                    user != null && user!!.profiles.isNotEmpty() -> TvRoute.ProfilePicker(allowBack = false)
-                    else -> TvRoute.Home
+                route = if (requireAuthToWatch && user == null) {
+                    TvRoute.Auth
+                } else {
+                    TvRoute.ProfilePicker(allowBack = false)
                 }
             }
         )
@@ -232,39 +276,29 @@ fun TvAppRoot(
                 user = authedUser
                 selectProfile(SessionStore.PROFILE_ADULT)
                 refreshCatalog()
-                route = if (authedUser.profiles.isNotEmpty()) {
-                    TvRoute.ProfilePicker(allowBack = false)
-                } else {
-                    TvRoute.Home
-                }
+                route = TvRoute.ProfilePicker(allowBack = false)
             },
-            onContinueGuest = { route = TvRoute.Home }
+            onContinueGuest = { route = TvRoute.ProfilePicker(allowBack = false) }
         )
 
-        is TvRoute.ProfilePicker -> {
-            val u = user
-            if (u == null) {
+        is TvRoute.ProfilePicker -> ProfilePickerScreen(
+            user = user,
+            activeProfileId = activeProfileId,
+            apiClient = apiClient,
+            onSelectProfile = { pid ->
+                selectProfile(pid)
                 route = TvRoute.Home
-            } else {
-                ProfilePickerScreen(
-                    user = u,
-                    activeProfileId = activeProfileId,
-                    apiClient = apiClient,
-                    onSelectProfile = { pid ->
-                        selectProfile(pid)
-                        route = TvRoute.Home
-                    },
-                    onBack = if (r.allowBack) ({ route = TvRoute.Account }) else null
-                )
-            }
-        }
+            },
+            onOpenQrLogin = { route = TvRoute.Auth },
+            onBack = if (r.allowBack) ({ route = TvRoute.Account }) else null
+        )
 
         is TvRoute.Home -> HomeScreen(
             items = visibleItems,
             favorites = favorites,
             progressMap = progressMap,
             activeProfileName = activeProfileName,
-            isKidProfile = activeChild?.isKid == true,
+            isKidProfile = isKidProfile,
             isRefreshing = isRefreshing,
             onOpenDetails = { item -> route = TvRoute.Details(item) },
             onQuickPlay = { item ->
@@ -339,7 +373,7 @@ fun TvAppRoot(
                     apiClient.logout()
                     user = null
                     selectProfile(SessionStore.PROFILE_ADULT)
-                    route = if (requireAuthToWatch) TvRoute.Auth else TvRoute.Home
+                    route = if (requireAuthToWatch) TvRoute.Auth else TvRoute.ProfilePicker(allowBack = false)
                 }
             },
             onBack = { route = TvRoute.Home }

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,19 +20,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LiveTv
-import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SmartToy
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,13 +67,13 @@ import plus.ikino.tv.ui.components.TvActionButton
 import plus.ikino.tv.ui.components.TvPosterCard
 import plus.ikino.tv.ui.theme.KinoColors
 
-enum class HomeSection(val label: String, val icon: ImageVector) {
-    HOME("Главная", Icons.Rounded.Home),
-    MOVIES("Фильмы", Icons.Rounded.Movie),
-    SERIES("Сериалы", Icons.Rounded.LiveTv),
-    CARTOONS("Мультфильмы", Icons.Rounded.SmartToy),
-    ANIME("Аниме", Icons.Rounded.Star),
-    FAVORITES("Избранное", Icons.Rounded.Bookmark)
+enum class HomeSection(val label: String) {
+    HOME("Главная"),
+    MOVIES("Фильмы"),
+    SERIES("Сериалы"),
+    CARTOONS("Мультфильмы"),
+    ANIME("Аниме"),
+    FAVORITES("Избранное")
 }
 
 @Composable
@@ -128,7 +123,7 @@ fun HomeScreen(
                     add("Продолжить просмотр" to continueItems.take(24))
                 }
                 val newest = sectionItems.sortedByDescending { it.year ?: 0 }.take(24)
-                if (newest.isNotEmpty()) add("Новинки и рекомендации" to newest)
+                if (newest.isNotEmpty()) add("Новинки" to newest)
                 val movies = sectionItems.filter { it.type.equals("Фильм", true) }.take(24)
                 if (movies.isNotEmpty()) add("Фильмы" to movies)
                 val series = sectionItems.filter { it.type.equals("Сериал", true) }.take(24)
@@ -151,98 +146,24 @@ fun HomeScreen(
         }
     }
 
-    Row(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(KinoColors.Background)
+            .background(Color.Black)
     ) {
-        // Left TV Navigation Rail
-        Column(
-            modifier = Modifier
-                .width(196.dp)
-                .fillMaxHeight()
-                .background(Color(0xFF0A0A0F))
-                .border(width = 1.dp, color = Color(0x14FFFFFF))
-                .padding(vertical = 22.dp, horizontal = 14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    KinoWordmark(fontSize = 26)
-                    if (isKidProfile) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(Color(0xFF38BDF8))
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "KIDS",
-                                color = Color.Black,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Black
-                            )
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(22.dp))
-
-                RailItem(
-                    label = "Поиск",
-                    icon = Icons.Rounded.Search,
-                    selected = false,
-                    onClick = onOpenSearch
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-
-                HomeSection.values().forEach { section ->
-                    RailItem(
-                        label = section.label,
-                        icon = section.icon,
-                        selected = activeSection == section,
-                        onClick = { activeSection = section }
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                }
-            }
-
-            Column {
-                RailItem(
-                    label = if (isRefreshing) "Обновление…" else "Обновить",
-                    icon = Icons.Rounded.Refresh,
-                    selected = false,
-                    onClick = onRefresh
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                RailItem(
-                    label = activeProfileName,
-                    icon = Icons.Rounded.Person,
-                    selected = false,
-                    onClick = onOpenAccount
-                )
-            }
-        }
-
-        // Main scrollable catalog area
+        // Full-bleed scrollable catalog on pure black
         LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            contentPadding = PaddingValues(bottom = 36.dp)
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 40.dp)
         ) {
-            // Hero Banner
+            // Full-bleed cinematic Hero Banner
             item(key = "hero") {
                 val featured = heroItem
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(310.dp)
-                        .background(KinoColors.Surface)
+                        .height(380.dp)
+                        .background(Color.Black)
                 ) {
                     val backdropUrl = featured?.resolveBackdropUrl()
                     if (backdropUrl != null) {
@@ -258,14 +179,14 @@ fun HomeScreen(
                         )
                     }
 
-                    // Cinematic readability scrims
+                    // Minimalist cinema scrims fading cleanly into #000000
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .background(
                                 Brush.horizontalGradient(
-                                    0f to KinoColors.Background.copy(alpha = 0.96f),
-                                    0.48f to KinoColors.Background.copy(alpha = 0.72f),
+                                    0f to Color.Black.copy(alpha = 0.94f),
+                                    0.46f to Color.Black.copy(alpha = 0.62f),
                                     1f to Color.Transparent
                                 )
                             )
@@ -275,9 +196,10 @@ fun HomeScreen(
                             .fillMaxSize()
                             .background(
                                 Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.65f to KinoColors.Background.copy(alpha = 0.55f),
-                                    1f to KinoColors.Background
+                                    0f to Color.Black.copy(alpha = 0.65f),
+                                    0.24f to Color.Transparent,
+                                    0.68f to Color.Black.copy(alpha = 0.55f),
+                                    1f to Color.Black
                                 )
                             )
                     )
@@ -288,19 +210,19 @@ fun HomeScreen(
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
-                                .fillMaxWidth(0.68f)
-                                .padding(start = 30.dp, end = 20.dp, bottom = 24.dp)
+                                .fillMaxWidth(0.62f)
+                                .padding(start = 48.dp, end = 24.dp, bottom = 26.dp)
                         ) {
                             Text(
                                 text = featured.title,
                                 color = Color.White,
-                                fontSize = 32.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 36.sp,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 2,
-                                lineHeight = 36.sp,
+                                lineHeight = 40.sp,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(10.dp))
                             Row(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -319,24 +241,24 @@ fun HomeScreen(
                                 }.joinToString(" • ")
                                 Text(
                                     text = meta,
-                                    color = KinoColors.TextSecondary,
+                                    color = Color.White.copy(alpha = 0.72f),
                                     fontSize = 13.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
                             featured.description?.takeIf { it.isNotBlank() }?.let { desc ->
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Text(
                                     text = desc,
-                                    color = KinoColors.TextSecondary,
+                                    color = Color.White.copy(alpha = 0.78f),
                                     fontSize = 14.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
-                                    lineHeight = 19.sp
+                                    lineHeight = 20.sp
                                 )
                             }
-                            Spacer(modifier = Modifier.height(16.dp))
+                            Spacer(modifier = Modifier.height(18.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 TvActionButton(
                                     text = if (prog != null && prog.currentTime > 10) "Продолжить" else "Смотреть",
@@ -361,7 +283,7 @@ fun HomeScreen(
                             Text(
                                 text = "Каталог пока пуст",
                                 color = KinoColors.TextSecondary,
-                                fontSize = 18.sp
+                                fontSize = 17.sp
                             )
                         }
                     }
@@ -378,7 +300,7 @@ fun HomeScreen(
                     ) {
                         Text(
                             text = if (activeSection == HomeSection.FAVORITES) {
-                                "В избранном пока пусто. Отмечайте фильмы кнопкой «В избранное»."
+                                "В избранном пока пусто."
                             } else {
                                 "В этом разделе пока нет доступных тайтлов."
                             },
@@ -393,12 +315,12 @@ fun HomeScreen(
                         Text(
                             text = rowTitle,
                             color = Color.White,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(start = 30.dp, bottom = 12.dp)
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(start = 48.dp, bottom = 12.dp)
                         )
                         LazyRow(
-                            contentPadding = PaddingValues(horizontal = 30.dp),
+                            contentPadding = PaddingValues(horizontal = 48.dp),
                             horizontalArrangement = Arrangement.spacedBy(16.dp)
                         ) {
                             items(rowItems, key = { "${rowTitle}_${it.botId}" }) { item ->
@@ -415,38 +337,100 @@ fun HomeScreen(
                 }
             }
         }
+
+        // Minimalist overlaid TOP navigation bar (no left sidebar)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(72.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Black.copy(alpha = 0.88f),
+                        0.65f to Color.Black.copy(alpha = 0.42f),
+                        1f to Color.Transparent
+                    )
+                )
+                .padding(horizontal = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            // Left: real handwritten Kino+ logo
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                KinoWordmark(height = 28.dp)
+                if (isKidProfile) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color(0xFFE62D26))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "kids",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            // Center: clean text tabs with subtle underline indicator
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(26.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HomeSection.values().forEach { section ->
+                    TopNavTab(
+                        label = section.label,
+                        selected = activeSection == section,
+                        onClick = { activeSection = section }
+                    )
+                }
+            }
+
+            // Right: minimal Search, Refresh, Account icons
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TopIconButton(
+                    icon = Icons.Rounded.Search,
+                    contentDescription = "Поиск",
+                    onClick = onOpenSearch
+                )
+                TopIconButton(
+                    icon = Icons.Rounded.Refresh,
+                    contentDescription = if (isRefreshing) "Обновление" else "Обновить",
+                    onClick = onRefresh
+                )
+                TopIconButton(
+                    icon = Icons.Rounded.Person,
+                    contentDescription = activeProfileName,
+                    onClick = onOpenAccount
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun RailItem(
+private fun TopNavTab(
     label: String,
-    icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
-    val bg = when {
+    val textColor = when {
         focused -> Color.White
-        selected -> KinoColors.Accent.copy(alpha = 0.22f)
-        else -> Color.Transparent
-    }
-    val fg = when {
-        focused -> Color.Black
-        selected -> KinoColors.Accent
-        else -> KinoColors.TextSecondary
+        selected -> Color.White
+        else -> Color.White.copy(alpha = 0.62f)
     }
 
-    Row(
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(bg)
-            .border(
-                width = if (focused) 2.dp else 0.dp,
-                color = if (focused) KinoColors.Accent else Color.Transparent,
-                shape = RoundedCornerShape(10.dp)
-            )
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .onKeyEvent { event ->
@@ -462,23 +446,71 @@ private fun RailItem(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(vertical = 6.dp, horizontal = 2.dp)
+    ) {
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 15.sp,
+            fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Box(
+            modifier = Modifier
+                .width(if (focused) 28.dp else if (selected) 20.dp else 0.dp)
+                .height(2.dp)
+                .clip(RoundedCornerShape(1.dp))
+                .background(
+                    when {
+                        focused -> KinoColors.AccentRoseBright
+                        selected -> Color.White
+                        else -> Color.Transparent
+                    }
+                )
+        )
+    }
+}
+
+@Composable
+private fun TopIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(if (focused) Color.White else Color.White.copy(alpha = 0.08f))
+            .border(
+                width = if (focused) 1.5.dp else 0.5.dp,
+                color = if (focused) Color.White else Color.White.copy(alpha = 0.14f),
+                shape = CircleShape
+            )
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .onKeyEvent { event ->
+                if (event.type == KeyEventType.KeyUp &&
+                    (event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter)
+                ) {
+                    onClick()
+                    true
+                } else false
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
-            contentDescription = null,
-            tint = fg,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Text(
-            text = label,
-            color = fg,
-            fontSize = 14.sp,
-            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            contentDescription = contentDescription,
+            tint = if (focused) Color.Black else Color.White,
+            modifier = Modifier.size(19.dp)
         )
     }
 }

@@ -35,6 +35,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+import plus.ikino.tv.BuildConfig
 import plus.ikino.tv.KinoTvApp
 import plus.ikino.tv.ui.components.TvActionButton
 
@@ -51,7 +52,11 @@ fun IntroVideoScreen(
 
     val exoPlayer = remember {
         val dsFactory = OkHttpDataSource.Factory(app.okHttpClient).apply {
-            val headers = mutableMapOf<String, String>()
+            val baseOrigin = BuildConfig.API_BASE_URL.trimEnd('/')
+            val headers = mutableMapOf(
+                "Origin" to baseOrigin,
+                "Referer" to "$baseOrigin/"
+            )
             if (!sessionToken.isNullOrBlank()) {
                 headers["Authorization"] = "Bearer $sessionToken"
             }

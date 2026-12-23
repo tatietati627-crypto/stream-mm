@@ -148,12 +148,12 @@ fun AccountScreen(
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TvActionButton(
+                    text = "Сменить профиль",
+                    icon = Icons.Rounded.SwitchAccount,
+                    onClick = onSwitchProfile
+                )
                 if (user != null) {
-                    TvActionButton(
-                        text = "Сменить профиль",
-                        icon = Icons.Rounded.SwitchAccount,
-                        onClick = onSwitchProfile
-                    )
                     TvActionButton(
                         text = "Выйти",
                         icon = Icons.Rounded.Logout,

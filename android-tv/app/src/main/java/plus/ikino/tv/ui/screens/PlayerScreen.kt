@@ -66,12 +66,14 @@ import androidx.media3.common.MediaItem as ExoMediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
+import plus.ikino.tv.BuildConfig
 import plus.ikino.tv.KinoTvApp
 import plus.ikino.tv.data.PlaybackRequest
 import plus.ikino.tv.data.WatchProgressEntry
@@ -134,7 +136,11 @@ fun PlayerScreen(
 
     val exoPlayer = remember {
         val dsFactory = OkHttpDataSource.Factory(app.okHttpClient).apply {
-            val headers = mutableMapOf<String, String>()
+            val baseOrigin = BuildConfig.API_BASE_URL.trimEnd('/')
+            val headers = mutableMapOf(
+                "Origin" to baseOrigin,
+                "Referer" to "$baseOrigin/"
+            )
             if (!sessionToken.isNullOrBlank()) {
                 headers["Authorization"] = "Bearer $sessionToken"
             }
@@ -207,7 +213,20 @@ fun PlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
-                errorText = "Не удалось воспроизвести видео: ${error.errorCodeName}"
+                val httpErr = generateSequence<Throwable>(error) { it.cause }
+                    .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+                    .firstOrNull()
+                errorText = when (httpErr?.responseCode) {
+                    401 -> "Нужно войти в аккаунт для просмотра (HTTP 401)"
+                    403 -> "Сервер отклонил поток видео (HTTP 403)"
+                    404 -> "Видеофайл не найден (HTTP 404)"
+                    503 -> "Сервер временно занят, попробуйте ещё раз (HTTP 503)"
+                    else -> if (httpErr != null) {
+                        "Не удалось загрузить видео (HTTP ${httpErr.responseCode})"
+                    } else {
+                        "Не удалось воспроизвести видео: ${error.errorCodeName}"
+                    }
+                }
                 controlsVisible = true
             }
         }

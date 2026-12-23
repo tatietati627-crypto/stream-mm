@@ -3,6 +3,7 @@ package plus.ikino.tv.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -47,6 +49,7 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -54,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import plus.ikino.tv.R
 import plus.ikino.tv.data.MediaItem
 import plus.ikino.tv.data.WatchProgressEntry
 import plus.ikino.tv.ui.theme.KinoColors
@@ -61,24 +65,59 @@ import plus.ikino.tv.ui.theme.KinoColors
 @Composable
 fun KinoWordmark(
     modifier: Modifier = Modifier,
-    fontSize: Int = 28
+    height: Dp = 32.dp
 ) {
-    Row(
+    // Renders the real handwritten Kino+ SVG vector logo from the website.
+    Image(
+        painter = painterResource(id = R.drawable.ic_kino_wordmark),
+        contentDescription = "Kino+",
+        contentScale = ContentScale.Fit,
+        modifier = modifier.height(height)
+    )
+}
+
+@Composable
+fun KidsRainbowAvatar(
+    modifier: Modifier = Modifier
+) {
+    // Exact 4-stripe rainbow background + white-outlined red "kids" sticker from miniapp.html.
+    Box(
         modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = "Kino",
-            color = Color.White,
-            fontSize = fontSize.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = (-0.8).sp
-        )
-        Text(
-            text = "+",
-            color = KinoColors.Accent,
-            fontSize = (fontSize + 2).sp,
-            fontWeight = FontWeight.Black
+        Row(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(Brush.verticalGradient(listOf(Color(0xFF1BB56C), Color(0xFF0B6F3D))))
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(Brush.verticalGradient(listOf(Color(0xFFFFCD38), Color(0xFFF04E23))))
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(Brush.verticalGradient(listOf(Color(0xFFFF78AA), Color(0xFFF262A2))))
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(Brush.verticalGradient(listOf(Color(0xFFC1A8FF), Color(0xFF246AFF))))
+            )
+        }
+        Image(
+            painter = painterResource(id = R.drawable.ic_kids_sticker),
+            contentDescription = "Kino+ Kids",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxWidth(0.78f)
+                .aspectRatio(118f / 63f)
         )
     }
 }
@@ -94,24 +133,28 @@ fun TvActionButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused && enabled) 1.05f else 1f,
+        targetValue = if (focused && enabled) 1.04f else 1f,
         animationSpec = tween(durationMillis = 120),
         label = "btnScale"
     )
     val bgColor = when {
         !enabled -> KinoColors.Surface
         primary && focused -> Color.White
-        primary -> KinoColors.Accent
+        primary -> Color.White
         focused -> Color.White
-        else -> KinoColors.SurfaceElevated
+        else -> Color.White.copy(alpha = 0.12f)
     }
     val contentColor = when {
         !enabled -> KinoColors.TextMuted
+        primary -> Color.Black
         focused -> Color.Black
-        primary -> Color.White
-        else -> KinoColors.TextPrimary
+        else -> Color.White
     }
-    val borderColor = if (focused && enabled) KinoColors.Accent else KinoColors.Border
+    val borderColor = when {
+        focused && enabled -> KinoColors.Accent
+        primary -> Color.Transparent
+        else -> Color.White.copy(alpha = 0.18f)
+    }
 
     Surface(
         modifier = modifier
@@ -134,12 +177,12 @@ fun TvActionButton(
                 indication = null,
                 onClick = onClick
             ),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         color = bgColor,
         border = BorderStroke(if (focused) 2.dp else 1.dp, borderColor)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 11.dp),
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -148,15 +191,15 @@ fun TvActionButton(
                     imageVector = icon,
                     contentDescription = null,
                     tint = contentColor,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(19.dp)
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(7.dp))
             }
             Text(
                 text = text,
                 color = contentColor,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
                 softWrap = false
             )
@@ -173,14 +216,14 @@ fun TvChipButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.05f else 1f,
+        targetValue = if (focused) 1.04f else 1f,
         animationSpec = tween(durationMillis = 100),
         label = "chipScale"
     )
     val bg = when {
         focused -> Color.White
-        selected -> KinoColors.Accent.copy(alpha = 0.28f)
-        else -> KinoColors.SurfaceElevated
+        selected -> Color.White.copy(alpha = 0.22f)
+        else -> Color.White.copy(alpha = 0.08f)
     }
     val fg = when {
         focused -> Color.Black
@@ -189,16 +232,16 @@ fun TvChipButton(
     }
     val border = when {
         focused -> KinoColors.Accent
-        selected -> KinoColors.Accent
-        else -> KinoColors.Border
+        selected -> Color.White.copy(alpha = 0.5f)
+        else -> Color.White.copy(alpha = 0.14f)
     }
 
     Box(
         modifier = modifier
             .scale(scale)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(9.dp))
             .background(bg)
-            .border(if (focused) 2.dp else 1.dp, border, RoundedCornerShape(10.dp))
+            .border(if (focused) 2.dp else 1.dp, border, RoundedCornerShape(9.dp))
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .onKeyEvent { event ->
@@ -214,14 +257,14 @@ fun TvChipButton(
                 indication = null,
                 onClick = onClick
             )
-            .padding(horizontal = 16.dp, vertical = 9.dp),
+            .padding(horizontal = 15.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = text,
             color = fg,
-            fontSize = 14.sp,
-            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            fontSize = 13.sp,
+            fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1
         )
     }
@@ -235,9 +278,8 @@ fun RatingBadge(
 ) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(Color.Black.copy(alpha = 0.65f))
-            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+            .clip(RoundedCornerShape(5.dp))
+            .background(Color.White.copy(alpha = 0.10f))
             .padding(horizontal = 7.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -252,7 +294,7 @@ fun RatingBadge(
             text = value,
             color = Color.White,
             fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold
+            fontWeight = FontWeight.Medium
         )
     }
 }
@@ -262,7 +304,7 @@ fun TvPosterCard(
     item: MediaItem,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    cardWidth: Dp = 152.dp,
+    cardWidth: Dp = 148.dp,
     progress: WatchProgressEntry? = null,
     isFavorite: Boolean = false,
     onFocused: (() -> Unit)? = null
@@ -303,19 +345,19 @@ fun TvPosterCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(2f / 3f)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(KinoColors.SurfaceElevated)
                 .border(
-                    width = if (focused) 3.dp else 1.dp,
-                    color = if (focused) Color.White else KinoColors.Border,
-                    shape = RoundedCornerShape(12.dp)
+                    width = if (focused) 2.5.dp else 0.5.dp,
+                    color = if (focused) Color.White else Color.White.copy(alpha = 0.08f),
+                    shape = RoundedCornerShape(10.dp)
                 )
         ) {
             if (posterUrl != null) {
                 AsyncImage(
                     model = ImageRequest.Builder(context)
                         .data(posterUrl)
-                        .size(320, 480)
+                        .size(300, 450)
                         .crossfade(120)
                         .build(),
                     contentDescription = item.title,
@@ -324,53 +366,32 @@ fun TvPosterCard(
                 )
             } else {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(KinoColors.SurfaceElevated, KinoColors.Surface)
-                            )
-                        )
-                        .padding(10.dp),
+                    modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = null,
-                        tint = KinoColors.Accent.copy(alpha = 0.7f),
-                        modifier = Modifier.size(36.dp)
+                        tint = Color.White.copy(alpha = 0.35f),
+                        modifier = Modifier.size(32.dp)
                     )
                 }
             }
 
-            // Bottom subtle gradient for badges
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.85f))
-                        )
-                    )
-            )
-
-            // Rating pill
             item.bestRatingText?.let { rating ->
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(7.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color.Black.copy(alpha = 0.76f))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
                 ) {
                     Text(
                         text = rating,
-                        color = KinoColors.RatingGold,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
@@ -379,59 +400,53 @@ fun TvPosterCard(
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(7.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(KinoColors.Accent.copy(alpha = 0.9f))
-                        .padding(4.dp)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color.Black.copy(alpha = 0.72f))
+                        .padding(3.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Bookmark,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = KinoColors.Accent,
                         modifier = Modifier.size(12.dp)
                     )
                 }
             }
 
-            // Continue watching progress bar
             if (progress != null && progress.fraction > 0.01f) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .height(4.dp)
-                        .background(Color.White.copy(alpha = 0.25f))
+                        .height(3.dp)
+                        .background(Color.White.copy(alpha = 0.28f))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth(progress.fraction)
-                            .height(4.dp)
+                            .height(3.dp)
                             .background(KinoColors.Accent)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(7.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = item.title,
-            color = if (focused) Color.White else KinoColors.TextPrimary,
-            fontSize = 13.sp,
-            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+            color = if (focused) Color.White else KinoColors.TextPrimary.copy(alpha = 0.92f),
+            fontSize = 12.sp,
+            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        val subText = buildList {
-            item.year?.let { add(it.toString()) }
-            add(item.type)
-        }.joinToString(" • ")
-        if (subText.isNotBlank()) {
+        item.year?.let { y ->
             Text(
-                text = subText,
+                text = y.toString(),
                 color = KinoColors.TextMuted,
                 fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                maxLines = 1
             )
         }
     }

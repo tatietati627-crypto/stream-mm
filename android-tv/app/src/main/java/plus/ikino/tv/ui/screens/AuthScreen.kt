@@ -150,8 +150,8 @@ fun AuthScreen(
             .fillMaxSize()
             .background(
                 Brush.radialGradient(
-                    colors = listOf(Color(0xFF210E1A), KinoColors.Background),
-                    radius = 1100f
+                    colors = listOf(Color(0xFF140912), KinoColors.Background),
+                    radius = 1000f
                 )
             )
             .padding(horizontal = 56.dp, vertical = 38.dp)
@@ -164,7 +164,7 @@ fun AuthScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    KinoWordmark(fontSize = 32)
+                    KinoWordmark(height = 36.dp)
                     Spacer(modifier = Modifier.width(14.dp))
                     Text(
                         text = "Вход в аккаунт",
