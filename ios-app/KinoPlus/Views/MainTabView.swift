@@ -1,19 +1,20 @@
 import SwiftUI
+import UIKit
 
-enum MainTab: Int, CaseIterable {
+enum MainTab: Int, CaseIterable, Hashable {
     case home
     case movies
-    case search
     case favorites
     case account
+    case search
 
     var title: String {
         switch self {
         case .home: return "Главная"
         case .movies: return "Фильмы"
-        case .search: return "Поиск"
         case .favorites: return "Избранное"
         case .account: return "Профиль"
+        case .search: return "Поиск"
         }
     }
 
@@ -21,11 +22,13 @@ enum MainTab: Int, CaseIterable {
         switch self {
         case .home: return "house.fill"
         case .movies: return "film.fill"
-        case .search: return "magnifyingglass"
         case .favorites: return "bookmark.fill"
         case .account: return "person.fill"
+        case .search: return "magnifyingglass"
         }
     }
+
+    static let primaryTabs: [MainTab] = [.home, .movies, .favorites, .account]
 }
 
 struct MainTabView: View {
@@ -33,65 +36,276 @@ struct MainTabView: View {
     @State private var selectedTab: MainTab = .home
 
     var body: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            nativeLiquidGlassTabView
+        } else {
+            customFluidGlassTabContainer
+        }
+        #else
+        customFluidGlassTabContainer
+        #endif
+    }
+
+    #if compiler(>=6.2)
+    @available(iOS 26.0, *)
+    private var nativeLiquidGlassTabView: some View {
+        TabView(selection: $selectedTab) {
+            Tab("Главная", systemImage: "house.fill", value: MainTab.home) {
+                HomeView()
+            }
+            Tab("Фильмы", systemImage: "film.fill", value: MainTab.movies) {
+                MoviesView()
+            }
+            Tab("Избранное", systemImage: "bookmark.fill", value: MainTab.favorites) {
+                FavoritesView()
+            }
+            Tab("Профиль", systemImage: "person.fill", value: MainTab.account) {
+                AccountView()
+            }
+            Tab(value: MainTab.search, role: .search) {
+                SearchView()
+            }
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .tint(KinoPalette.accentBright)
+    }
+    #endif
+
+    private var customFluidGlassTabContainer: some View {
+        FluidGlassTabContainer(selectedTab: $selectedTab)
+    }
+}
+
+/// Persistent multi-tab container with an interactive drag-to-scrub Liquid Glass pill
+/// and detached circular Search orb matching Apple's iOS 26 silhouette.
+private struct FluidGlassTabContainer: View {
+    @Binding var selectedTab: MainTab
+    @State private var keyboardVisible = false
+    @State private var dragOffsetX: CGFloat? = nil
+    @State private var isPressingBar = false
+    @State private var barPulse = false
+    @State private var hoveredTabIndex: Int? = nil
+
+    var body: some View {
         ZStack(alignment: .bottom) {
             Color.black.ignoresSafeArea()
 
-            Group {
-                switch selectedTab {
-                case .home:
-                    HomeView()
-                case .movies:
-                    MoviesView()
-                case .search:
-                    SearchView()
-                case .favorites:
-                    FavoritesView()
-                case .account:
-                    AccountView()
-                }
+            // Keep all 5 tabs alive in memory so scroll positions & hero state never reset!
+            ZStack {
+                HomeView()
+                    .opacity(selectedTab == .home ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .home)
+                    .accessibilityHidden(selectedTab != .home)
+
+                MoviesView()
+                    .opacity(selectedTab == .movies ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .movies)
+                    .accessibilityHidden(selectedTab != .movies)
+
+                FavoritesView()
+                    .opacity(selectedTab == .favorites ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .favorites)
+                    .accessibilityHidden(selectedTab != .favorites)
+
+                AccountView()
+                    .opacity(selectedTab == .account ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .account)
+                    .accessibilityHidden(selectedTab != .account)
+
+                SearchView()
+                    .opacity(selectedTab == .search ? 1 : 0)
+                    .allowsHitTesting(selectedTab == .search)
+                    .accessibilityHidden(selectedTab != .search)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Floating Liquid Glass bottom navigation capsule
-            floatingTabBar
-                .padding(.horizontal, 18)
-                .padding(.bottom, 10)
-        }
-        .ignoresSafeArea(.keyboard, edges: .bottom)
-    }
-
-    private var floatingTabBar: some View {
-        HStack(spacing: 2) {
-            ForEach(MainTab.allCases, id: \.self) { tab in
-                let isSelected = selectedTab == tab
-                Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                        selectedTab = tab
-                    }
-                } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: tab.icon)
-                            .font(.system(size: 16, weight: isSelected ? .bold : .medium))
-                        Text(tab.title)
-                            .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(isSelected ? .white : .white.opacity(0.58))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background {
-                        if isSelected {
-                            Capsule()
-                                .fill(Color.white.opacity(0.18))
-                        }
-                    }
+            if !keyboardVisible {
+                HStack(spacing: 12) {
+                    liquidGlassPillBar
+                    detachedSearchOrb
                 }
-                .buttonStyle(.plain)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .frame(maxWidth: 520)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 5)
-        .frame(maxWidth: 480)
+        .ignoresSafeArea(.keyboard, edges: .bottom)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                keyboardVisible = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                keyboardVisible = false
+            }
+        }
+    }
+
+    private var liquidGlassPillBar: some View {
+        let tabs = MainTab.primaryTabs
+        let activeIdx = tabs.firstIndex(of: selectedTab)
+        let showLens = activeIdx != nil || hoveredTabIndex != nil
+
+        return GeometryReader { geo in
+            let innerPadding: CGFloat = 5
+            let usableWidth = max(1, geo.size.width - innerPadding * 2)
+            let slotWidth = usableWidth / CGFloat(tabs.count)
+            let targetIdx = hoveredTabIndex ?? activeIdx ?? 0
+            let restingX = innerPadding + CGFloat(targetIdx) * slotWidth
+            let clampedDragX: CGFloat = {
+                if let dx = dragOffsetX {
+                    let minX = innerPadding
+                    let maxX = geo.size.width - innerPadding - slotWidth
+                    return min(max(dx - slotWidth * 0.5, minX), maxX)
+                }
+                return restingX
+            }()
+
+            ZStack(alignment: .leading) {
+                // Sliding fluid Liquid Glass lens droplet
+                if showLens {
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color.white.opacity(isPressingBar ? 0.32 : 0.22),
+                                    Color.white.opacity(isPressingBar ? 0.14 : 0.10)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(
+                                    LinearGradient(
+                                        colors: [
+                                            Color.white.opacity(0.65),
+                                            Color.white.opacity(0.16),
+                                            Color.white.opacity(0.32)
+                                        ],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 0.8
+                                )
+                        )
+                        .shadow(color: Color.white.opacity(isPressingBar ? 0.22 : 0.08), radius: 10, x: 0, y: 0)
+                        .frame(width: slotWidth, height: geo.size.height - innerPadding * 2)
+                        .scaleEffect(
+                            x: isPressingBar ? 1.12 : (barPulse ? 1.07 : 1.0),
+                            y: isPressingBar ? 0.94 : (barPulse ? 0.96 : 1.0)
+                        )
+                        .offset(x: clampedDragX)
+                        .animation(
+                            dragOffsetX != nil
+                                ? .interactiveSpring(response: 0.18, dampingFraction: 0.72)
+                                : .spring(response: 0.40, dampingFraction: 0.66, blendDuration: 0.1),
+                            value: clampedDragX
+                        )
+                        .animation(.spring(response: 0.28, dampingFraction: 0.58), value: isPressingBar)
+                        .animation(.spring(response: 0.28, dampingFraction: 0.58), value: barPulse)
+                }
+
+                // Tab icons + crisp labels
+                HStack(spacing: 0) {
+                    ForEach(Array(tabs.enumerated()), id: \.element) { idx, tab in
+                        let isSelected = (hoveredTabIndex ?? activeIdx) == idx
+                        VStack(spacing: 3) {
+                            Image(systemName: tab.icon)
+                                .font(.system(size: isSelected ? 18 : 16, weight: isSelected ? .bold : .medium))
+                                .scaleEffect(isSelected ? 1.08 : 1.0)
+                                .symbolEffect(.bounce, value: isSelected && barPulse)
+                            Text(tab.title)
+                                .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                        }
+                        .foregroundStyle(isSelected ? .white : .white.opacity(0.60))
+                        .frame(width: slotWidth, height: geo.size.height)
+                        .contentShape(Rectangle())
+                    }
+                }
+                .padding(.horizontal, innerPadding)
+            }
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        let x = value.location.x
+                        let rawIdx = Int(((x - innerPadding) / slotWidth).rounded(.down))
+                        let idx = min(max(0, rawIdx), tabs.count - 1)
+                        let moving = abs(value.translation.width) > 4
+
+                        if !isPressingBar {
+                            isPressingBar = true
+                            KinoHaptics.tap(.soft)
+                        }
+                        if moving {
+                            dragOffsetX = x
+                        }
+                        if hoveredTabIndex != idx {
+                            if hoveredTabIndex != nil {
+                                KinoHaptics.selection()
+                            }
+                            hoveredTabIndex = idx
+                        }
+                    }
+                    .onEnded { value in
+                        let x = value.location.x
+                        let rawIdx = Int(((x - innerPadding) / slotWidth).rounded(.down))
+                        let idx = min(max(0, rawIdx), tabs.count - 1)
+                        let targetTab = tabs[idx]
+
+                        isPressingBar = false
+                        dragOffsetX = nil
+                        hoveredTabIndex = nil
+
+                        if selectedTab != targetTab {
+                            KinoHaptics.selection()
+                            withAnimation(.spring(response: 0.36, dampingFraction: 0.68)) {
+                                selectedTab = targetTab
+                            }
+                            triggerLensPulse()
+                        } else {
+                            triggerLensPulse()
+                        }
+                    }
+            )
+        }
+        .frame(height: 60)
         .kinoGlass(in: Capsule(), interactive: true)
+        .scaleEffect(isPressingBar ? 1.03 : 1.0)
+        .animation(.spring(response: 0.28, dampingFraction: 0.62), value: isPressingBar)
+    }
+
+    private var detachedSearchOrb: some View {
+        let isSearchSelected = selectedTab == .search
+        return Button {
+            KinoHaptics.tap(.light)
+            withAnimation(.spring(response: 0.34, dampingFraction: 0.68)) {
+                selectedTab = .search
+            }
+        } label: {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 20, weight: isSearchSelected ? .bold : .semibold))
+                .foregroundStyle(isSearchSelected ? KinoPalette.accentBright : .white)
+                .frame(width: 60, height: 60)
+                .kinoGlass(
+                    in: Circle(),
+                    interactive: true,
+                    tint: isSearchSelected ? KinoPalette.accent.opacity(0.45) : nil
+                )
+        }
+        .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.12))
+    }
+
+    private func triggerLensPulse() {
+        barPulse = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            barPulse = false
+        }
     }
 }

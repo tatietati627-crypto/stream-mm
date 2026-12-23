@@ -41,11 +41,12 @@ struct AuthView: View {
                         KinoWordmarkView(height: 44)
                             .padding(.top, 8)
 
-                        // Liquid Glass method picker
-                        HStack(spacing: 6) {
+                        // Liquid Glass method picker with fluid selection
+                        HStack(spacing: 4) {
                             ForEach(AuthMethod.allCases, id: \.self) { m in
                                 Button {
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
+                                    KinoHaptics.selection()
+                                    withAnimation(.spring(response: 0.34, dampingFraction: 0.72)) {
                                         method = m
                                         errorMsg = nil
                                         infoMsg = nil
@@ -53,15 +54,18 @@ struct AuthView: View {
                                 } label: {
                                     Text(m.rawValue)
                                         .font(.system(size: 14, weight: method == m ? .semibold : .medium))
-                                        .foregroundStyle(method == m ? .black : .white.opacity(0.82))
+                                        .foregroundStyle(method == m ? .black : .white.opacity(0.84))
                                         .frame(maxWidth: .infinity)
                                         .padding(.vertical, 9)
-                                        .background(
-                                            method == m ? Color.white : Color.clear,
-                                            in: Capsule()
-                                        )
+                                        .background {
+                                            if method == m {
+                                                Capsule()
+                                                    .fill(Color.white)
+                                                    .shadow(color: Color.white.opacity(0.25), radius: 6, x: 0, y: 1)
+                                            }
+                                        }
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.03))
                             }
                         }
                         .padding(4)
@@ -181,10 +185,10 @@ struct AuthView: View {
                     .foregroundStyle(.white)
                     .padding(.horizontal, 20)
                     .padding(.vertical, 10)
+                    .kinoGlass(in: Capsule(), interactive: true)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.07))
             .disabled(qrLoading)
-            .kinoGlass(in: Capsule(), interactive: true)
         }
     }
 

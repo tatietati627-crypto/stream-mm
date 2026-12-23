@@ -35,8 +35,32 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Show Xcode version
+      - name: Select newest available Xcode (prefers Xcode 26 for native Liquid Glass)
         run: |
+          echo "Installed Xcode versions:"
+          ls -d /Applications/Xcode*.app || true
+          NEWEST_XCODE="$(python3 -c '
+          import glob, plistlib, os
+          best = None
+          for app in glob.glob("/Applications/Xcode*.app"):
+              plist = os.path.join(app, "Contents", "Info.plist")
+              if not os.path.isfile(plist):
+                  continue
+              try:
+                  with open(plist, "rb") as f:
+                      ver = plistlib.load(f).get("CFBundleShortVersionString", "0")
+                  parts = tuple(int(p) for p in ver.split(".") if p.isdigit())
+                  if best is None or parts > best[0]:
+                      best = (parts, app)
+              except Exception:
+                  pass
+          if best:
+              print(best[1])
+          ' || true)"
+          if [ -n "$NEWEST_XCODE" ]; then
+            echo "Selecting: $NEWEST_XCODE"
+            sudo xcode-select -s "$NEWEST_XCODE/Contents/Developer"
+          fi
           xcodebuild -version
           swift --version
 

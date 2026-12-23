@@ -104,7 +104,7 @@ struct DetailsView: View {
                                 .padding(.vertical, 13)
                                 .background(Color.white, in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.04))
 
                             Button {
                                 store.toggleFavorite(item)
@@ -113,9 +113,9 @@ struct DetailsView: View {
                                     .font(.system(size: 17, weight: .semibold))
                                     .foregroundStyle(isFav ? KinoPalette.accentBright : .white)
                                     .frame(width: 48, height: 48)
+                                    .kinoGlass(in: Circle(), interactive: true)
                             }
-                            .buttonStyle(.plain)
-                            .kinoGlass(in: Circle(), interactive: true)
+                            .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.12))
                         }
 
                         // Meta line
@@ -148,18 +148,12 @@ struct DetailsView: View {
                                     HStack(spacing: 8) {
                                         ForEach(ep.audioTracks) { track in
                                             let isSelected = (selectedTrackStreamId ?? ep.audioTracks.first?.streamId) == track.streamId
-                                            Button {
+                                            KinoGlassChip(
+                                                title: track.voice.isEmpty ? track.label : track.voice,
+                                                isSelected: isSelected
+                                            ) {
                                                 selectedTrackStreamId = track.streamId
-                                            } label: {
-                                                Text(track.voice.isEmpty ? track.label : track.voice)
-                                                    .font(.system(size: 12, weight: .semibold))
-                                                    .foregroundStyle(isSelected ? .black : .white)
-                                                    .padding(.horizontal, 14)
-                                                    .padding(.vertical, 8)
-                                                    .background(isSelected ? Color.white : Color.clear, in: Capsule())
                                             }
-                                            .buttonStyle(.plain)
-                                            .kinoGlass(in: Capsule(), interactive: true)
                                         }
                                     }
                                 }
@@ -173,20 +167,14 @@ struct DetailsView: View {
                                     ScrollView(.horizontal, showsIndicators: false) {
                                         HStack(spacing: 8) {
                                             ForEach(Array(item.seasons.enumerated()), id: \.offset) { idx, season in
-                                                Button {
+                                                KinoGlassChip(
+                                                    title: "Сезон \(season.season)",
+                                                    isSelected: selectedSeasonIdx == idx
+                                                ) {
                                                     selectedSeasonIdx = idx
                                                     selectedEpisodeIdx = 0
                                                     selectedTrackStreamId = nil
-                                                } label: {
-                                                    Text("Сезон \(season.season)")
-                                                        .font(.system(size: 13, weight: .semibold))
-                                                        .foregroundStyle(selectedSeasonIdx == idx ? .black : .white)
-                                                        .padding(.horizontal, 16)
-                                                        .padding(.vertical, 8)
-                                                        .background(selectedSeasonIdx == idx ? Color.white : Color.clear, in: Capsule())
                                                 }
-                                                .buttonStyle(.plain)
-                                                .kinoGlass(in: Capsule(), interactive: true)
                                             }
                                         }
                                     }
@@ -257,9 +245,9 @@ struct DetailsView: View {
                     .font(.system(size: 14, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 34, height: 34)
+                    .kinoGlass(in: Circle(), interactive: true)
             }
-            .buttonStyle(.plain)
-            .kinoGlass(in: Circle(), interactive: true)
+            .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.12))
             .padding(16)
         }
         .preferredColorScheme(.dark)

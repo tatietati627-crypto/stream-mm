@@ -162,9 +162,9 @@ struct HomeView: View {
                                 .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.white)
                                 .frame(width: 36, height: 36)
+                                .kinoGlass(in: Circle(), interactive: true)
                         }
-                        .buttonStyle(.plain)
-                        .kinoGlass(in: Circle(), interactive: true)
+                        .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.12))
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 54)
@@ -220,7 +220,7 @@ struct HomeView: View {
                                 .padding(.vertical, 11)
                                 .background(Color.white, in: Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.05))
 
                             Button {
                                 store.selectedDetailsItem = featured
@@ -230,9 +230,9 @@ struct HomeView: View {
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 18)
                                     .padding(.vertical, 11)
+                                    .kinoGlass(in: Capsule(), interactive: true)
                             }
-                            .buttonStyle(.plain)
-                            .kinoGlass(in: Capsule(), interactive: true)
+                            .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.07))
 
                             Button {
                                 store.toggleFavorite(featured)
@@ -241,9 +241,9 @@ struct HomeView: View {
                                     .font(.system(size: 15, weight: .semibold))
                                     .foregroundStyle(isFav ? KinoPalette.accentBright : .white)
                                     .frame(width: 40, height: 40)
+                                    .kinoGlass(in: Circle(), interactive: true)
                             }
-                            .buttonStyle(.plain)
-                            .kinoGlass(in: Circle(), interactive: true)
+                            .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.12))
                         }
                         .padding(.top, 4)
 

@@ -140,10 +140,10 @@ struct AccountView: View {
                                         .foregroundStyle(.white)
                                         .padding(.horizontal, 14)
                                         .padding(.vertical, 7)
+                                        .kinoGlass(in: Capsule(), interactive: true)
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.07))
                                 .disabled(checkingUpdate)
-                                .kinoGlass(in: Capsule(), interactive: true)
                             }
                             if let url = updateURL {
                                 Link("Скачать новую версию (.ipa)", destination: url)

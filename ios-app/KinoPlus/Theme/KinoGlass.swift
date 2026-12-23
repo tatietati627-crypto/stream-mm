@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 enum KinoPalette {
     static let background = Color.black
@@ -36,9 +37,25 @@ extension Color {
     }
 }
 
+/// Interactive haptic helper for tactile Liquid Glass controls.
+enum KinoHaptics {
+    static func tap(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+        let generator = UIImpactFeedbackGenerator(style: style)
+        generator.prepare()
+        generator.impactOccurred()
+    }
+
+    static func selection() {
+        let generator = UISelectionFeedbackGenerator()
+        generator.prepare()
+        generator.selectionChanged()
+    }
+}
+
 /// Adaptive Apple Liquid Glass surface:
 /// - On Xcode 26+ (Swift 6.2+) running on iOS 26+, uses real native `.glassEffect(...)`.
-/// - On iOS 17–25 (or Xcode 16 builds), renders a specular frosted glass fallback.
+/// - On iOS 17–25 (or Xcode 16 builds), renders a layered refractive glass surface with
+///   multi-stop specular rim lighting, subtle inner glow, and depth shadow.
 struct KinoLiquidGlassModifier<S: InsettableShape>: ViewModifier {
     let shape: S
     let interactive: Bool
@@ -74,39 +91,95 @@ struct KinoLiquidGlassModifier<S: InsettableShape>: ViewModifier {
             .background {
                 ZStack {
                     shape.fill(.ultraThinMaterial)
+                    // Subtle optical tint
                     if let tint = tint {
-                        shape.fill(tint.opacity(0.22))
+                        shape.fill(tint.opacity(0.24))
                     } else {
-                        shape.fill(Color.white.opacity(0.06))
+                        shape.fill(Color.white.opacity(0.055))
                     }
+                    // Top-left specular dome reflection
                     shape.fill(
                         LinearGradient(
-                            colors: [
-                                Color.white.opacity(0.16),
-                                Color.white.opacity(0.02),
-                                Color.clear
+                            stops: [
+                                .init(color: Color.white.opacity(0.24), location: 0.0),
+                                .init(color: Color.white.opacity(0.06), location: 0.32),
+                                .init(color: Color.clear, location: 0.65),
+                                .init(color: Color.white.opacity(0.07), location: 1.0)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
+                    // Inner dark edge depth for realistic curved glass thickness
+                    shape.stroke(Color.black.opacity(0.28), lineWidth: 2)
+                        .blur(radius: 2)
+                        .clipShape(shape)
                 }
+                .shadow(color: Color.black.opacity(0.50), radius: 16, x: 0, y: 8)
+                .shadow(color: Color.black.opacity(0.24), radius: 4, x: 0, y: 2)
             }
             .overlay {
+                // Multi-stop Fresnel rim light simulating glass refraction
                 shape.strokeBorder(
-                    LinearGradient(
-                        colors: [
-                            Color.white.opacity(0.42),
-                            Color.white.opacity(0.12),
-                            Color.white.opacity(0.24)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
+                    AngularGradient(
+                        gradient: Gradient(stops: [
+                            .init(color: Color.white.opacity(0.62), location: 0.00),
+                            .init(color: Color.white.opacity(0.14), location: 0.22),
+                            .init(color: Color.white.opacity(0.08), location: 0.38),
+                            .init(color: Color.white.opacity(0.46), location: 0.52),
+                            .init(color: Color.white.opacity(0.12), location: 0.74),
+                            .init(color: Color.white.opacity(0.62), location: 1.00)
+                        ]),
+                        center: .center,
+                        angle: .degrees(-35)
                     ),
-                    lineWidth: 0.75
+                    lineWidth: 0.9
                 )
             }
-            .shadow(color: Color.black.opacity(0.45), radius: 14, x: 0, y: 6)
+    }
+}
+
+/// Signature Liquid Glass jelly-press button style:
+/// Swells softly with elastic spring physics and flashes a specular highlight under the finger.
+struct KinoGlassButtonStyle: ButtonStyle {
+    var pressedScale: CGFloat = 1.08
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .brightness(configuration.isPressed ? 0.14 : 0)
+            .scaleEffect(configuration.isPressed ? pressedScale : 1.0)
+            .animation(.interactiveSpring(response: 0.26, dampingFraction: 0.58, blendDuration: 0.12), value: configuration.isPressed)
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if pressed { KinoHaptics.tap(.soft) }
+            }
+    }
+}
+
+/// Reusable animated glass chip / filter pill with clean single-layer selection.
+struct KinoGlassChip: View {
+    let title: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button {
+            KinoHaptics.selection()
+            action()
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                .foregroundStyle(isSelected ? .black : .white.opacity(0.88))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background {
+                    if isSelected {
+                        Capsule().fill(Color.white)
+                    } else {
+                        Color.clear.kinoGlass(in: Capsule(), interactive: true)
+                    }
+                }
+        }
+        .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.06))
     }
 }
 
@@ -119,7 +192,7 @@ extension View {
         modifier(KinoLiquidGlassModifier(shape: shape, interactive: interactive, tint: tint))
     }
 
-    func kinoGlassCard(cornerRadius: CGFloat = 20, interactive: Bool = false) -> some View {
+    func kinoGlassCard(cornerRadius: CGFloat = 22, interactive: Bool = false) -> some View {
         modifier(
             KinoLiquidGlassModifier(
                 shape: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous),

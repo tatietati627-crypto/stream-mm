@@ -45,18 +45,11 @@ struct MoviesView: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach(CatalogFilter.allCases, id: \.self) { f in
-                                Button {
-                                    withAnimation(.easeInOut(duration: 0.2)) { filter = f }
-                                } label: {
-                                    Text(f.rawValue)
-                                        .font(.system(size: 13, weight: filter == f ? .semibold : .medium))
-                                        .foregroundStyle(filter == f ? .black : .white.opacity(0.85))
-                                        .padding(.horizontal, 16)
-                                        .padding(.vertical, 8)
-                                        .background(filter == f ? Color.white : Color.clear, in: Capsule())
+                                KinoGlassChip(title: f.rawValue, isSelected: filter == f) {
+                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
+                                        filter = f
+                                    }
                                 }
-                                .buttonStyle(.plain)
-                                .kinoGlass(in: Capsule(), interactive: true)
                             }
                         }
                         .padding(.horizontal, 18)
