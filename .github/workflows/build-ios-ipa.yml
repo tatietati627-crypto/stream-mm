@@ -14,6 +14,15 @@ on:
           - dark
           - light
         default: dark
+      runner:
+        description: "Раннер GitHub Actions (macos-26-intel обходит очередь arm64)"
+        type: choice
+        options:
+          - macos-26-intel
+          - macos-15-intel
+          - macos-26
+          - macos-latest
+        default: macos-26-intel
   push:
     branches:
       - main
@@ -26,7 +35,7 @@ permissions:
 
 jobs:
   build-ios-ipa:
-    runs-on: macos-latest
+    runs-on: ${{ github.event.inputs.runner || 'macos-26-intel' }}
     defaults:
       run:
         working-directory: ios-app
