@@ -8,7 +8,9 @@ Security properties:
   short-lived HMAC-signed /embed/{token} & /embed-stream/{token} URLs tied to key_id.
 - Crypto Pay (@send) webhooks are verified via HMAC-SHA256 (crypto-pay-api-signature)
   and activated atomically & idempotently via Postgres RPC activate_pro_payment.
-- Rate limits run in-memory per key; daily totals flush to Supabase in batches.
+- Rate limits and concurrent viewer caps run per user account (user_id), so deleting
+  or recreating API keys never resets quotas or concurrency limits. Daily totals
+  flush to Supabase in batches into both per-key and per-account tables.
 """
 
 from __future__ import annotations
@@ -40,6 +42,13 @@ VIEWER_ACTIVE_WINDOW_SEC = 5 * 60  # 5 minutes active slot window
 KEY_CACHE_TTL_SEC = 45.0
 SUB_DURATION_DAYS = 30
 INVOICE_TTL_SEC = 3600
+KEY_CREATION_BURST_LIMIT = 3
+KEY_CREATION_BURST_WINDOW_SEC = 600.0
+KEY_CREATIONS_PER_DAY_LIMITS: dict[str, int] = {
+    "free": 5,
+    "pro": 15,
+    "business": 25,
+}
 
 DOMAIN_RE = re.compile(r"^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9\-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
 UUID_RE = re.compile(r"^[0-9a-fA-F\-]{32,36}$")
@@ -58,6 +67,7 @@ PLAN_CONFIGS: dict[str, dict[str, Any]] = {
         "max_concurrent_viewers": 0,
         "has_player": False,
         "hide_watermark": False,
+        "attribution_required": True,
         "duration_days": None,
     },
     "pro": {
@@ -71,6 +81,7 @@ PLAN_CONFIGS: dict[str, dict[str, Any]] = {
         "max_concurrent_viewers": 15,
         "has_player": True,
         "hide_watermark": False,
+        "attribution_required": False,
         "duration_days": SUB_DURATION_DAYS,
     },
     "business": {
@@ -84,6 +95,7 @@ PLAN_CONFIGS: dict[str, dict[str, Any]] = {
         "max_concurrent_viewers": 120,
         "has_player": True,
         "hide_watermark": True,
+        "attribution_required": False,
         "duration_days": SUB_DURATION_DAYS,
     },
 }
@@ -374,13 +386,15 @@ class DeveloperAPIManager:
             b"kino-dev-key-v1:" + (getattr(auth_manager, "_hmac_key", b"") or self._embed_hmac_key)
         ).digest()
 
-        # In-memory caches & rate limit buckets
+        # In-memory caches & account-level rate limit buckets (keyed by user_id so rotating keys never resets limits)
         self._key_cache: dict[str, tuple[float, dict[str, Any]]] = {}  # key_hash -> (ts, context)
-        self._minute_buckets: dict[str, list[float]] = {}  # key_id -> monotonic timestamps
-        self._daily_counts: dict[tuple[str, str], list[int]] = {}  # (key_id, YYYY-MM-DD) -> [total, player]
-        self._pending_flush: dict[tuple[str, str], list[int]] = {}  # (key_id, YYYY-MM-DD) -> [delta_total, delta_player]
-        self._active_viewers: dict[str, dict[str, float]] = {}  # key_id -> {net_hash: last_seen_monotonic}
+        self._minute_buckets: dict[str, list[float]] = {}  # user_id -> monotonic timestamps
+        self._daily_counts: dict[tuple[str, str], list[int]] = {}  # (user_id, YYYY-MM-DD) -> [total, player]
+        self._pending_flush: dict[tuple[str, str, str], list[int]] = {}  # (user_id, key_id, YYYY-MM-DD) -> [delta_total, delta_player]
+        self._active_viewers: dict[str, dict[str, float]] = {}  # user_id -> {net_hash: last_seen_monotonic}
         self._domain_violations: dict[str, list[tuple[float, str]]] = {}  # key_id -> [(ts, host)]
+        self._key_creation_times: dict[str, list[float]] = {}  # user_id -> monotonic timestamps
+        self._key_creation_daily: dict[tuple[str, str], int] = {}  # (user_id, YYYY-MM-DD) -> creations count
         self._http_session: aiohttp.ClientSession | None = None
         self._flush_lock = asyncio.Lock()
 
@@ -470,21 +484,156 @@ class DeveloperAPIManager:
             "expires_at": _iso_utc(exp_dt) if exp_dt else None,
         }
 
+    async def admin_set_user_subscription(
+        self,
+        user_id: str,
+        *,
+        plan: str = "pro",
+        days: int = 30,
+        extend: bool = True,
+    ) -> tuple[bool, dict[str, Any] | str]:
+        """Grant, extend, or revoke an API subscription for a user (admin bot action)."""
+        if not self.db_configured:
+            return False, "База данных ещё не настроена"
+        uid = str(user_id or "").strip()
+        if not UUID_RE.match(uid):
+            return False, "Некорректный ID пользователя"
+
+        norm_plan = str(plan or "free").strip().lower()
+        if norm_plan not in ("free", "pro", "business"):
+            return False, "Неизвестный тариф (допустимы: free, pro, business)"
+
+        try:
+            d_int = int(days)
+        except Exception:
+            d_int = 30
+
+        st_cur, rows_cur = await self.auth._sb_request(
+            "GET",
+            "api_subscriptions",
+            params={"user_id": f"eq.{uid}", "select": "user_id,plan,status,expires_at", "limit": "1"},
+        )
+        if st_cur != 200:
+            return False, self.auth._describe_sb_error(st_cur, rows_cur, "Ошибка чтения api_subscriptions")
+        cur_row = rows_cur[0] if isinstance(rows_cur, list) and rows_cur else None
+
+        now = _utc_now()
+        if norm_plan == "free" or d_int <= 0:
+            patch_body = {"plan": "free", "status": "canceled", "expires_at": None}
+            if cur_row:
+                st, res = await self.auth._sb_request(
+                    "PATCH",
+                    "api_subscriptions",
+                    params={"user_id": f"eq.{uid}"},
+                    json_body=patch_body,
+                    prefer="return=representation",
+                )
+            else:
+                st, res = await self.auth._sb_request(
+                    "POST",
+                    "api_subscriptions",
+                    json_body={"user_id": uid, **patch_body},
+                    prefer="return=representation",
+                )
+            if st not in (200, 201, 204):
+                return False, self.auth._describe_sb_error(st, res, "Не удалось сбросить подписку")
+            self.invalidate_user_cache(uid)
+            return True, await self.get_user_subscription(uid)
+
+        clamped_days = max(1, min(3650, d_int))
+        cur_plan = str((cur_row or {}).get("plan") or "free").lower()
+        cur_status = str((cur_row or {}).get("status") or "").lower()
+        cur_exp = _parse_iso((cur_row or {}).get("expires_at"))
+        if extend and cur_row and cur_plan == norm_plan and cur_status == "active" and cur_exp and cur_exp > now:
+            new_exp = cur_exp + timedelta(days=clamped_days)
+        else:
+            new_exp = now + timedelta(days=clamped_days)
+
+        sub_body = {"plan": norm_plan, "status": "active", "expires_at": _iso_utc(new_exp)}
+        if cur_row:
+            st, res = await self.auth._sb_request(
+                "PATCH",
+                "api_subscriptions",
+                params={"user_id": f"eq.{uid}"},
+                json_body=sub_body,
+                prefer="return=representation",
+            )
+        else:
+            st, res = await self.auth._sb_request(
+                "POST",
+                "api_subscriptions",
+                json_body={"user_id": uid, **sub_body},
+                prefer="return=representation",
+            )
+        if st not in (200, 201, 204):
+            return False, self.auth._describe_sb_error(st, res, "Не удалось обновить подписку")
+
+        self.invalidate_user_cache(uid)
+        return True, await self.get_user_subscription(uid)
+
+    async def admin_list_active_subscriptions(self, limit: int = 20) -> list[dict[str, Any]]:
+        """List active Pro/Business subscriptions joined with basic user info for admin overview."""
+        if not self.db_configured:
+            return []
+        now_iso = _iso_utc(_utc_now())
+        st, rows = await self.auth._sb_request(
+            "GET",
+            "api_subscriptions",
+            params={
+                "plan": "in.(pro,business)",
+                "status": "eq.active",
+                "expires_at": f"gt.{now_iso}",
+                "select": "user_id,plan,status,expires_at,updated_at",
+                "order": "expires_at.asc",
+                "limit": str(max(1, min(limit, 50))),
+            },
+        )
+        if st != 200 or not isinstance(rows, list) or not rows:
+            return []
+        uids = [str(r.get("user_id") or "") for r in rows if UUID_RE.match(str(r.get("user_id") or ""))]
+        users_map: dict[str, dict[str, Any]] = {}
+        if uids:
+            u_st, u_rows = await self.auth._sb_request(
+                "GET",
+                "users",
+                params={
+                    "id": f"in.({','.join(uids)})",
+                    "select": "id,email,telegram_id,telegram_username,display_name",
+                },
+            )
+            if u_st == 200 and isinstance(u_rows, list):
+                for u in u_rows:
+                    users_map[str(u.get("id") or "")] = u
+
+        now = _utc_now()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            uid = str(r.get("user_id") or "")
+            exp_dt = _parse_iso(r.get("expires_at"))
+            days_left = max(1, int((exp_dt - now).total_seconds() // 86400) + 1) if exp_dt else 0
+            out.append({
+                "user_id": uid,
+                "plan": str(r.get("plan") or "pro").lower(),
+                "expires_at": _iso_utc(exp_dt) if exp_dt else None,
+                "days_left": days_left,
+                "user": users_map.get(uid) or {"id": uid},
+            })
+        return out
+
     # ------------------------------------------------------------------
     # Developer Portal Key Management
     # ------------------------------------------------------------------
-    async def list_user_keys(self, user_id: str) -> list[dict[str, Any]]:
+    async def list_user_keys(self, user_id: str, *, include_inactive: bool = False) -> list[dict[str, Any]]:
         if not self.db_configured or not UUID_RE.match(str(user_id or "")):
             return []
-        st, rows = await self.auth._sb_request(
-            "GET",
-            "api_keys",
-            params={
-                "user_id": f"eq.{user_id}",
-                "select": "id,name,key_prefix,allowed_domains,is_active,last_used_at,created_at",
-                "order": "created_at.desc",
-            },
-        )
+        params: dict[str, str] = {
+            "user_id": f"eq.{user_id}",
+            "select": "id,name,key_prefix,allowed_domains,is_active,last_used_at,created_at",
+            "order": "created_at.desc",
+        }
+        if not include_inactive:
+            params["is_active"] = "eq.true"
+        st, rows = await self.auth._sb_request("GET", "api_keys", params=params)
         if st != 200 or not isinstance(rows, list):
             return []
         return rows
@@ -492,6 +641,8 @@ class DeveloperAPIManager:
     async def create_user_key(self, user_id: str, name_raw: Any, domains_raw: Any = None) -> tuple[int, dict[str, Any]]:
         if not self.db_configured:
             return 503, {"error": "База данных ещё не настроена"}
+        if not UUID_RE.match(str(user_id or "")):
+            return 400, {"error": "Некорректный аккаунт"}
         sub = await self.get_user_subscription(user_id)
         max_domains = int(sub["limits"].get("max_domains") or MAX_DOMAINS_PER_KEY)
         domains, d_err = sanitize_domains(domains_raw, max_domains=max_domains)
@@ -499,11 +650,35 @@ class DeveloperAPIManager:
             return 400, {"error": d_err}
 
         max_keys = int(sub["limits"]["max_keys"])
-        existing = await self.list_user_keys(user_id)
-        active_count = sum(1 for k in existing if k.get("is_active"))
+        all_keys = await self.list_user_keys(user_id, include_inactive=True)
+        active_count = sum(1 for k in all_keys if k.get("is_active"))
         if active_count >= max_keys:
             plan_name = str(sub["limits"].get("name") or sub["plan"].capitalize())
             return 403, {"error": f"Достигнут лимит активных ключей для тарифа {plan_name} ({max_keys})."}
+
+        # Anti-churn guard: cap key creations/rotations per day and short burst window
+        uid = str(user_id)
+        today_str = _today_utc_str()
+        now_m = time.monotonic()
+        burst_cutoff = now_m - KEY_CREATION_BURST_WINDOW_SEC
+        recent_creations = [t for t in self._key_creation_times.get(uid, []) if t > burst_cutoff]
+        self._key_creation_times[uid] = recent_creations
+        if len(recent_creations) >= KEY_CREATION_BURST_LIMIT:
+            return 429, {
+                "error": "Слишком частый перевыпуск API-ключей. Попробуйте через несколько минут."
+            }
+
+        db_created_today = 0
+        for k in all_keys:
+            c_dt = _parse_iso(k.get("created_at"))
+            if c_dt and c_dt.astimezone(timezone.utc).strftime("%Y-%m-%d") == today_str:
+                db_created_today += 1
+        mem_created_today = int(self._key_creation_daily.get((uid, today_str), 0))
+        daily_cap = int(KEY_CREATIONS_PER_DAY_LIMITS.get(str(sub.get("plan") or "free").lower(), 5))
+        if max(db_created_today, mem_created_today) >= daily_cap:
+            return 429, {
+                "error": f"Достигнут дневной лимит перевыпуска API-ключей ({daily_cap} в сутки)."
+            }
 
         name = sanitize_key_name(name_raw)
         raw_secret = secrets.token_urlsafe(24)
@@ -527,6 +702,14 @@ class DeveloperAPIManager:
         if st not in (200, 201) or not isinstance(created, list) or not created:
             logger.error(f"Failed creating api_key ({st}): {created}")
             return 500, {"error": self.auth._describe_sb_error(st, created, "Не удалось создать API-ключ")}
+
+        recent_creations.append(now_m)
+        self._key_creation_times[uid] = recent_creations
+        self._key_creation_daily[(uid, today_str)] = max(db_created_today, mem_created_today) + 1
+        if len(self._key_creation_daily) > 5000:
+            stale_kd = [k for k in self._key_creation_daily if k[1] != today_str]
+            for k in stale_kd:
+                self._key_creation_daily.pop(k, None)
 
         row = created[0]
         return 201, {
@@ -572,7 +755,7 @@ class DeveloperAPIManager:
         st, updated = await self.auth._sb_request(
             "PATCH",
             "api_keys",
-            params={"id": f"eq.{key_id}", "user_id": f"eq.{user_id}"},
+            params={"id": f"eq.{key_id}", "user_id": f"eq.{user_id}", "is_active": "eq.true"},
             json_body=patch,
             prefer="return=representation",
         )
@@ -597,19 +780,21 @@ class DeveloperAPIManager:
         }
 
     async def delete_user_key(self, user_id: str, key_id: str) -> tuple[int, dict[str, Any]]:
+        """Soft-revoke the key so usage telemetry and rotation history remain intact."""
         if not self.db_configured:
             return 503, {"error": "База данных ещё не настроена"}
         if not UUID_RE.match(str(key_id or "")):
             return 400, {"error": "Некорректный ID ключа"}
-        st, deleted = await self.auth._sb_request(
-            "DELETE",
+        st, revoked = await self.auth._sb_request(
+            "PATCH",
             "api_keys",
-            params={"id": f"eq.{key_id}", "user_id": f"eq.{user_id}"},
+            params={"id": f"eq.{key_id}", "user_id": f"eq.{user_id}", "is_active": "eq.true"},
+            json_body={"is_active": False},
             prefer="return=representation",
         )
-        if st not in (200, 204):
+        if st not in (200, 201, 204):
             return 500, {"error": "Не удалось удалить ключ"}
-        if isinstance(deleted, list) and not deleted:
+        if not isinstance(revoked, list) or not revoked:
             return 404, {"error": "Ключ не найден"}
         self.invalidate_key_cache_by_id(key_id)
         return 200, {"ok": True}
@@ -632,11 +817,30 @@ class DeveloperAPIManager:
         return rows
 
     async def get_user_usage_series(self, user_id: str, days: int = 14) -> dict[str, Any]:
-        keys = await self.list_user_keys(user_id)
-        key_ids = [str(k["id"]) for k in keys if k.get("id")]
+        uid = str(user_id or "")
+        all_keys = await self.list_user_keys(uid, include_inactive=True)
+        key_ids = [str(k["id"]) for k in all_keys if k.get("id")]
         today = _utc_now().date()
         dates = [(today - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(days - 1, -1, -1)]
-        by_date: dict[str, list[int]] = {d: [0, 0] for d in dates}
+        user_by_date: dict[str, list[int]] = {d: [0, 0] for d in dates}
+        keys_by_date: dict[str, list[int]] = {d: [0, 0] for d in dates}
+
+        if self.db_configured and UUID_RE.match(uid):
+            st_u, rows_u = await self.auth._sb_request(
+                "GET",
+                "api_user_usage_daily",
+                params={
+                    "user_id": f"eq.{uid}",
+                    "usage_date": f"gte.{dates[0]}",
+                    "select": "usage_date,requests_count,player_requests_count",
+                },
+            )
+            if st_u == 200 and isinstance(rows_u, list):
+                for r in rows_u:
+                    d_str = str(r.get("usage_date") or "")[:10]
+                    if d_str in user_by_date:
+                        user_by_date[d_str][0] += int(r.get("requests_count") or 0)
+                        user_by_date[d_str][1] += int(r.get("player_requests_count") or 0)
 
         if key_ids and self.db_configured:
             in_list = ",".join(key_ids)
@@ -652,17 +856,30 @@ class DeveloperAPIManager:
             if st == 200 and isinstance(rows, list):
                 for r in rows:
                     d_str = str(r.get("usage_date") or "")[:10]
-                    if d_str in by_date:
-                        by_date[d_str][0] += int(r.get("requests_count") or 0)
-                        by_date[d_str][1] += int(r.get("player_requests_count") or 0)
+                    if d_str in keys_by_date:
+                        keys_by_date[d_str][0] += int(r.get("requests_count") or 0)
+                        keys_by_date[d_str][1] += int(r.get("player_requests_count") or 0)
+
+        by_date: dict[str, list[int]] = {
+            d: [
+                max(user_by_date[d][0], keys_by_date[d][0]),
+                max(user_by_date[d][1], keys_by_date[d][1]),
+            ]
+            for d in dates
+        }
 
         # Include un-flushed in-memory deltas for immediate feedback
-        for (kid, d_str), deltas in list(self._pending_flush.items()):
-            if kid in key_ids and d_str in by_date:
+        for (p_uid, _, d_str), deltas in list(self._pending_flush.items()):
+            if p_uid == uid and d_str in by_date:
                 by_date[d_str][0] += int(deltas[0])
                 by_date[d_str][1] += int(deltas[1])
 
         today_str = dates[-1]
+        mem_today = self._daily_counts.get((uid, today_str))
+        if mem_today:
+            by_date[today_str][0] = max(by_date[today_str][0], int(mem_today[0]))
+            by_date[today_str][1] = max(by_date[today_str][1], int(mem_today[1]))
+
         return {
             "today_requests": by_date[today_str][0],
             "today_player_requests": by_date[today_str][1],
@@ -780,8 +997,15 @@ class DeveloperAPIManager:
             "limits": sub["limits"],
         }
 
+    def get_user_today_counts(self, user_id: str) -> tuple[int, int]:
+        cur = self._daily_counts.get((str(user_id or ""), _today_utc_str()))
+        if not cur:
+            return 0, 0
+        return int(cur[0]), int(cur[1])
+
     def check_and_record_rate_limit(self, ctx: dict[str, Any], *, is_player: bool = False) -> tuple[bool, int, dict[str, str], str]:
-        """Return (allowed, retry_after, rate_headers, err_code)."""
+        """Return (allowed, retry_after, rate_headers, err_code). Enforced per user_id across all keys."""
+        uid = str(ctx["user_id"])
         key_id = str(ctx["key_id"])
         limits = ctx["limits"]
         rpm = int(limits["req_per_min"])
@@ -789,12 +1013,12 @@ class DeveloperAPIManager:
         today = _today_utc_str()
         now_m = time.monotonic()
 
-        # Per-minute sliding window
+        # Per-minute sliding window (account-wide)
         cutoff = now_m - 60.0
-        hits = [t for t in self._minute_buckets.get(key_id, []) if t > cutoff]
+        hits = [t for t in self._minute_buckets.get(uid, []) if t > cutoff]
         if len(hits) >= rpm:
             retry = max(1, int(round(60.0 - (now_m - hits[0]))))
-            self._minute_buckets[key_id] = hits
+            self._minute_buckets[uid] = hits
             return (
                 False,
                 retry,
@@ -807,8 +1031,8 @@ class DeveloperAPIManager:
                 "rate_limit_minute",
             )
 
-        # Daily quota
-        day_key = (key_id, today)
+        # Daily quota (account-wide)
+        day_key = (uid, today)
         cur_day = self._daily_counts.get(day_key)
         if cur_day is None:
             cur_day = [0, 0]
@@ -827,17 +1051,18 @@ class DeveloperAPIManager:
                 "rate_limit_daily",
             )
 
-        # Record hit
+        # Record hit (account quota + per-key telemetry flush)
         hits.append(now_m)
-        self._minute_buckets[key_id] = hits
+        self._minute_buckets[uid] = hits
         cur_day[0] += 1
         if is_player:
             cur_day[1] += 1
 
-        pend = self._pending_flush.get(day_key)
+        pend_key = (uid, key_id, today)
+        pend = self._pending_flush.get(pend_key)
         if pend is None:
             pend = [0, 0]
-            self._pending_flush[day_key] = pend
+            self._pending_flush[pend_key] = pend
         pend[0] += 1
         if is_player:
             pend[1] += 1
@@ -859,29 +1084,58 @@ class DeveloperAPIManager:
         }
         return True, 0, headers, ""
 
-    async def sync_today_quota_from_db(self, key_id: str) -> None:
-        """Seed in-memory daily counter once per key/day so restarts don't reset quota."""
-        today = _today_utc_str()
-        day_key = (key_id, today)
-        if day_key in self._daily_counts or not self.db_configured:
+    async def sync_today_quota_from_db(self, user_id: str) -> None:
+        """Seed in-memory account daily counter once per user/day so restarts & key recreation don't reset quota."""
+        uid = str(user_id or "")
+        if not uid:
             return
-        st, rows = await self.auth._sb_request(
+        today = _today_utc_str()
+        day_key = (uid, today)
+        if day_key in self._daily_counts or not self.db_configured or not UUID_RE.match(uid):
+            return
+
+        db_req = 0
+        db_player = 0
+        st_u, rows_u = await self.auth._sb_request(
             "GET",
-            "api_usage_daily",
+            "api_user_usage_daily",
             params={
-                "key_id": f"eq.{key_id}",
+                "user_id": f"eq.{uid}",
                 "usage_date": f"eq.{today}",
                 "select": "requests_count,player_requests_count",
                 "limit": "1",
             },
         )
-        if st == 200 and isinstance(rows, list) and rows:
-            self._daily_counts[day_key] = [
-                int(rows[0].get("requests_count") or 0),
-                int(rows[0].get("player_requests_count") or 0),
-            ]
+        if st_u == 200 and isinstance(rows_u, list) and rows_u:
+            db_req = int(rows_u[0].get("requests_count") or 0)
+            db_player = int(rows_u[0].get("player_requests_count") or 0)
+
+        # Fallback / cross-check across all user keys (including soft-revoked keys)
+        if st_u != 200 or db_req == 0:
+            all_keys = await self.list_user_keys(uid, include_inactive=True)
+            key_ids = [str(k["id"]) for k in all_keys if k.get("id")]
+            if key_ids:
+                st_k, rows_k = await self.auth._sb_request(
+                    "GET",
+                    "api_usage_daily",
+                    params={
+                        "key_id": f"in.({','.join(key_ids)})",
+                        "usage_date": f"eq.{today}",
+                        "select": "requests_count,player_requests_count",
+                    },
+                )
+                if st_k == 200 and isinstance(rows_k, list):
+                    k_req = sum(int(r.get("requests_count") or 0) for r in rows_k)
+                    k_player = sum(int(r.get("player_requests_count") or 0) for r in rows_k)
+                    db_req = max(db_req, k_req)
+                    db_player = max(db_player, k_player)
+
+        existing = self._daily_counts.get(day_key)
+        if existing is not None:
+            existing[0] = max(int(existing[0]), db_req)
+            existing[1] = max(int(existing[1]), db_player)
         else:
-            self._daily_counts[day_key] = [0, 0]
+            self._daily_counts[day_key] = [db_req, db_player]
 
     async def flush_usage(self) -> None:
         if not self.db_configured or not self._pending_flush:
@@ -889,7 +1143,7 @@ class DeveloperAPIManager:
         async with self._flush_lock:
             snapshot = self._pending_flush
             self._pending_flush = {}
-            for (kid, d_str), (d_req, d_player) in snapshot.items():
+            for (uid, kid, d_str), (d_req, d_player) in snapshot.items():
                 if d_req <= 0 and d_player <= 0:
                     continue
                 st, _ = await self.auth._sb_request(
@@ -904,9 +1158,10 @@ class DeveloperAPIManager:
                 )
                 if st not in (200, 201, 204):
                     # Re-queue once so transient errors don't lose counts
-                    cur = self._pending_flush.get((kid, d_str))
+                    pend_key = (uid, kid, d_str)
+                    cur = self._pending_flush.get(pend_key)
                     if cur is None:
-                        self._pending_flush[(kid, d_str)] = [d_req, d_player]
+                        self._pending_flush[pend_key] = [d_req, d_player]
                     else:
                         cur[0] += d_req
                         cur[1] += d_player
@@ -948,29 +1203,29 @@ class DeveloperAPIManager:
 
     def check_embed_viewer_slot(
         self,
-        key_id: str,
+        owner_id: str,
         net_hash: str,
         *,
         max_viewers: int | None = None,
     ) -> tuple[bool, int]:
-        """Limit simultaneous unique viewer subnets per key according to its active plan."""
-        kid = str(key_id or "")
+        """Limit simultaneous unique viewer subnets per account (user_id) according to active plan."""
+        oid = str(owner_id or "")
         nh = str(net_hash or "")
-        if not kid or not nh:
+        if not oid or not nh:
             return True, 0
         cap = max(1, int(max_viewers)) if max_viewers is not None else self.max_concurrent_viewers
         now = time.monotonic()
         cutoff = now - VIEWER_ACTIVE_WINDOW_SEC
-        slots = {h: ts for h, ts in self._active_viewers.get(kid, {}).items() if ts > cutoff}
+        slots = {h: ts for h, ts in self._active_viewers.get(oid, {}).items() if ts > cutoff}
         if nh in slots:
             slots[nh] = now
-            self._active_viewers[kid] = slots
+            self._active_viewers[oid] = slots
             return True, 0
         if len(slots) >= cap:
-            self._active_viewers[kid] = slots
+            self._active_viewers[oid] = slots
             return False, 30
         slots[nh] = now
-        self._active_viewers[kid] = slots
+        self._active_viewers[oid] = slots
         if len(self._active_viewers) > 4000:
             stale = [k for k, v in self._active_viewers.items() if not v or max(v.values()) < cutoff]
             for k in stale:

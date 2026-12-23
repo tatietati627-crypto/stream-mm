@@ -5570,6 +5570,13 @@ async def handle_callbacks(event):
         await _handle_verifycfg_callback(event, data)
         return
 
+    if data.startswith("devsub:"):
+        if event.sender_id != ADMIN_ID:
+            await event.answer("Доступно только владельцу.", alert=True)
+            return
+        await _handle_devsub_callback(event, data)
+        return
+
 @bot.on(events.NewMessage(pattern=r"^/start(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_start(event):
     """Welcome handler + anti-bot verification + deep-link video delivery."""
@@ -5662,6 +5669,7 @@ async def handle_start(event):
         "• `/regrab <название или kpID>` — удалить старые серии из хранилищ и перезагрузить сериал заново\n"
         "• `/sync_site [dry]` — принудительно отправить весь каталог (с KP/TMDB/IMDb ID) на сайт по Webhook\n"
         "• `/intro` — загрузить, включить/выключить или удалить интро-заставку перед фильмами\n"
+        "• `/sub`, `/pro`, `/business` — выдать, продлить или снять API-подписку (Pro / Business / Free)\n"
         "• `/health` — проверить состояние бота"
     )
     await event.respond(
@@ -5961,6 +5969,350 @@ async def handle_verify_reset(event):
         f"• <code>/verify_reset all</code> — сбросить всем",
         parse_mode="html",
     )
+
+
+async def _resolve_dev_target_user(raw_target: str) -> tuple[dict[str, Any] | None, str]:
+    """Find or provision a public.users record from email, TG ID, @username, or UUID."""
+    if not auth_manager.is_configured:
+        return None, "Supabase (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY) ещё не настроен."
+    target = str(raw_target or "").strip()
+    if not target:
+        return None, "Укажите email, Telegram ID или @username."
+
+    if re.match(r"^[0-9a-fA-F\-]{32,36}$", target):
+        try:
+            norm_uid = str(uuid.UUID(target))
+        except Exception:
+            norm_uid = target
+        user = await auth_manager.get_user_by_id(norm_uid)
+        return (user, "" if user else f"Пользователь с ID <code>{html.escape(target)}</code> не найден.")
+
+    if "@" in target and "." in target and not target.startswith("@"):
+        user = await auth_manager.get_user_by_email(target)
+        if not user:
+            return None, (
+                f"Аккаунт с email <code>{html.escape(target.lower())}</code> не найден.\n"
+                f"Пользователь должен хотя бы раз войти на сайт или портал разработчика."
+            )
+        return user, ""
+
+    if target.lstrip("-").isdigit():
+        tg_id = int(target)
+        if tg_id <= 0:
+            return None, "Укажите положительный Telegram ID пользователя."
+        user = await auth_manager.get_user_by_telegram_id(tg_id)
+        if user:
+            return user, ""
+        tg_username = None
+        tg_name = None
+        try:
+            ent = await bot.get_entity(tg_id)
+            if ent and not getattr(ent, "broadcast", False) and not getattr(ent, "megagroup", False):
+                tg_username = getattr(ent, "username", None)
+                tg_name = " ".join(p for p in (getattr(ent, "first_name", None), getattr(ent, "last_name", None)) if p).strip() or None
+        except Exception:
+            pass
+        user = await auth_manager._ensure_telegram_user(
+            tg_id=tg_id,
+            tg_username=tg_username,
+            tg_name=tg_name,
+            avatar_url=f"/api/avatar/tg/{tg_id}",
+        )
+        return (user, "" if user else "Не удалось создать профиль пользователя в базе.")
+
+    uname = target.lstrip("@").strip()
+    if re.match(r"^[A-Za-z0-9_]{3,64}$", uname):
+        user = await auth_manager.get_user_by_telegram_username(uname)
+        if user:
+            return user, ""
+        try:
+            ent = await bot.get_entity(uname)
+            ent_id = int(getattr(ent, "id", 0) or 0)
+            if ent_id > 0 and not getattr(ent, "broadcast", False) and not getattr(ent, "megagroup", False):
+                tg_name = " ".join(p for p in (getattr(ent, "first_name", None), getattr(ent, "last_name", None)) if p).strip() or None
+                user = await auth_manager._ensure_telegram_user(
+                    tg_id=ent_id,
+                    tg_username=getattr(ent, "username", None) or uname,
+                    tg_name=tg_name,
+                    avatar_url=f"/api/avatar/tg/{ent_id}",
+                )
+                if user:
+                    return user, ""
+        except Exception:
+            pass
+        return None, (
+            f"Пользователь <code>@{html.escape(uname)}</code> не найден.\n"
+            f"Укажите его числовой Telegram ID или попросите нажать /start в боте."
+        )
+
+    return None, "Не удалось распознать пользователя. Передайте email, @username или Telegram ID."
+
+
+def _format_dev_user_ident(u: dict[str, Any]) -> str:
+    parts: list[str] = []
+    if u.get("display_name"):
+        parts.append(f"<b>{html.escape(str(u['display_name']))}</b>")
+    if u.get("telegram_username"):
+        parts.append(f"@{html.escape(str(u['telegram_username']).lstrip('@'))}")
+    if u.get("email"):
+        parts.append(f"<code>{html.escape(str(u['email']))}</code>")
+    if u.get("telegram_id"):
+        parts.append(f"TG <code>{int(u['telegram_id'])}</code>")
+    return " · ".join(parts) if parts else f"<code>{html.escape(str(u.get('id') or ''))}</code>"
+
+
+async def _build_devsub_card(user: dict[str, Any], notice_line: str = "") -> tuple[str, list[list[Any]]]:
+    uid = str(user.get("id") or "")
+    sub = await dev_api.get_user_subscription(uid)
+    keys = await dev_api.list_user_keys(uid)
+    usage = await dev_api.get_user_usage_series(uid, days=1)
+
+    plan = str(sub.get("plan") or "free").lower()
+    limits = sub.get("limits") or {}
+    if plan == "business" and sub.get("is_pro"):
+        plan_badge = "👑 <b>Business</b>"
+    elif sub.get("is_pro"):
+        plan_badge = "⭐ <b>Pro</b>"
+    elif sub.get("status") == "expired":
+        plan_badge = "Free <i>(истекла)</i>"
+    else:
+        plan_badge = "Free"
+
+    exp_str = "—"
+    if sub.get("is_pro") and sub.get("expires_at"):
+        exp_date = str(sub["expires_at"])[:10]
+        exp_str = f"до <code>{exp_date}</code> (осталось {int(sub.get('days_left') or 0)} дн.)"
+
+    lines: list[str] = []
+    if notice_line:
+        lines.append(notice_line)
+        lines.append("")
+    lines.append(f"👤 {_format_dev_user_ident(user)}")
+    lines.append(f"💳 Тариф: {plan_badge} · {exp_str}")
+    lines.append(
+        f"🔑 Ключи: <code>{len(keys)}/{int(limits.get('max_keys') or 1)}</code> · "
+        f"Сегодня: <code>{int(usage.get('today_requests') or 0)}/{int(limits.get('req_per_day') or 2500)}</code>"
+    )
+    lines.append(f"🆔 UUID: <code>{html.escape(uid)}</code>")
+
+    hex32 = uid.replace("-", "")
+    buttons = [
+        [
+            Button.inline("⭐ Pro 30д", f"devsub:set:{hex32}:p:30".encode()),
+            Button.inline("⭐ Pro 90д", f"devsub:set:{hex32}:p:90".encode()),
+            Button.inline("👑 Biz 30д", f"devsub:set:{hex32}:b:30".encode()),
+        ],
+        [
+            Button.inline("👑 Biz 90д", f"devsub:set:{hex32}:b:90".encode()),
+            Button.inline("⏳ Pro 365д", f"devsub:set:{hex32}:p:365".encode()),
+            Button.inline("🚫 Free (снять)", f"devsub:set:{hex32}:f:0".encode()),
+        ],
+    ]
+    row3 = []
+    if user.get("telegram_id"):
+        row3.append(Button.inline("📨 Уведомить в ЛС", f"devsub:notify:{hex32}".encode()))
+    row3.append(Button.inline("📋 Все подписки", b"devsub:list"))
+    buttons.append(row3)
+    return "\n".join(lines), buttons
+
+
+async def _build_devsub_overview() -> tuple[str, list[list[Any]]]:
+    if not dev_api.db_configured:
+        return (
+            "⚠️ Supabase не настроен (`SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY`).",
+            [[Button.inline("🔄 Обновить", b"devsub:list")]],
+        )
+    subs = await dev_api.admin_list_active_subscriptions(limit=20)
+    lines = ["💎 <b>API-подписки разработчиков</b>\n"]
+    if not subs:
+        lines.append("<i>Активных платных подписок (Pro / Business) пока нет.</i>")
+    else:
+        lines.append(f"Активных: <b>{len(subs)}</b>")
+        for idx, item in enumerate(subs, 1):
+            badge = "👑 Business" if item["plan"] == "business" else "⭐ Pro"
+            exp_date = str(item.get("expires_at") or "")[:10]
+            ident = _format_dev_user_ident(item.get("user") or {"id": item["user_id"]})
+            lines.append(f"{idx}. {badge} (до <code>{exp_date}</code>, {item['days_left']} дн.) — {ident}")
+    lines.append(
+        "\n🛠 <b>Команды выдачи:</b>\n"
+        "• <code>/pro @username [дни]</code> — выдать Pro (по умолч. 30 дн.)\n"
+        "• <code>/business @username [дни]</code> — выдать Business (30 дн.)\n"
+        "• <code>/sub &lt;email | @username | tg_id&gt;</code> — карточка с кнопками\n"
+        "• <code>/sub &lt;пользователь&gt; free</code> — снять подписку (Free)\n"
+        "<i>Можно также ответить (Reply) командой /pro или /sub на сообщение пользователя.</i>"
+    )
+    return "\n".join(lines), [[Button.inline("🔄 Обновить", b"devsub:list")]]
+
+
+async def _handle_devsub_callback(event, data: str) -> None:
+    parts = data.split(":")
+    action = parts[1] if len(parts) > 1 else ""
+    if action == "list":
+        txt, btns = await _build_devsub_overview()
+        try:
+            await event.edit(txt, parse_mode="html", link_preview=False, buttons=btns)
+        except Exception:
+            await event.respond(txt, parse_mode="html", link_preview=False, buttons=btns)
+        await event.answer()
+        return
+
+    if action == "set" and len(parts) >= 5:
+        hex32 = parts[2]
+        plan_code = parts[3]
+        try:
+            days = int(parts[4])
+        except Exception:
+            days = 30
+        try:
+            uid = str(uuid.UUID(hex32))
+        except Exception:
+            await event.answer("Некорректный ID", alert=True)
+            return
+        plan_map = {"p": "pro", "b": "business", "f": "free"}
+        target_plan = plan_map.get(plan_code, "free")
+        user = await auth_manager.get_user_by_id(uid)
+        if not user:
+            await event.answer("Пользователь не найден", alert=True)
+            return
+        ok, res = await dev_api.admin_set_user_subscription(uid, plan=target_plan, days=days, extend=True)
+        if not ok:
+            await event.answer(str(res)[:180], alert=True)
+            return
+        if target_plan == "free":
+            notice = "🚫 <b>Подписка снята (переведён на Free)</b>"
+            toast = "Снято на Free"
+        else:
+            p_name = "Business" if target_plan == "business" else "Pro"
+            notice = f"✅ <b>Тариф {p_name} (+{days} дн.) применён</b>"
+            toast = f"{p_name} +{days} дн."
+        txt, btns = await _build_devsub_card(user, notice_line=notice)
+        try:
+            await event.edit(txt, parse_mode="html", link_preview=False, buttons=btns)
+        except Exception:
+            await event.respond(txt, parse_mode="html", link_preview=False, buttons=btns)
+        await event.answer(toast)
+        return
+
+    if action == "notify" and len(parts) >= 3:
+        try:
+            uid = str(uuid.UUID(parts[2]))
+        except Exception:
+            await event.answer("Некорректный ID", alert=True)
+            return
+        user = await auth_manager.get_user_by_id(uid)
+        if not user or not user.get("telegram_id"):
+            await event.answer("У пользователя не привязан Telegram ID", alert=True)
+            return
+        sub = await dev_api.get_user_subscription(uid)
+        tg_id = int(user["telegram_id"])
+        dev_url = f"https://{FQDN}/developer" if FQDN and "localhost" not in FQDN else ""
+        btn_rows = [[Button.url("🚀 Открыть портал разработчика", dev_url)]] if dev_url else None
+        if sub.get("is_pro"):
+            p_name = "Business" if sub.get("plan") == "business" else "Pro"
+            exp_date = str(sub.get("expires_at") or "")[:10]
+            dm_text = (
+                f"🎉 <b>Вам активирован тариф {p_name} для Developer API Kino+!</b>\n\n"
+                f"Срок действия: до <code>{exp_date}</code> ({int(sub.get('days_left') or 0)} дн.)\n"
+                f"Выпустите или настройте API-ключ в кабинете разработчика."
+            )
+        else:
+            dm_text = "ℹ️ Статус вашей подписки Developer API Kino+ изменён на тариф <b>Free</b>."
+        try:
+            await bot.send_message(tg_id, dm_text, parse_mode="html", link_preview=False, buttons=btn_rows)
+            await event.answer("📨 Уведомление отправлено")
+        except Exception as exc:
+            await event.answer(f"Не удалось написать пользователю: {str(exc)[:120]}", alert=True)
+        return
+
+    await event.answer()
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:sub|pro|business|give_pro|grant_pro|subs)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_admin_subscription_cmd(event):
+    """Owner command to inspect, grant, extend, or revoke Developer API subscriptions."""
+    if not is_owner(event):
+        return
+    raw = (event.raw_text or "").strip()
+    parts = raw.split(maxsplit=1)
+    cmd_name = parts[0].lstrip("/").split("@", 1)[0].lower()
+    arg_str = parts[1].strip() if len(parts) > 1 else ""
+    tokens = arg_str.split()
+
+    plan_aliases = {
+        "free": "free",
+        "0": "free",
+        "off": "free",
+        "revoke": "free",
+        "remove": "free",
+        "pro": "pro",
+        "business": "business",
+        "biz": "business",
+    }
+
+    parsed_plan: str | None = None
+    parsed_days: int | None = None
+    target_token = ""
+
+    for tok in tokens:
+        low = tok.lower()
+        if parsed_plan is None and low in plan_aliases and ("@" not in tok or tok.startswith("@") is False):
+            # Avoid confusing usernames unless exact keyword without @
+            if not tok.startswith("@") and "." not in tok:
+                parsed_plan = plan_aliases[low]
+                continue
+        if parsed_days is None and tok.isdigit() and len(tok) <= 4:
+            parsed_days = int(tok)
+            continue
+        if not target_token:
+            target_token = tok
+
+    if not target_token:
+        reply = await event.get_reply_message()
+        if reply and getattr(reply, "sender_id", None):
+            target_token = str(reply.sender_id)
+
+    if not target_token:
+        txt, btns = await _build_devsub_overview()
+        await event.respond(txt, parse_mode="html", link_preview=False, buttons=btns)
+        return
+
+    user, err = await _resolve_dev_target_user(target_token)
+    if not user:
+        await event.respond(f"❌ {err}", parse_mode="html", link_preview=False)
+        return
+
+    uid = str(user.get("id") or "")
+    # Determine whether to apply immediately or show interactive inspection card
+    if cmd_name in ("pro", "give_pro", "grant_pro") and parsed_plan is None:
+        parsed_plan = "pro"
+    elif cmd_name == "business" and parsed_plan is None:
+        parsed_plan = "business"
+
+    notice_line = ""
+    if parsed_plan is not None or (parsed_days is not None and parsed_days == 0):
+        apply_plan = parsed_plan or "free"
+        apply_days = parsed_days if parsed_days is not None else (0 if apply_plan == "free" else 30)
+        ok, res = await dev_api.admin_set_user_subscription(uid, plan=apply_plan, days=apply_days, extend=True)
+        if not ok:
+            await event.respond(f"❌ Ошибка: {html.escape(str(res))}", parse_mode="html")
+            return
+        if apply_plan == "free" or apply_days <= 0:
+            notice_line = "🚫 <b>Подписка снята (переведён на Free)</b>"
+        else:
+            p_name = "Business" if apply_plan == "business" else "Pro"
+            notice_line = f"✅ <b>Выдан тариф {p_name} (+{apply_days} дн.)</b>"
+    elif parsed_days is not None and parsed_days > 0:
+        cur_sub = await dev_api.get_user_subscription(uid)
+        apply_plan = cur_sub["plan"] if cur_sub.get("plan") in ("pro", "business") and cur_sub.get("is_pro") else "pro"
+        ok, res = await dev_api.admin_set_user_subscription(uid, plan=apply_plan, days=parsed_days, extend=True)
+        if not ok:
+            await event.respond(f"❌ Ошибка: {html.escape(str(res))}", parse_mode="html")
+            return
+        p_name = "Business" if apply_plan == "business" else "Pro"
+        notice_line = f"✅ <b>Выдан тариф {p_name} (+{parsed_days} дн.)</b>"
+
+    txt, btns = await _build_devsub_card(user, notice_line=notice_line)
+    await event.respond(txt, parse_mode="html", link_preview=False, buttons=btns)
 
 @bot.on(events.NewMessage(pattern=r"^/sync_site(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_sync_site(event):
@@ -13527,7 +13879,7 @@ async def _authenticate_v1(request, *, require_pro: bool = False, is_player: boo
     if not ctx:
         return None, {}, _v1_error("invalid_api_key", "Неверный или отозванный API-ключ.", 401)
 
-    await dev_api.sync_today_quota_from_db(str(ctx["key_id"]))
+    await dev_api.sync_today_quota_from_db(str(ctx["user_id"]))
 
     if require_pro and not ctx.get("is_pro"):
         return None, {}, _v1_error(
@@ -14005,7 +14357,7 @@ async def handle_v1_usage(request):
         return err_resp
 
     today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    day_counts = dev_api._daily_counts.get((str(ctx["key_id"]), today_str)) or [0, 0]
+    day_req, day_player = dev_api.get_user_today_counts(str(ctx["user_id"]))
     limits = ctx["limits"]
     return _v1_json(
         {
@@ -14023,12 +14375,14 @@ async def handle_v1_usage(request):
                 "max_concurrent_viewers": int(limits.get("max_concurrent_viewers") or 0),
                 "player_access": bool(limits["has_player"]),
                 "hide_watermark": bool(limits.get("hide_watermark")),
+                "attribution_required": bool(limits.get("attribution_required")),
             },
+            "attribution_notice": "Спасибо за API ikino.plus (https://ikino.plus)" if limits.get("attribution_required") else None,
             "today": {
                 "date": today_str,
-                "requests": int(day_counts[0]),
-                "player_requests": int(day_counts[1]),
-                "remaining": max(0, int(limits["req_per_day"]) - int(day_counts[0])),
+                "requests": day_req,
+                "player_requests": day_player,
+                "remaining": max(0, int(limits["req_per_day"]) - day_req),
             },
         },
         extra_headers=rate_headers,
@@ -14078,8 +14432,9 @@ async def handle_embed_player(request):
         return _embed_error_html("Домен не разрешён", "Этот домен не указан в списке разрешённых для API-ключа.", 403)
 
     net_hash = dev_api.make_viewer_net_hash(_get_request_client_ip(request), request.headers.get("User-Agent", ""))
+    owner_id = str(ctx.get("user_id") or key_id)
     max_viewers = int((ctx.get("limits") or {}).get("max_concurrent_viewers") or dev_api.max_concurrent_viewers)
-    slot_ok, retry_after = dev_api.check_embed_viewer_slot(key_id, net_hash, max_viewers=max_viewers)
+    slot_ok, retry_after = dev_api.check_embed_viewer_slot(owner_id, net_hash, max_viewers=max_viewers)
     if not slot_ok:
         err_resp = _embed_error_html(
             "Лимит просмотров",
@@ -14320,12 +14675,13 @@ async def handle_embed_stream(request):
         dev_api.record_domain_violation(key_id, origin_host)
         return web.Response(status=403, text="Origin domain not allowed", headers={"Cache-Control": "no-store"})
 
+    owner_id = str(ctx.get("user_id") or key_id)
     max_viewers = int((ctx.get("limits") or {}).get("max_concurrent_viewers") or dev_api.max_concurrent_viewers)
-    slot_ok, retry_after = dev_api.check_embed_viewer_slot(key_id, net_hash, max_viewers=max_viewers)
+    slot_ok, retry_after = dev_api.check_embed_viewer_slot(owner_id, net_hash, max_viewers=max_viewers)
     if not slot_ok:
         return web.Response(
             status=429,
-            text=f"Too many concurrent viewers for this API key (limit {max_viewers})",
+            text=f"Too many concurrent viewers for this account (limit {max_viewers})",
             headers={"Cache-Control": "no-store", "Retry-After": str(retry_after)},
         )
 

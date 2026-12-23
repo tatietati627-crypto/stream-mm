@@ -454,6 +454,19 @@ class SupabaseAuthManager:
             return data[0]
         return None
 
+    async def get_user_by_telegram_username(self, username: str) -> dict[str, Any] | None:
+        clean = str(username or "").strip().lstrip("@").strip()
+        if not re.match(r"^[A-Za-z0-9_]{3,64}$", clean):
+            return None
+        status, data = await self._sb_request(
+            "GET",
+            "users",
+            params={"telegram_username": f"ilike.{clean}", "select": "*", "limit": "1"},
+        )
+        if status == 200 and isinstance(data, list) and data:
+            return data[0]
+        return None
+
     async def create_session(self, user_id: str, user_agent: str = "") -> str | None:
         raw_token = secrets.token_urlsafe(32)
         token_hash = self._hash_value("session", raw_token)

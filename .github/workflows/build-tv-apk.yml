@@ -1,0 +1,136 @@
+name: Build Kino+ Native Android TV APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Версия ТВ-приложения (например 1.0.0)"
+        required: false
+        default: "1.0.0"
+      icon_theme:
+        description: "Тема иконки и баннера"
+        type: choice
+        options:
+          - dark
+          - light
+        default: dark
+  push:
+    branches:
+      - main
+    paths:
+      - "android-tv/**"
+      - ".github/workflows/build-tv-apk.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  build-tv-apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-tv
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.7"
+
+      - name: Configure Android SDK 34
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "sdk.dir=$SDK_DIR" > local.properties
+          SDKMANAGER=""
+          if [ -x "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          else
+            SDKMANAGER="$(find "$SDK_DIR/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1 || true)"
+          fi
+          if [ -n "$SDKMANAGER" ]; then
+            set +o pipefail
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            if [ ! -d "$SDK_DIR/platforms/android-34" ] || [ ! -d "$SDK_DIR/build-tools/34.0.0" ]; then
+              yes | "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" > /dev/null
+            fi
+            set -o pipefail
+          fi
+
+      - name: Setup Python + Pillow for TV banner and icons
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Pillow
+        run: pip install --quiet Pillow
+
+      - name: Generate Kino+ TV banner and launcher icons
+        run: |
+          THEME="${{ github.event.inputs.icon_theme || 'dark' }}"
+          python3 scripts/prepare-tv-resources.py --theme "$THEME"
+
+      - name: Build Native Release APK (R8 optimized)
+        id: build
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VERSION_NAME: ${{ github.event.inputs.version_name || '1.0.0' }}
+          VERSION_CODE: ${{ github.run_number }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            echo "Building SIGNED release TV APK..."
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/kino-tv-release.keystore"
+            export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/kino-tv-release.keystore"
+            echo "sign_type=release-signed" >> "$GITHUB_OUTPUT"
+          else
+            echo "No keystore secrets found — building R8-optimized release APK (debug-signed for easy install)..."
+            echo "sign_type=release-test-signed" >> "$GITHUB_OUTPUT"
+          fi
+          gradle assembleRelease --no-daemon \
+            -PtvVersionName="$VERSION_NAME" \
+            -PtvVersionCode="$VERSION_CODE" \
+            -PgithubRepo="$GITHUB_REPO"
+          rm -f "$RUNNER_TEMP/kino-tv-release.keystore"
+          cp app/build/outputs/apk/release/app-release.apk KinoPlusTV.apk
+
+      - name: Verify APK integrity and size
+        id: apkinfo
+        run: |
+          test -s KinoPlusTV.apk
+          unzip -t KinoPlusTV.apk > /dev/null
+          SIZE_MB="$(du -m KinoPlusTV.apk | cut -f1)"
+          echo "KinoPlusTV.apk is valid (${SIZE_MB} MB)"
+          echo "size_mb=${SIZE_MB}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload KinoPlusTV.apk as Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KinoPlusTV-Android-APK
+          path: android-tv/KinoPlusTV.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release with KinoPlusTV.apk
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: tv-v${{ github.event.inputs.version_name || '1.0.0' }}-${{ github.run_number }}
+          name: Kino+ TV v${{ github.event.inputs.version_name || '1.0.0' }} (native)
+          body: |
+            Нативное приложение **Kino+ TV** (`plus.ikino.tv`) на Kotlin + Media3 ExoPlayer (БЕЗ WebView).
+            - Работает напрямую с **https://ikino.plus** (каталог, поиск, QR-вход, профили, детский режим с PIN, стрим с Range Requests).
+            - Размер: **~${{ steps.apkinfo.outputs.size_mb }} МБ**
+            - Сборка: `${{ steps.build.outputs.sign_type }}`
+          files: android-tv/KinoPlusTV.apk

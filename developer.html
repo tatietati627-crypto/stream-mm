@@ -33,7 +33,7 @@
     }
 
     * { box-sizing: border-box; }
-    html { scroll-behavior: smooth; }
+    html { scroll-behavior: smooth; overflow-x: clip; }
     body {
       margin: 0;
       background:
@@ -45,6 +45,7 @@
       line-height: 1.5;
       -webkit-font-smoothing: antialiased;
       min-height: 100vh;
+      overflow-x: clip;
     }
 
     a { color: inherit; text-decoration: none; }
@@ -169,8 +170,9 @@
     .btn-sm { height: 34px; padding: 0 14px; font-size: 12.5px; }
 
     /* Sections */
-    section { padding: 56px 0; border-bottom: 1px solid var(--line); }
+    section { padding: 56px 0; border-bottom: 1px solid var(--line); scroll-margin-top: 76px; }
     section:last-of-type { border-bottom: 0; }
+    .endpoint-block[id] { scroll-margin-top: 84px; }
     .section-title {
       font-size: clamp(24px, 3.4vw, 32px);
       font-weight: 800;
@@ -262,11 +264,13 @@
     .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
     .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
     .plans-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+    .hero-grid > *, .docs-grid > *, .grid-2 > *, .grid-3 > *, .plans-grid > * { min-width: 0; }
     .card {
       background: var(--surface);
       border: 1px solid var(--line);
       border-radius: var(--radius);
       padding: 22px;
+      max-width: 100%;
     }
     .plan-card {
       display: flex;
@@ -410,6 +414,8 @@
       border-radius: var(--radius);
       padding: 18px 20px;
       margin-bottom: 14px;
+      max-width: 100%;
+      overflow: hidden;
     }
     .endpoint-head {
       display: flex;
@@ -418,7 +424,7 @@
       gap: 10px;
       margin-bottom: 8px;
     }
-    .endpoint-path { font-family: var(--mono); font-size: 14px; font-weight: 700; color: var(--text); }
+    .endpoint-path { font-family: var(--mono); font-size: 14px; font-weight: 700; color: var(--text); overflow-wrap: anywhere; word-break: break-word; }
     .endpoint-desc { margin: 0 0 12px; color: var(--muted); font-size: 13.5px; }
     .params-list {
       margin: 0;
@@ -489,7 +495,10 @@
       padding: 10px 20px calc(26px + env(safe-area-inset-bottom));
       box-shadow: 0 -18px 60px rgba(0, 0, 0, 0.55);
       max-height: 90vh;
+      max-height: 88dvh;
       overflow-y: auto;
+      overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
       transform: translate3d(0, 100%, 0);
       transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1);
       will-change: transform;
@@ -600,6 +609,7 @@
       z-index: 120;
       box-shadow: 0 12px 32px rgba(0,0,0,0.45);
       white-space: nowrap;
+      max-width: calc(100vw - 28px);
     }
     .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
@@ -624,20 +634,129 @@
       margin-bottom: 12px;
     }
 
+    .account-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
     @media (max-width: 900px) {
       .hero-grid, .grid-2, .plans-grid, .docs-grid { grid-template-columns: 1fr; }
       .grid-3 { grid-template-columns: 1fr 1fr; }
-      .docs-toc { position: static; flex-direction: row; overflow-x: auto; padding-bottom: 6px; }
-      .docs-toc a { white-space: nowrap; background: var(--surface); border: 1px solid var(--line); }
+      .docs-toc {
+        position: static;
+        flex-direction: row;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 6px;
+        gap: 6px;
+        scrollbar-width: none;
+      }
+      .docs-toc::-webkit-scrollbar { display: none; }
+      .docs-toc a { white-space: nowrap; background: var(--surface); border: 1px solid var(--line); flex-shrink: 0; }
       .playground-row { grid-template-columns: 1fr; }
-      .nav { display: none; }
+      .topbar-inner {
+        flex-wrap: wrap;
+        height: auto;
+        padding: 10px 0 8px;
+        gap: 8px 10px;
+        justify-content: space-between;
+      }
+      .nav {
+        order: 3;
+        flex: 0 0 100%;
+        width: 100%;
+        margin-left: 0;
+        padding-top: 6px;
+        border-top: 1px solid rgba(255,255,255,0.06);
+        gap: 6px;
+      }
+      .nav a {
+        padding: 6px 12px;
+        font-size: 13px;
+        background: rgba(255,255,255,0.04);
+      }
+      section, .endpoint-block[id] { scroll-margin-top: 108px; }
     }
+
+    @media (max-width: 640px) {
+      table.resp-table thead { display: none; }
+      table.resp-table,
+      table.resp-table tbody,
+      table.resp-table tr,
+      table.resp-table td { display: block; width: 100%; }
+      table.resp-table tr {
+        padding: 12px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      table.resp-table tr:last-child { border-bottom: 0; padding-bottom: 2px; }
+      table.resp-table td {
+        border: 0;
+        padding: 3px 0;
+        text-align: left !important;
+        white-space: normal !important;
+        overflow-wrap: anywhere;
+      }
+      table.resp-table td.td-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      table.resp-table td.td-actions .btn {
+        margin-right: 0 !important;
+        flex: 1 1 auto;
+        min-height: 38px;
+      }
+    }
+
     @media (max-width: 560px) {
-      .grid-3 { grid-template-columns: 1fr; }
-      .params-list li { grid-template-columns: 1fr; gap: 3px; }
-      section { padding: 44px 0; }
-      .hero { padding: 40px 0 44px; }
+      .container { padding: 0 14px; }
+      section { padding: 36px 0; }
+      .hero { padding: 28px 0 34px; }
+      .hero h1 { font-size: clamp(27px, 7.8vw, 38px); margin-bottom: 14px; }
+      .hero-grid { gap: 20px; }
+      .hero-cta {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+      }
+      .hero-cta .btn { width: 100%; padding: 0 12px; font-size: 13.5px; }
+      .base-url-line {
+        width: 100%;
+        justify-content: center;
+        font-size: 11.5px;
+        padding: 8px 12px;
+      }
       .brand-logo-svg { height: 22px; }
+      .brand-sub { font-size: 10px; padding: 2px 7px; }
+      #headerAuthBtn {
+        max-width: 150px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .card { padding: 16px; border-radius: 16px; }
+      .endpoint-block { padding: 15px 14px; border-radius: 16px; }
+      .endpoint-path { font-size: 13px; }
+      pre.code { padding: 13px; font-size: 12px; }
+      .grid-3 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .grid-3 > .stat-box:first-child { grid-column: 1 / -1; }
+      .stat-box { padding: 13px 14px; }
+      .stat-val { font-size: 21px; }
+      .account-actions { width: 100%; }
+      .account-actions .btn { flex: 1 1 auto; height: 38px; padding: 0 12px; }
+      .chart-wrap { gap: 3px; height: 92px; padding: 8px 0 0; }
+      .chart-day { font-size: 9px; letter-spacing: -0.04em; }
+      .params-list li { grid-template-columns: 1fr; gap: 3px; }
+      .input, select.input, textarea.input { font-size: 16px; }
+      .modal { padding: 10px 16px calc(22px + env(safe-area-inset-bottom)); border-radius: 24px 24px 0 0; }
+      .toast { white-space: normal; text-align: center; }
+      footer { padding: 22px 0 calc(28px + env(safe-area-inset-bottom)); }
+    }
+    @media (max-width: 380px) {
+      .hero-cta { grid-template-columns: 1fr; }
+      .chart-col:nth-child(odd) .chart-day { opacity: 0.45; }
+      .plan-price { font-size: 28px; }
     }
   </style>
 </head>
@@ -710,6 +829,7 @@
               <li><span class="check">✓</span><span>Рейтинги, постеры, описания, озвучки</span></li>
               <li><span class="check">✓</span><span>60 req/мин · 2 500/сутки</span></li>
               <li><span class="check">✓</span><span>1 ключ</span></li>
+              <li><span class="dash">·</span><span style="color:var(--muted);">Надпись «<strong style="color:var(--text);">Спасибо за API ikino.plus</strong>» на сайте</span></li>
               <li><span class="dash">—</span><span style="color:var(--dim);">Embed-плеер</span></li>
             </ul>
             <button class="btn" type="button" data-action="go-cabinet">Начать бесплатно</button>
@@ -788,11 +908,25 @@
                 <div style="font-size:15.5px;font-weight:750;" id="accountTitle">Аккаунт</div>
                 <div style="font-size:13px;color:var(--muted);" id="subActionDesc"></div>
               </div>
-              <div style="display:flex;flex-wrap:wrap;gap:8px;">
+              <div class="account-actions">
                 <button class="btn btn-primary btn-sm" type="button" id="upgradeProBtn">Pro · $5</button>
                 <button class="btn btn-light btn-sm" type="button" id="upgradeBusinessBtn">Business · $15</button>
                 <button class="btn btn-sm" type="button" id="logoutBtn">Выйти</button>
               </div>
+            </div>
+          </div>
+
+          <!-- Free attribution reminder -->
+          <div class="card" id="freeAttributionCard" style="display:none;margin-bottom:14px;">
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;">
+              <div>
+                <div style="font-size:15px;font-weight:750;">Условие тарифа Free</div>
+                <div style="font-size:13px;color:var(--muted);">Если используете бесплатный API, добавьте в футер или описание вашего сайта ссылку:</div>
+              </div>
+              <button class="btn btn-sm" type="button" data-copy-target="freeAttrCode">Копировать HTML</button>
+            </div>
+            <div class="code-card">
+              <pre class="code" id="freeAttrCode">&lt;a href="https://ikino.plus" target="_blank" rel="noopener"&gt;Спасибо за API ikino.plus&lt;/a&gt;</pre>
             </div>
           </div>
 
@@ -831,6 +965,7 @@
         <div class="docs-grid">
           <aside class="docs-toc" aria-label="Разделы API">
             <a href="#doc-auth">Авторизация</a>
+            <a href="#doc-attribution">Условие Free</a>
             <a href="#doc-catalog">/catalog</a>
             <a href="#doc-search">/search</a>
             <a href="#doc-genres">/genres</a>
@@ -855,6 +990,23 @@
                   <button class="btn btn-ghost btn-sm" type="button" data-copy-snippet="auth">Копировать</button>
                 </div>
                 <pre class="code" data-snippet-out="auth"></pre>
+              </div>
+            </div>
+
+            <div class="endpoint-block" id="doc-attribution">
+              <div class="endpoint-head">
+                <span class="tag">Free</span>
+                <span class="endpoint-path">Упоминание ikino.plus на сайте</span>
+              </div>
+              <p class="endpoint-desc">При использовании бесплатного тарифа <strong>Free</strong> разместите на своём сайте (в футере или разделе «О проекте») заметную ссылку:</p>
+              <div class="code-card">
+                <div class="code-head">
+                  <div class="code-tabs">
+                    <span class="code-tab active" style="cursor:default;">HTML</span>
+                  </div>
+                  <button class="btn btn-ghost btn-sm" type="button" data-copy-target="docAttrSnippet">Копировать</button>
+                </div>
+                <pre class="code" id="docAttrSnippet">&lt;a href="https://ikino.plus" target="_blank" rel="noopener"&gt;Спасибо за API ikino.plus&lt;/a&gt;</pre>
               </div>
             </div>
 
@@ -1059,6 +1211,9 @@
           <button class="modal-close" type="button" data-close-modal="revealModal" aria-label="Закрыть">×</button>
         </div>
         <div class="alert alert-warn">Показывается один раз — сохраните сейчас.</div>
+        <div id="revealFreeNote" class="alert" style="display:none;margin-bottom:10px;">
+          На бесплатном тарифе <strong>Free</strong> добавьте на свой сайт надпись со ссылкой: <code class="code-inline">Спасибо за API ikino.plus</code>
+        </div>
         <div class="key-reveal" id="revealKeyText"></div>
         <div style="display:flex;gap:10px;">
           <button class="btn btn-primary" style="flex:1;" type="button" id="revealCopyBtn">Копировать</button>
@@ -1300,6 +1455,7 @@
         const upgradeBizBtn = document.getElementById("upgradeBusinessBtn");
         const subDesc = document.getElementById("subActionDesc");
         const limits = sub.limits || {};
+        const freeAttrCard = document.getElementById("freeAttributionCard");
         if (sub.plan === "business" && sub.is_pro) {
           statPlan.innerHTML = 'Business <span class="tag tag-ok">MAX</span>';
           statPlanSub.textContent = "До " + fmtDate(sub.expires_at);
@@ -1307,6 +1463,7 @@
           upgradeBizBtn.style.display = "inline-flex";
           upgradeBizBtn.textContent = "Продлить · $" + bizPrice;
           subDesc.textContent = (limits.req_per_min || 500) + " req/мин · " + (limits.max_concurrent_viewers || 120) + " зрителей · без лого";
+          if (freeAttrCard) freeAttrCard.style.display = "none";
         } else if (sub.is_pro) {
           statPlan.innerHTML = 'Pro <span class="tag tag-pro">ON</span>';
           statPlanSub.textContent = "До " + fmtDate(sub.expires_at);
@@ -1315,6 +1472,7 @@
           upgradeBizBtn.style.display = "inline-flex";
           upgradeBizBtn.textContent = "Business · $" + bizPrice;
           subDesc.textContent = (limits.req_per_min || 180) + " req/мин · " + (limits.max_concurrent_viewers || 15) + " зрителей";
+          if (freeAttrCard) freeAttrCard.style.display = "none";
         } else {
           statPlan.innerHTML = 'Free';
           statPlanSub.textContent = sub.status === "expired" ? "Истёк " + fmtDate(sub.expires_at) : "Без плеера";
@@ -1323,6 +1481,7 @@
           upgradeBizBtn.style.display = "inline-flex";
           upgradeBizBtn.textContent = "Business · $" + bizPrice;
           subDesc.textContent = "Оплата через @send";
+          if (freeAttrCard) freeAttrCard.style.display = "block";
         }
 
         document.getElementById("accountTitle").textContent = (user.display_name || "Аккаунт") + (user.email ? " · " + user.email : "");
@@ -1347,21 +1506,25 @@
           const wrap = document.createElement("div");
           wrap.className = "table-wrap";
           const tbl = document.createElement("table");
+          tbl.className = "resp-table";
           tbl.innerHTML = "<thead><tr><th>Имя</th><th>Ключ</th><th>Домены</th><th></th></tr></thead>";
           const tbody = document.createElement("tbody");
           keys.forEach(function (k) {
             const tr = document.createElement("tr");
             const tdName = document.createElement("td");
+            tdName.style.fontWeight = "650";
             tdName.textContent = k.name || "Key";
             const tdPref = document.createElement("td");
             tdPref.className = "mono";
+            tdPref.style.color = "var(--muted)";
             tdPref.textContent = k.key_prefix || "—";
             const tdDom = document.createElement("td");
             const doms = Array.isArray(k.allowed_domains) ? k.allowed_domains : [];
             tdDom.style.color = doms.length ? "var(--text)" : "var(--dim)";
             tdDom.style.fontSize = "12.5px";
-            tdDom.textContent = doms.length ? doms.join(", ") : "Все";
+            tdDom.textContent = "Домены: " + (doms.length ? doms.join(", ") : "Все");
             const tdAct = document.createElement("td");
+            tdAct.className = "td-actions";
             tdAct.style.textAlign = "right";
             tdAct.style.whiteSpace = "nowrap";
 
@@ -1436,6 +1599,7 @@
         } else {
           payCard.style.display = "block";
           const tbl = document.createElement("table");
+          tbl.className = "resp-table";
           tbl.innerHTML = "<thead><tr><th>Счёт</th><th>Сумма</th><th>Статус</th><th></th></tr></thead>";
           const tbody = document.createElement("tbody");
           payments.forEach(function (p) {
@@ -1448,6 +1612,7 @@
               '<td class="mono">$' + esc(Number(p.amount_usd || 0).toFixed(2)) + '</td>' +
               '<td><span class="tag ' + sCls + '">' + sTxt + '</span></td>';
             const tdAct = document.createElement("td");
+            tdAct.className = "td-actions";
             tdAct.style.textAlign = "right";
             if (p.status === "pending") {
               const safePay = safeHttpsUrl(p.pay_url);
@@ -1618,6 +1783,11 @@
         closeModal("keyModal");
         if (!state.editingKeyId && res.data && res.data.api_key) {
           document.getElementById("revealKeyText").textContent = res.data.api_key;
+          const freeNote = document.getElementById("revealFreeNote");
+          if (freeNote) {
+            const isPaid = Boolean(state.overview && state.overview.subscription && state.overview.subscription.is_pro);
+            freeNote.style.display = isPaid ? "none" : "block";
+          }
           setTimeout(function () { openModal("revealModal"); }, 220);
           state.sandboxKey = res.data.api_key;
           document.getElementById("pgKeyInput").value = res.data.api_key;

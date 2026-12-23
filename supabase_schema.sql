@@ -227,7 +227,19 @@ create table if not exists public.api_usage_daily (
 
 create index if not exists idx_api_usage_daily_date on public.api_usage_daily (usage_date desc);
 
--- 8.5 Atomic usage counter increment (safe under concurrent flushes)
+-- 8.4b Daily aggregated API usage per account (persists even if API keys are revoked or deleted)
+create table if not exists public.api_user_usage_daily (
+  user_id uuid not null references public.users(id) on delete cascade,
+  usage_date date not null,
+  requests_count integer not null default 0 check (requests_count >= 0),
+  player_requests_count integer not null default 0 check (player_requests_count >= 0),
+  updated_at timestamptz not null default now(),
+  primary key (user_id, usage_date)
+);
+
+create index if not exists idx_api_user_usage_daily_date on public.api_user_usage_daily (usage_date desc);
+
+-- 8.5 Atomic usage counter increment (updates both per-key telemetry and persistent per-account quota)
 create or replace function public.increment_api_usage(
   p_key_id uuid,
   p_date date,
@@ -238,13 +250,30 @@ returns void
 language plpgsql
 security definer
 as $$
+declare
+  v_user_id uuid;
+  v_req integer := greatest(0, coalesce(p_req, 0));
+  v_player integer := greatest(0, coalesce(p_player, 0));
 begin
+  select user_id into v_user_id
+    from public.api_keys
+   where id = p_key_id;
+
   insert into public.api_usage_daily (key_id, usage_date, requests_count, player_requests_count, updated_at)
-  values (p_key_id, p_date, greatest(0, p_req), greatest(0, p_player), now())
+  values (p_key_id, p_date, v_req, v_player, now())
   on conflict (key_id, usage_date) do update set
-    requests_count = public.api_usage_daily.requests_count + greatest(0, excluded.requests_count),
-    player_requests_count = public.api_usage_daily.player_requests_count + greatest(0, excluded.player_requests_count),
+    requests_count = public.api_usage_daily.requests_count + excluded.requests_count,
+    player_requests_count = public.api_usage_daily.player_requests_count + excluded.player_requests_count,
     updated_at = now();
+
+  if v_user_id is not null then
+    insert into public.api_user_usage_daily (user_id, usage_date, requests_count, player_requests_count, updated_at)
+    values (v_user_id, p_date, v_req, v_player, now())
+    on conflict (user_id, usage_date) do update set
+      requests_count = public.api_user_usage_daily.requests_count + excluded.requests_count,
+      player_requests_count = public.api_user_usage_daily.player_requests_count + excluded.player_requests_count,
+      updated_at = now();
+  end if;
 
   update public.api_keys
      set last_used_at = now()
@@ -341,6 +370,7 @@ security definer
 as $$
 begin
   delete from public.api_usage_daily where usage_date < (current_date - 90);
+  delete from public.api_user_usage_daily where usage_date < (current_date - 90);
 end;
 $$;
 
@@ -349,23 +379,35 @@ alter table public.api_subscriptions enable row level security;
 alter table public.api_keys enable row level security;
 alter table public.api_payments enable row level security;
 alter table public.api_usage_daily enable row level security;
+alter table public.api_user_usage_daily enable row level security;
 
 revoke all on table public.api_subscriptions from anon, authenticated;
 revoke all on table public.api_keys from anon, authenticated;
 revoke all on table public.api_payments from anon, authenticated;
 revoke all on table public.api_usage_daily from anon, authenticated;
+revoke all on table public.api_user_usage_daily from anon, authenticated;
 
 revoke all on function public.increment_api_usage(uuid, date, integer, integer) from public, anon, authenticated;
 revoke all on function public.activate_pro_payment(bigint, integer) from public, anon, authenticated;
 revoke all on function public.cleanup_old_api_usage() from public, anon, authenticated;
 
-grant all on table public.api_subscriptions, public.api_keys, public.api_payments, public.api_usage_daily to service_role;
+grant all on table public.api_subscriptions, public.api_keys, public.api_payments, public.api_usage_daily, public.api_user_usage_daily to service_role;
 grant execute on function public.increment_api_usage(uuid, date, integer, integer) to service_role;
 grant execute on function public.activate_pro_payment(bigint, integer) to service_role;
 grant execute on function public.cleanup_old_api_usage() to service_role;
 
--- 8.9 Idempotent upgrade for existing databases (safe to run once after adding Business tier)
+-- 8.9 Idempotent upgrade for existing databases (Business tier + persistent per-account usage backfill)
 alter table public.api_subscriptions drop constraint if exists api_subscriptions_plan_check;
 alter table public.api_subscriptions add constraint api_subscriptions_plan_check check (plan in ('free', 'pro', 'business'));
 alter table public.api_payments drop constraint if exists api_payments_plan_check;
 alter table public.api_payments add constraint api_payments_plan_check check (plan in ('pro', 'business'));
+
+insert into public.api_user_usage_daily (user_id, usage_date, requests_count, player_requests_count, updated_at)
+select k.user_id, u.usage_date, sum(u.requests_count)::integer, sum(u.player_requests_count)::integer, now()
+  from public.api_usage_daily u
+  join public.api_keys k on k.id = u.key_id
+ group by k.user_id, u.usage_date
+on conflict (user_id, usage_date) do update set
+  requests_count = greatest(public.api_user_usage_daily.requests_count, excluded.requests_count),
+  player_requests_count = greatest(public.api_user_usage_daily.player_requests_count, excluded.player_requests_count),
+  updated_at = now();
