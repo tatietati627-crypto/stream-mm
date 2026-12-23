@@ -40,10 +40,9 @@ struct MainTabView: View {
     }
 }
 
-/// Persistent multi-tab container with an interactive drag-to-scrub Liquid Glass pill
+/// Persistent multi-tab container with an interactive drag-to-scrub dark Liquid Glass pill
 /// and detached circular Search orb. Always stays anchored at the bottom on BOTH iPhone and iPad
-/// (unlike native iPadOS TabView which moves tabs to the top bar), while using real native
-/// Apple `GlassEffectContainer` + `.glassEffect(...)` on iOS/iPadOS 26+.
+/// without GlassEffectContainer so icons and text never refract inside their own glass backdrop.
 private struct FluidGlassTabContainer: View {
     @Binding var selectedTab: MainTab
     @State private var keyboardVisible = false
@@ -114,28 +113,11 @@ private struct FluidGlassTabContainer: View {
         }
     }
 
-    @ViewBuilder
     private var floatingDock: some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            GlassEffectContainer(spacing: 16) {
-                HStack(spacing: 12) {
-                    liquidGlassPillBar
-                    detachedSearchOrb
-                }
-            }
-        } else {
-            HStack(spacing: 12) {
-                liquidGlassPillBar
-                detachedSearchOrb
-            }
-        }
-        #else
         HStack(spacing: 12) {
             liquidGlassPillBar
             detachedSearchOrb
         }
-        #endif
     }
 
     private var liquidGlassPillBar: some View {
@@ -208,7 +190,7 @@ private struct FluidGlassTabContainer: View {
                 Color.black.opacity(0.001)
                     .allowsHitTesting(true)
 
-                // Tab icons + crisp labels
+                // Tab icons + crisp white labels strictly in front of the glass layer
                 HStack(spacing: 0) {
                     ForEach(Array(tabs.enumerated()), id: \.element) { idx, tab in
                         let isSelected = (hoveredTabIndex ?? activeIdx) == idx
@@ -221,7 +203,7 @@ private struct FluidGlassTabContainer: View {
                                 .font(.system(size: 10, weight: isSelected ? .semibold : .medium))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(isSelected ? .white : .white.opacity(0.60))
+                        .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.70))
                         .frame(width: slotWidth, height: geo.size.height)
                     }
                 }
@@ -229,6 +211,12 @@ private struct FluidGlassTabContainer: View {
                 .allowsHitTesting(false)
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .background {
+                Color.clear
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .kinoGlass(in: Capsule(), interactive: false)
+                    .allowsHitTesting(false)
+            }
             .contentShape(Capsule())
             .highPriorityGesture(
                 DragGesture(minimumDistance: 0, coordinateSpace: .local)
@@ -274,8 +262,7 @@ private struct FluidGlassTabContainer: View {
                     }
             )
         }
-        .frame(height: 60)
-        .kinoGlass(in: Capsule(), interactive: false)
+        .frame(height: 62)
         .contentShape(Capsule())
         .scaleEffect(isPressingBar ? 1.03 : 1.0)
         .animation(.spring(response: 0.28, dampingFraction: 0.62), value: isPressingBar)
@@ -290,17 +277,24 @@ private struct FluidGlassTabContainer: View {
             }
         } label: {
             ZStack {
+                Color.clear
+                    .frame(width: 62, height: 62)
+                    .kinoGlass(
+                        in: Circle(),
+                        interactive: false,
+                        tint: isSearchSelected ? KinoPalette.accent.opacity(0.45) : nil
+                    )
+                    .allowsHitTesting(false)
+
                 Color.black.opacity(0.001)
+                    .frame(width: 62, height: 62)
+
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 20, weight: isSearchSelected ? .bold : .semibold))
-                    .foregroundStyle(isSearchSelected ? KinoPalette.accentBright : .white)
+                    .foregroundStyle(isSearchSelected ? KinoPalette.accentBright : Color.white)
+                    .allowsHitTesting(false)
             }
-            .frame(width: 60, height: 60)
-            .kinoGlass(
-                in: Circle(),
-                interactive: false,
-                tint: isSearchSelected ? KinoPalette.accent.opacity(0.45) : nil
-            )
+            .frame(width: 62, height: 62)
             .contentShape(Circle())
         }
         .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.12))
