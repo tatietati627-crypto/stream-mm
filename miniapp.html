@@ -134,15 +134,13 @@
       text-decoration: none;
     }
 
-    /* Animations (compositor-only: transform & opacity) */
+    /* Animations (lightweight opacity-only for tab/card entrances to avoid @glass-hq/liquid-glass 3D-keyframe invalidations) */
     @keyframes viewFadeSlide {
       from {
         opacity: 0;
-        transform: translate3d(0, 14px, 0) scale(0.99);
       }
       to {
         opacity: 1;
-        transform: translate3d(0, 0, 0) scale(1);
       }
     }
 
@@ -160,22 +158,18 @@
     @keyframes cardReveal {
       from {
         opacity: 0;
-        transform: translate3d(0, 14px, 0) scale(0.972);
       }
       to {
         opacity: 1;
-        transform: translate3d(0, 0, 0) scale(1);
       }
     }
 
     @keyframes shelfReveal {
       from {
         opacity: 0;
-        transform: translate3d(0, 16px, 0);
       }
       to {
         opacity: 1;
-        transform: translate3d(0, 0, 0);
       }
     }
 
@@ -393,21 +387,8 @@
     }
 
     .anim-reveal {
-      animation: cardReveal 440ms var(--ease-silk) both;
-      will-change: transform, opacity;
+      animation: cardReveal 180ms var(--ease-out) both;
     }
-
-    /* Subtle cascade wave for first visible catalog cards */
-    .catalog-grid > .anim-reveal:nth-child(2) { animation-delay: 28ms; }
-    .catalog-grid > .anim-reveal:nth-child(3) { animation-delay: 56ms; }
-    .catalog-grid > .anim-reveal:nth-child(4) { animation-delay: 84ms; }
-    .catalog-grid > .anim-reveal:nth-child(5) { animation-delay: 112ms; }
-    .catalog-grid > .anim-reveal:nth-child(6) { animation-delay: 140ms; }
-    .catalog-grid > .anim-reveal:nth-child(7) { animation-delay: 168ms; }
-    .catalog-grid > .anim-reveal:nth-child(8) { animation-delay: 196ms; }
-    .catalog-grid > .anim-reveal:nth-child(9) { animation-delay: 224ms; }
-    .catalog-grid > .anim-reveal:nth-child(10) { animation-delay: 252ms; }
-    .catalog-grid > .anim-reveal:nth-child(n+11) { animation-delay: 270ms; }
 
     .app-shell {
       min-height: 100vh;
@@ -746,7 +727,7 @@
     }
 
     .catalog-view {
-      animation: viewFadeSlide 420ms var(--ease-silk) both;
+      animation: viewFadeSlide 160ms var(--ease-out) both;
     }
 
     .catalog-view.hidden {
@@ -1005,47 +986,6 @@
       font-weight: 600;
       color: rgba(255, 255, 255, 0.82);
       font-variant-numeric: tabular-nums;
-    }
-
-    /* Interactive Category & Genre Tabs */
-    .filter-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      overflow-x: auto;
-      scrollbar-width: none;
-      padding-bottom: 4px;
-      margin-bottom: 20px;
-      -webkit-overflow-scrolling: touch;
-    }
-
-    .filter-row::-webkit-scrollbar {
-      display: none;
-    }
-
-    .filter-tab {
-      min-height: 40px;
-      padding: 0 16px;
-      border-radius: var(--radius-pill);
-      border: 1px solid var(--hairline);
-      background: var(--tg-theme-secondary-bg-color);
-      color: var(--tg-theme-text-color);
-      font-size: 13px;
-      font-weight: 600;
-      white-space: nowrap;
-      flex-shrink: 0;
-      cursor: pointer;
-      transition: transform 240ms var(--ease-spring), background-color 260ms var(--ease-silk), color 260ms var(--ease-silk), border-color 260ms var(--ease-silk);
-    }
-
-    .filter-tab:active {
-      transform: scale(0.94);
-    }
-
-    .filter-tab.active {
-      background: var(--tg-theme-button-color);
-      color: var(--tg-theme-button-text-color);
-      border-color: var(--tg-theme-button-color);
     }
 
     /* Featured Recommendation Hero — Full-bleed edge-to-edge seamless banner */
@@ -1428,7 +1368,9 @@
 
     .shelf-block {
       position: relative;
-      animation: shelfReveal 460ms var(--ease-silk) both;
+      content-visibility: auto;
+      contain-intrinsic-size: 1px 280px;
+      animation: shelfReveal 180ms var(--ease-out) both;
     }
 
     .shelf-head {
@@ -1506,9 +1448,7 @@
         height: 82px;
         border: 1px solid rgba(255, 255, 255, 0.12);
         border-radius: 10px;
-        background: rgba(18, 18, 22, 0.72);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
+        background: rgba(18, 18, 22, 0.86);
         color: #ffffff;
         cursor: pointer;
         opacity: 0;
@@ -1962,7 +1902,8 @@
       text-align: left;
       cursor: pointer;
       min-width: 0;
-      transition: transform 260ms var(--ease-spring);
+      contain: layout style;
+      transition: transform 240ms var(--ease-spring);
     }
 
     .movie-card:active {
@@ -2037,8 +1978,7 @@
       display: block;
       opacity: 0;
       transform: scale(1.025);
-      transition: opacity 420ms var(--ease-silk), transform 540ms var(--ease-silk);
-      will-change: transform, opacity;
+      transition: opacity 320ms var(--ease-out), transform 420ms var(--ease-out);
     }
 
     .wide-backdrop-img.loaded {
@@ -2175,8 +2115,7 @@
       display: block;
       opacity: 0;
       transform: scale(1.02);
-      transition: opacity 420ms var(--ease-silk), transform 520ms var(--ease-silk);
-      will-change: transform, opacity;
+      transition: opacity 320ms var(--ease-out), transform 420ms var(--ease-out);
     }
 
     .poster-img.loaded {
@@ -4687,7 +4626,7 @@
     }
 
     .catalog-view.tab-switching {
-      animation: viewFadeSlide 420ms var(--ease-silk) both;
+      animation: viewFadeSlide 160ms var(--ease-out) both;
     }
 
     @media (max-width: 360px) {
@@ -4903,7 +4842,7 @@
 
     .search-view.active {
       display: block;
-      animation: viewFadeSlide 420ms var(--ease-silk) both;
+      animation: viewFadeSlide 160ms var(--ease-out) both;
     }
 
     .search-view-head {
@@ -4987,7 +4926,7 @@
 
     .library-view.active {
       display: block;
-      animation: viewFadeSlide 420ms var(--ease-silk) both;
+      animation: viewFadeSlide 160ms var(--ease-out) both;
     }
 
     .lib-header {
@@ -5462,7 +5401,7 @@
 
     .profile-view.active {
       display: block;
-      animation: viewFadeSlide 420ms var(--ease-silk) both;
+      animation: viewFadeSlide 160ms var(--ease-out) both;
     }
 
     .profile-hero {
@@ -7449,8 +7388,6 @@
       <section class="catalog-view" id="catalogView">
         <div id="featuredSlot"></div>
 
-        <div class="filter-row" id="filterRow" role="tablist" aria-label="Категории"></div>
-
         <div id="netflixShelves" class="netflix-shelves"></div>
 
         <div class="section-head" id="sectionHead">
@@ -7561,8 +7498,8 @@
             <div class="player-audio-menu" id="playerAudioMenu" role="menu" aria-label="Выбор озвучки"></div>
           </div>
           <button class="skip-intro-btn" id="skipIntroBtn" type="button" data-lg-button>Пропустить заставку ›</button>
-          <div class="wp-reaction-layer" id="wpReactionLayer" aria-hidden="true"></div>
-          <div class="player-overlay" id="playerOverlay"></div>
+          <div class="wp-reaction-layer" id="wpReactionLayer" aria-hidden="true" data-lg-ignore></div>
+          <div class="player-overlay" id="playerOverlay" data-lg-ignore></div>
         </div>
 
         <!-- Audio Language Switcher (player mode, directly under player) -->
@@ -7712,14 +7649,14 @@
       <section class="profile-view" id="profileView" aria-label="Профиль и настройки"></section>
     </main>
 
-    <div class="toast" id="toastEl" role="status" aria-live="polite"></div>
+    <div class="toast" id="toastEl" role="status" aria-live="polite" data-lg-ignore></div>
 
-    <div class="pwa-offline-pill" id="pwaOfflinePill" role="status" aria-live="polite">
+    <div class="pwa-offline-pill" id="pwaOfflinePill" role="status" aria-live="polite" data-lg-ignore>
       <span class="pwa-offline-dot" aria-hidden="true"></span>
       <span>Офлайн-режим — кэш каталога</span>
     </div>
 
-    <div class="pwa-ios-backdrop" id="pwaIosBackdrop" role="dialog" aria-modal="true" aria-labelledby="pwaIosTitle">
+    <div class="pwa-ios-backdrop" id="pwaIosBackdrop" role="dialog" aria-modal="true" aria-labelledby="pwaIosTitle" data-lg-ignore>
       <div class="pwa-ios-card">
         <div class="pwa-ios-inner">
           <div class="share-handle"></div>
@@ -7746,7 +7683,7 @@
     </div>
 
     <!-- Share Edge-to-Edge Bottom Sheet -->
-    <div class="share-backdrop" id="shareBackdrop" role="dialog" aria-modal="true" aria-labelledby="shareSheetTitle">
+    <div class="share-backdrop" id="shareBackdrop" role="dialog" aria-modal="true" aria-labelledby="shareSheetTitle" data-lg-ignore>
       <div class="share-sheet" id="shareSheet">
         <div class="share-sheet-inner">
           <div class="share-handle"></div>
@@ -7765,7 +7702,7 @@
     </div>
 
     <!-- Watch Party Edge-to-Edge Bottom Sheet -->
-    <div class="share-backdrop" id="wpBackdrop" role="dialog" aria-modal="true" aria-labelledby="wpSheetTitle">
+    <div class="share-backdrop" id="wpBackdrop" role="dialog" aria-modal="true" aria-labelledby="wpSheetTitle" data-lg-ignore>
       <div class="share-sheet" id="wpSheet">
         <div class="share-sheet-inner">
           <div class="share-handle"></div>
@@ -7813,7 +7750,7 @@
     </div>
 
     <!-- Full-Screen Auth & Profile Sub-View (no backdrop / no sheet card) -->
-    <div class="auth-fullscreen" id="authSheetBackdrop" role="dialog" aria-modal="true" aria-labelledby="authSheetTitle">
+    <div class="auth-fullscreen" id="authSheetBackdrop" role="dialog" aria-modal="true" aria-labelledby="authSheetTitle" data-lg-ignore>
       <div class="auth-fullscreen-inner">
         <div class="auth-topbar">
           <button class="auth-back-btn" id="closeAuthSheetBtn" type="button" aria-label="Назад">
@@ -7830,7 +7767,7 @@
 
     <nav class="bottom-nav" id="bottomNav" aria-label="Навигация">
       <div class="bottom-nav-inner" id="bottomNavInner" role="tablist" data-lg-tabbar aria-label="Навигация">
-        <div class="nav-indicator" id="navIndicator" aria-hidden="true">
+        <div class="nav-indicator" id="navIndicator" aria-hidden="true" data-lg-ignore>
           <div class="nav-indicator-fill"></div>
         </div>
         <span data-lg-pill id="lgNavPill" aria-hidden="true" hidden></span>
@@ -8134,13 +8071,6 @@
       }
 
       const PAGE_SIZE = 30;
-      const BASE_CATEGORIES = [
-        { key: "all", label: "Все" },
-        { key: "Фильм", label: "Фильмы" },
-        { key: "Сериал", label: "Сериалы" },
-        { key: "Мультфильм", label: "Мультфильмы" },
-        { key: "Аниме", label: "Аниме" },
-      ];
 
       function loadJson(key, fallback) {
         try {
@@ -8171,6 +8101,9 @@
       }
 
       const cachedItems = loadJson(LS_CATALOG, []);
+      let catalogDataVersion = 0;
+      let featuredLgTargets = null;
+      const viewRenderCache = { catalog: "", search: "", library: "", profile: "" };
       const state = {
         items: Array.isArray(cachedItems) ? cachedItems : [],
         loaded: Array.isArray(cachedItems) && cachedItems.length > 0,
@@ -8594,37 +8527,6 @@
           .filter(function (name) { return counts[name] >= 2; })
           .sort(function (a, b) { return counts[b] - counts[a]; })
           .slice(0, maxCount || 6);
-      }
-
-      function renderFilterRow() {
-        const row = document.getElementById("filterRow");
-        if (!row) return;
-        const pool = getProfileCatalogItems();
-        const isKid = isKidModeActive();
-        const cats = isKid
-          ? [
-              { key: "all", label: "Все" },
-              { key: "Мультфильм", label: "Мультфильмы" },
-              { key: "Семейный", label: "Семейное" },
-              { key: "Фильм", label: "Фильмы" },
-              { key: "Сериал", label: "Сериалы" },
-            ]
-          : BASE_CATEGORIES.slice();
-        if (pool.length) {
-          getTopGenres(pool, 6).forEach(function (gName) {
-            const exists = cats.some(function (c) { return c.key.toLowerCase() === gName.toLowerCase(); });
-            if (!exists) cats.push({ key: gName, label: gName });
-          });
-        }
-        row.innerHTML = "";
-        cats.forEach(function (c) {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "filter-tab" + (state.category.toLowerCase() === c.key.toLowerCase() ? " active" : "");
-          btn.setAttribute("data-cat", c.key);
-          btn.textContent = c.label;
-          row.appendChild(btn);
-        });
       }
 
       function filterItemsByQuery(list, rawQuery) {
@@ -9401,10 +9303,28 @@
         renderSearchView();
       }
 
-      function renderSearchView() {
+      function getSearchRenderSig() {
+        const favSig = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); }).sort().join(",");
+        return [
+          catalogDataVersion,
+          state.loaded ? 1 : 0,
+          state.activeProfileId || "adult",
+          String(state.query || "").trim(),
+          getRecentSearches().join("|"),
+          favSig,
+          Object.keys(state.progressMap).length,
+        ].join("::");
+      }
+
+      function renderSearchView(force) {
         const body = document.getElementById("searchBody");
         const countEl = document.getElementById("searchResultCount");
         if (!body) return;
+        const sig = getSearchRenderSig();
+        if (!force && viewRenderCache.search === sig && body.children.length > 0) {
+          return;
+        }
+        viewRenderCache.search = sig;
         body.innerHTML = "";
 
         const rawQ = String(state.query || "").trim();
@@ -9559,7 +9479,6 @@
           if (sortEl) sortEl.value = sortKey;
         }
         state.visibleCount = PAGE_SIZE;
-        renderFilterRow();
         renderCatalog();
         const sectionHead = document.getElementById("sectionHead");
         if (sectionHead && catKey && catKey !== "all") {
@@ -9929,10 +9848,31 @@
         return true;
       }
 
-      function renderCatalog() {
-        if (renderVerificationGate()) return;
+      function getCatalogRenderSig() {
+        const favSig = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); }).sort().join(",");
+        const progSig = Object.keys(state.progressMap).map(function (k) {
+          const p = state.progressMap[k];
+          return k + ":" + ((p && p.updatedAt) || 0);
+        }).sort().join(",");
+        const viewScope = (state.tab === "continue" || state.tab === "favorites") ? state.tab : "catalog";
+        return [
+          catalogDataVersion,
+          state.loaded ? 1 : 0,
+          state.error || "",
+          state.requiresAuth ? 1 : 0,
+          state.requiresVerification ? 1 : 0,
+          viewScope,
+          state.category || "all",
+          state.sortBy || "recent",
+          state.visibleCount,
+          state.activeProfileId || "adult",
+          favSig,
+          progSig,
+        ].join("::");
+      }
 
-        renderFilterRow();
+      function renderCatalog(force) {
+        if (renderVerificationGate()) return;
 
         const grid = document.getElementById("catalogGrid");
         const featuredSlot = document.getElementById("featuredSlot");
@@ -9942,6 +9882,16 @@
         const sectionTitle = document.getElementById("sectionTitle");
         const resetFilterBtn = document.getElementById("resetFilterBtn");
         const topCount = document.getElementById("topCount");
+
+        const sig = getCatalogRenderSig();
+        if (!force && viewRenderCache.catalog === sig && (featuredSlot.children.length > 0 || grid.children.length > 0 || stateSlot.children.length > 0)) {
+          if (state.tab === "catalog" && !state.selectedItem) {
+            resumeFeaturedLiquidGlass();
+          }
+          return;
+        }
+        viewRenderCache.catalog = sig;
+        featuredLgTargets = null;
 
         grid.innerHTML = "";
         featuredSlot.innerHTML = "";
@@ -9977,9 +9927,6 @@
         const profilePool = getProfileCatalogItems();
         const filtered = getFilteredItems();
         topCount.textContent = profilePool.length ? profilePool.length + " в базе" : "";
-        if (state.tab === "search") {
-          renderSearchView();
-        }
 
         const hasActiveFilter = state.category !== "all" || state.sortBy !== "recent";
         resetFilterBtn.style.display = hasActiveFilter ? "inline-block" : "none";
@@ -10158,11 +10105,14 @@
             bmBtn.setAttribute("aria-label", isBmSaved ? "Удалить из избранного" : "Добавить в избранное");
             bmBtn.setAttribute("title", isBmSaved ? "В избранном" : "В избранное");
             bmBtn.setAttribute("aria-pressed", isBmSaved ? "true" : "false");
+            const bmIconSlot = document.createElement("span");
+            bmIconSlot.style.display = "contents";
+            bmBtn.appendChild(bmIconSlot);
             function syncBmIcon(saved) {
               bmBtn.classList.toggle("saved", saved);
               bmBtn.setAttribute("aria-pressed", saved ? "true" : "false");
               bmBtn.setAttribute("aria-label", saved ? "Удалить из избранного" : "Добавить в избранное");
-              bmBtn.innerHTML = saved
+              bmIconSlot.innerHTML = saved
                 ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path></svg>'
                 : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path></svg>';
             }
@@ -10216,14 +10166,10 @@
             infoWrap.appendChild(info);
             fCard.appendChild(infoWrap);
 
-            // Attach official @glass-hq/liquid-glass to Подробнее + Bookmark buttons
-            ensureLiquidGlassReady().then(function (ready) {
-              if (!ready || !fCard.isConnected || !moreBtn.isConnected) return;
-              const hMore = mountLgButton(moreBtn, { appearance: "dark" });
-              const hBm = mountLgButton(bmBtn, { appearance: "dark" });
-              if (hMore) featuredLgHandles.push(hMore);
-              if (hBm) featuredLgHandles.push(hBm);
-            });
+            featuredLgTargets = { fCard: fCard, moreBtn: moreBtn, bmBtn: bmBtn };
+            if (state.tab === "catalog" && !state.selectedItem) {
+              resumeFeaturedLiquidGlass();
+            }
           }
 
           renderFeaturedSlide();
@@ -10524,6 +10470,7 @@
 
         syncDetailSeoHead(item, seasons[sIdx] || null);
 
+        cleanupFeaturedLiquidGlass();
         document.getElementById("catalogView").classList.add("hidden");
         const lvOnOpen = document.getElementById("libraryView");
         if (lvOnOpen) lvOnOpen.classList.remove("active");
@@ -10592,6 +10539,7 @@
             if ((!item.genres || !item.genres.length) && Array.isArray(data.genres)) item.genres = data.genres;
             if (!item.original_title && data.original_title) item.original_title = data.original_title;
             if (!item.year && data.year) item.year = data.year;
+            catalogDataVersion++;
             saveJson(LS_CATALOG, state.items);
             const curProf = getActiveProfile();
             if (curProf && curProf.is_kid && !isItemAllowedForProfile(item, curProf)) {
@@ -12380,6 +12328,7 @@
             state.requireAuthToWatch = true;
             state.requiresVerification = false;
             state.items = [];
+            catalogDataVersion++;
             try { localStorage.removeItem(LS_CATALOG); } catch (e) {}
             if (typeof data.turnstile_enabled === "boolean") state.turnstileEnabled = data.turnstile_enabled;
             if (typeof data.turnstile_site_key === "string") state.turnstileSiteKey = data.turnstile_site_key;
@@ -12420,6 +12369,7 @@
           const freshItems = Array.isArray(data.items) ? data.items : [];
           state.items = freshItems;
           state.loaded = true;
+          catalogDataVersion++;
           saveJson(LS_CATALOG, freshItems);
           if (!state.selectedItem) {
             renderCatalog();
@@ -12484,16 +12434,6 @@
         renderCatalog();
       });
 
-      document.getElementById("filterRow").addEventListener("click", function (e) {
-        const btn = e.target.closest(".filter-tab");
-        if (!btn) return;
-        haptic("light");
-        setSearchDiscoveryOpen(false);
-        state.category = btn.getAttribute("data-cat") || "all";
-        state.visibleCount = PAGE_SIZE;
-        renderCatalog();
-      });
-
       document.getElementById("resetFilterBtn").addEventListener("click", function () {
         haptic("light");
         state.category = "all";
@@ -12554,8 +12494,11 @@
         const catalogViewEl = document.getElementById("catalogView");
         if (!catalogViewEl || catalogViewEl.classList.contains("hidden")) return;
         catalogViewEl.classList.remove("tab-switching");
-        void catalogViewEl.offsetWidth;
-        catalogViewEl.classList.add("tab-switching");
+        requestAnimationFrame(function () {
+          if (catalogViewEl && !catalogViewEl.classList.contains("hidden")) {
+            catalogViewEl.classList.add("tab-switching");
+          }
+        });
       }
 
       function setActiveNavTab(tabKey, animate) {
@@ -12617,23 +12560,27 @@
         const navElShow = document.getElementById("bottomNav");
         if (navElShow) navElShow.classList.remove("nav-scroll-hidden");
 
+        if (prevTab !== nextTab && window.scrollY > 0) {
+          window.scrollTo(0, 0);
+        }
+
+        if (nextTab !== "catalog") {
+          cleanupFeaturedLiquidGlass();
+        }
+
         if (nextTab === "search") {
           catalogViewEl.classList.add("hidden");
           if (profileViewEl) profileViewEl.classList.remove("active");
           if (libraryViewEl) libraryViewEl.classList.remove("active");
-          if (searchViewEl) {
-            searchViewEl.classList.remove("active");
-            void searchViewEl.offsetWidth;
-            searchViewEl.classList.add("active");
-          }
+          if (searchViewEl) searchViewEl.classList.add("active");
           renderSearchView();
-          window.scrollTo({ top: 0, behavior: "smooth" });
           if (fromUser && searchInput) {
             setTimeout(function () {
+              if (state.tab !== "search" || state.selectedItem) return;
               try { searchInput.focus({ preventScroll: true }); } catch (err) {
                 try { searchInput.focus(); } catch (err2) {}
               }
-            }, 90);
+            }, 300);
           }
           return;
         }
@@ -12643,44 +12590,28 @@
         if (nextTab === "profile") {
           catalogViewEl.classList.add("hidden");
           if (libraryViewEl) libraryViewEl.classList.remove("active");
-          if (profileViewEl) {
-            profileViewEl.classList.remove("active");
-            void profileViewEl.offsetWidth;
-            profileViewEl.classList.add("active");
-          }
+          if (profileViewEl) profileViewEl.classList.add("active");
           renderProfileView();
           if (!state.authLoaded) {
             fetchAuthMe();
           }
-          window.scrollTo({ top: 0, behavior: "smooth" });
           return;
         }
 
         if (nextTab === "library") {
           catalogViewEl.classList.add("hidden");
           if (profileViewEl) profileViewEl.classList.remove("active");
-          if (libraryViewEl) {
-            libraryViewEl.classList.remove("active");
-            void libraryViewEl.offsetWidth;
-            libraryViewEl.classList.add("active");
-          }
+          if (libraryViewEl) libraryViewEl.classList.add("active");
           renderLibraryView();
-          window.scrollTo({ top: 0, behavior: "smooth" });
           return;
         }
 
         if (profileViewEl) profileViewEl.classList.remove("active");
         if (libraryViewEl) libraryViewEl.classList.remove("active");
         catalogViewEl.classList.remove("hidden");
-        if (prevTab !== nextTab || fromUser) {
-          state.visibleCount = PAGE_SIZE;
-        }
         renderCatalog();
         if (prevTab !== nextTab || wasDetailOpen) {
           replayCatalogViewTransition();
-        }
-        if (prevTab !== nextTab) {
-          window.scrollTo({ top: 0, behavior: "smooth" });
         }
       }
 
@@ -12807,6 +12738,23 @@
           try { h.remove(); } catch (e) {}
         });
         featuredLgHandles = [];
+      }
+
+      function resumeFeaturedLiquidGlass() {
+        const targets = featuredLgTargets;
+        if (!targets || state.tab !== "catalog" || state.selectedItem) return;
+        if (featuredLgHandles.length > 0 && targets.moreBtn.isConnected && targets.moreBtn.classList.contains("lg-active")) {
+          return;
+        }
+        ensureLiquidGlassReady().then(function (ready) {
+          if (!ready || featuredLgTargets !== targets || state.tab !== "catalog" || state.selectedItem) return;
+          if (!targets.fCard.isConnected || !targets.moreBtn.isConnected) return;
+          cleanupFeaturedLiquidGlass();
+          const hMore = mountLgButton(targets.moreBtn, { appearance: "dark" });
+          const hBm = mountLgButton(targets.bmBtn, { appearance: "dark" });
+          if (hMore) featuredLgHandles.push(hMore);
+          if (hBm) featuredLgHandles.push(hBm);
+        });
       }
 
       function cleanupDetailLiquidGlass() {
@@ -15952,9 +15900,31 @@
         return { pct: pct, label: parts.join(" · ") || "Просмотрено" };
       }
 
-      function renderLibraryView() {
+      function getLibraryRenderSig() {
+        const favSig = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); }).sort().join(",");
+        const progSig = Object.keys(state.progressMap).map(function (k) {
+          const p = state.progressMap[k];
+          return k + ":" + ((p && (p.updatedAt || p.currentTime)) || 0);
+        }).sort().join(",");
+        return [
+          catalogDataVersion,
+          state.loaded ? 1 : 0,
+          state.activeProfileId || "adult",
+          state.libraryFilter || "all",
+          libClearArmed ? 1 : 0,
+          favSig,
+          progSig,
+        ].join("::");
+      }
+
+      function renderLibraryView(force) {
         const container = document.getElementById("libraryView");
         if (!container) return;
+        const sig = getLibraryRenderSig();
+        if (!force && viewRenderCache.library === sig && container.children.length > 0) {
+          return;
+        }
+        viewRenderCache.library = sig;
         container.innerHTML = "";
 
         const profilePool = getProfileCatalogItems();
@@ -16313,9 +16283,42 @@
         container.appendChild(listEl);
       }
 
-      function renderProfileView() {
+      function getProfileRenderSig() {
+        const u = state.user;
+        const uSig = u
+          ? [
+              u.id || "",
+              u.display_name || "",
+              u.email || "",
+              u.telegram_id || "",
+              u.telegram_username || "",
+              u.avatar_url || "",
+              u.has_pin ? 1 : 0,
+            ].join(":")
+          : "anon";
+        const favCountSig = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); }).length;
+        const histCountSig = Object.keys(state.progressMap).length;
+        return [
+          state.authLoaded ? 1 : 0,
+          state.authConfigured ? 1 : 0,
+          uSig,
+          state.activeProfileId || "adult",
+          JSON.stringify(getAllChildProfiles()),
+          isDarkThemeActive() ? "d" : "l",
+          favCountSig,
+          histCountSig,
+          state.supportUsername || "",
+        ].join("::");
+      }
+
+      function renderProfileView(force) {
         const container = document.getElementById("profileView");
         if (!container) return;
+        const sig = getProfileRenderSig();
+        if (!force && viewRenderCache.profile === sig && container.children.length > 0) {
+          return;
+        }
+        viewRenderCache.profile = sig;
         container.innerHTML = "";
 
         const user = state.user;
@@ -16801,6 +16804,7 @@
                   if (state.requireAuthToWatch) {
                     state.requiresAuth = true;
                     state.items = [];
+                    catalogDataVersion++;
                     try { localStorage.removeItem(LS_CATALOG); } catch (e) {}
                   }
                   loadProfileLocalState("adult");
