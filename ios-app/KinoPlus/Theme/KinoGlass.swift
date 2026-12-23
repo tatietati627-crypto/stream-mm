@@ -64,19 +64,13 @@ struct KinoLiquidGlassModifier<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.0, *) {
-            if let tint = tint {
-                content
-                    .glassEffect(
-                        interactive ? .regular.tint(tint).interactive() : .regular.tint(tint),
-                        in: shape
-                    )
-            } else {
-                content
-                    .glassEffect(
-                        interactive ? .regular.interactive() : .regular,
-                        in: shape
-                    )
-            }
+            let effectiveTint = tint ?? Color.black.opacity(0.45)
+            content
+                .glassEffect(
+                    interactive ? .clear.tint(effectiveTint).interactive() : .clear.tint(effectiveTint),
+                    in: shape
+                )
+                .environment(\.colorScheme, .dark)
         } else {
             fallbackGlass(content)
         }
@@ -91,51 +85,52 @@ struct KinoLiquidGlassModifier<S: InsettableShape>: ViewModifier {
             .background {
                 ZStack {
                     shape.fill(.ultraThinMaterial)
-                    // Subtle optical tint
+                    // Deep smoked cinema glass tint
                     if let tint = tint {
-                        shape.fill(tint.opacity(0.24))
+                        shape.fill(tint.opacity(0.28))
                     } else {
-                        shape.fill(Color.white.opacity(0.055))
+                        shape.fill(Color.black.opacity(0.36))
                     }
-                    // Top-left specular dome reflection
+                    // Subtle top specular reflection
                     shape.fill(
                         LinearGradient(
                             stops: [
-                                .init(color: Color.white.opacity(0.24), location: 0.0),
-                                .init(color: Color.white.opacity(0.06), location: 0.32),
-                                .init(color: Color.clear, location: 0.65),
-                                .init(color: Color.white.opacity(0.07), location: 1.0)
+                                .init(color: Color.white.opacity(0.10), location: 0.0),
+                                .init(color: Color.white.opacity(0.02), location: 0.36),
+                                .init(color: Color.clear, location: 0.68),
+                                .init(color: Color.white.opacity(0.03), location: 1.0)
                             ],
                             startPoint: .topLeading,
                             endPoint: .bottomTrailing
                         )
                     )
                     // Inner dark edge depth for realistic curved glass thickness
-                    shape.stroke(Color.black.opacity(0.28), lineWidth: 2)
+                    shape.stroke(Color.black.opacity(0.42), lineWidth: 2)
                         .blur(radius: 2)
                         .clipShape(shape)
                 }
-                .shadow(color: Color.black.opacity(0.50), radius: 16, x: 0, y: 8)
-                .shadow(color: Color.black.opacity(0.24), radius: 4, x: 0, y: 2)
+                .shadow(color: Color.black.opacity(0.55), radius: 16, x: 0, y: 8)
+                .shadow(color: Color.black.opacity(0.30), radius: 4, x: 0, y: 2)
             }
             .overlay {
-                // Multi-stop Fresnel rim light simulating glass refraction
+                // Refined Fresnel rim light simulating dark glass refraction
                 shape.strokeBorder(
                     AngularGradient(
                         gradient: Gradient(stops: [
-                            .init(color: Color.white.opacity(0.62), location: 0.00),
-                            .init(color: Color.white.opacity(0.14), location: 0.22),
-                            .init(color: Color.white.opacity(0.08), location: 0.38),
-                            .init(color: Color.white.opacity(0.46), location: 0.52),
-                            .init(color: Color.white.opacity(0.12), location: 0.74),
-                            .init(color: Color.white.opacity(0.62), location: 1.00)
+                            .init(color: Color.white.opacity(0.28), location: 0.00),
+                            .init(color: Color.white.opacity(0.07), location: 0.22),
+                            .init(color: Color.white.opacity(0.04), location: 0.38),
+                            .init(color: Color.white.opacity(0.20), location: 0.52),
+                            .init(color: Color.white.opacity(0.06), location: 0.74),
+                            .init(color: Color.white.opacity(0.28), location: 1.00)
                         ]),
                         center: .center,
                         angle: .degrees(-35)
                     ),
-                    lineWidth: 0.9
+                    lineWidth: 0.7
                 )
             }
+            .environment(\.colorScheme, .dark)
     }
 }
 

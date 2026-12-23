@@ -158,14 +158,14 @@ private struct FluidGlassTabContainer: View {
             }()
 
             ZStack(alignment: .leading) {
-                // Sliding fluid Liquid Glass lens droplet
+                // Sliding fluid smoked-glass lens droplet
                 if showLens {
                     Capsule()
                         .fill(
                             LinearGradient(
                                 colors: [
-                                    Color.white.opacity(isPressingBar ? 0.32 : 0.22),
-                                    Color.white.opacity(isPressingBar ? 0.14 : 0.10)
+                                    Color.white.opacity(isPressingBar ? 0.18 : 0.12),
+                                    Color.white.opacity(isPressingBar ? 0.08 : 0.04)
                                 ],
                                 startPoint: .top,
                                 endPoint: .bottom
@@ -176,17 +176,17 @@ private struct FluidGlassTabContainer: View {
                                 .strokeBorder(
                                     LinearGradient(
                                         colors: [
-                                            Color.white.opacity(0.65),
-                                            Color.white.opacity(0.16),
-                                            Color.white.opacity(0.32)
+                                            Color.white.opacity(0.28),
+                                            Color.white.opacity(0.06),
+                                            Color.white.opacity(0.12)
                                         ],
                                         startPoint: .topLeading,
                                         endPoint: .bottomTrailing
                                     ),
-                                    lineWidth: 0.8
+                                    lineWidth: 0.6
                                 )
                         )
-                        .shadow(color: Color.white.opacity(isPressingBar ? 0.22 : 0.08), radius: 10, x: 0, y: 0)
+                        .shadow(color: Color.white.opacity(isPressingBar ? 0.10 : 0.0), radius: 8, x: 0, y: 0)
                         .frame(width: slotWidth, height: geo.size.height - innerPadding * 2)
                         .scaleEffect(
                             x: isPressingBar ? 1.12 : (barPulse ? 1.07 : 1.0),
