@@ -175,12 +175,10 @@
 
     @keyframes heroSpotlightImg {
       from {
-        opacity: 0.4;
-        transform: scale(1.065);
+        opacity: 0.45;
       }
       to {
         opacity: 1;
-        transform: scale(1);
       }
     }
 
@@ -731,7 +729,19 @@
     }
 
     .catalog-view.hidden {
-      display: none;
+      height: 0 !important;
+      min-height: 0 !important;
+      max-height: 0 !important;
+      overflow: hidden !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+      opacity: 0 !important;
+      margin: 0 !important;
+      padding: 0 !important;
+      animation: none !important;
+      width: 100%;
+      contain: layout paint style;
+      content-visibility: hidden;
     }
 
     /* Search & Category Toolbar */
@@ -1009,7 +1019,6 @@
       overflow: hidden;
       cursor: pointer;
       text-align: left;
-      animation: cardReveal 520ms var(--ease-silk) both;
       touch-action: pan-y;
     }
 
@@ -1027,9 +1036,8 @@
       object-fit: cover;
       object-position: center 20%;
       pointer-events: none;
-      animation: heroSpotlightImg 720ms var(--ease-silk) both;
-      transition: transform 760ms var(--ease-silk), opacity 320ms var(--ease-silk);
-      will-change: transform, opacity;
+      animation: heroSpotlightImg 220ms var(--ease-out) both;
+      transition: transform 640ms var(--ease-silk), opacity 220ms var(--ease-out);
     }
 
     .featured-hero:hover .featured-hero-img {
@@ -1904,6 +1912,11 @@
       min-width: 0;
       contain: layout style;
       transition: transform 240ms var(--ease-spring);
+    }
+
+    .catalog-grid > .movie-card {
+      content-visibility: auto;
+      contain-intrinsic-size: 140px 260px;
     }
 
     .movie-card:active {
@@ -5390,13 +5403,13 @@
       line-height: 1.45;
     }
 
-    /* Profile & Settings Screen (matched to grouped matte reference layout) */
+    /* Profile & Settings Screen (Liquid Glass Aesthetic) */
     .profile-view {
       display: none;
       width: 100%;
       max-width: 560px;
       margin: 0 auto;
-      padding: 8px 0 24px;
+      padding: 8px 0 28px;
     }
 
     .profile-view.active {
@@ -5405,12 +5418,25 @@
     }
 
     .profile-hero {
+      position: relative;
       display: flex;
       flex-direction: column;
       align-items: center;
       text-align: center;
-      padding: 14px 16px 20px;
+      padding: 22px 18px 20px;
+      margin: 2px 0 18px;
       gap: 10px;
+      border-radius: 28px;
+      background: linear-gradient(160deg, rgba(255, 255, 255, 0.085) 0%, rgba(255, 255, 255, 0.025) 58%, rgba(238, 80, 135, 0.08) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 14px 34px rgba(0, 0, 0, 0.26);
+      overflow: hidden;
+    }
+
+    :root[data-theme="light"] .profile-hero {
+      background: linear-gradient(160deg, rgba(255, 255, 255, 0.94) 0%, rgba(247, 248, 252, 0.84) 60%, rgba(238, 80, 135, 0.06) 100%);
+      border-color: rgba(15, 23, 42, 0.08);
+      box-shadow: inset 0 1px 0 #ffffff, 0 12px 30px rgba(15, 23, 42, 0.06);
     }
 
     .profile-avatar {
@@ -5424,11 +5450,16 @@
       justify-content: center;
       overflow: hidden;
       flex-shrink: 0;
-      border: 1px solid var(--hairline-strong);
+      border: 1.5px solid rgba(255, 255, 255, 0.28);
+      box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.08), 0 12px 26px rgba(0, 0, 0, 0.34);
       color: #ffffff;
       font-size: 28px;
       font-weight: 700;
       letter-spacing: -0.02em;
+    }
+
+    :root[data-theme="light"] .profile-avatar {
+      box-shadow: 0 0 0 4px rgba(15, 23, 42, 0.05), 0 10px 24px rgba(15, 23, 42, 0.14);
     }
 
     .profile-avatar img {
@@ -5445,7 +5476,7 @@
     }
 
     .profile-hero-name {
-      margin: 0;
+      margin: 2px 0 0;
       font-size: 21px;
       font-weight: 700;
       letter-spacing: -0.02em;
@@ -5465,59 +5496,89 @@
       word-break: break-word;
     }
 
+    .profile-hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 2px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.92);
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+
+    :root[data-theme="light"] .profile-hero-badge {
+      color: #111827;
+      background: rgba(15, 23, 42, 0.055);
+      border-color: rgba(15, 23, 42, 0.09);
+      box-shadow: inset 0 1px 0 #ffffff;
+    }
+
     .settings-group-label {
-      margin: 18px 12px 8px;
-      font-size: 13.5px;
-      font-weight: 500;
+      margin: 20px 14px 8px;
+      font-size: 12px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.045em;
       color: var(--tg-theme-hint-color);
-      letter-spacing: 0.005em;
+      opacity: 0.85;
     }
 
     .settings-group-label:first-of-type {
-      margin-top: 4px;
+      margin-top: 6px;
     }
 
     .settings-card {
-      background: #1c1c20;
-      border-radius: 22px;
+      border-radius: 26px;
       overflow: hidden;
-      border: 1px solid rgba(255, 255, 255, 0.055);
+      background: linear-gradient(180deg, rgba(44, 46, 56, 0.56) 0%, rgba(24, 25, 32, 0.72) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 14px 32px rgba(0, 0, 0, 0.26);
     }
 
     :root[data-theme="light"] .settings-card {
-      background: #ffffff;
-      border-color: rgba(15, 23, 42, 0.07);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(247, 249, 253, 0.86) 100%);
+      border-color: rgba(15, 23, 42, 0.08);
+      box-shadow: inset 0 1px 0 #ffffff, 0 10px 28px rgba(15, 23, 42, 0.06);
     }
 
     .settings-row {
       position: relative;
       width: 100%;
-      min-height: 54px;
+      min-height: 58px;
       padding: 10px 16px;
       display: flex;
       align-items: center;
-      gap: 14px;
+      gap: 13px;
       border: none;
       background: transparent;
       color: var(--tg-theme-text-color);
       text-align: left;
       cursor: pointer;
-      transition: background-color 240ms var(--ease-silk);
+      transition: background-color 220ms var(--ease-silk);
     }
 
-    .settings-row:active {
-      background: rgba(255, 255, 255, 0.06);
+    .settings-row.is-static {
+      cursor: default;
     }
 
-    :root[data-theme="light"] .settings-row:active {
+    .settings-row:not(.is-static):active {
+      background: rgba(255, 255, 255, 0.07);
+    }
+
+    :root[data-theme="light"] .settings-row:not(.is-static):active {
       background: rgba(15, 23, 42, 0.05);
     }
 
     @media (hover: hover) {
-      .settings-row:hover {
-        background: rgba(255, 255, 255, 0.04);
+      .settings-row:not(.is-static):hover {
+        background: rgba(255, 255, 255, 0.045);
       }
-      :root[data-theme="light"] .settings-row:hover {
+      :root[data-theme="light"] .settings-row:not(.is-static):hover {
         background: rgba(15, 23, 42, 0.035);
       }
     }
@@ -5526,10 +5587,10 @@
       content: "";
       position: absolute;
       top: 0;
-      left: 52px;
+      left: 63px;
       right: 16px;
       height: 1px;
-      background: rgba(255, 255, 255, 0.07);
+      background: rgba(255, 255, 255, 0.08);
     }
 
     :root[data-theme="light"] .settings-row + .settings-row::before {
@@ -5537,21 +5598,36 @@
     }
 
     .settings-row-icon {
-      width: 24px;
-      height: 24px;
+      width: 34px;
+      height: 34px;
+      border-radius: 11px;
       flex-shrink: 0;
       display: flex;
       align-items: center;
       justify-content: center;
       color: var(--tg-theme-text-color);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.05) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    }
+
+    :root[data-theme="light"] .settings-row-icon {
+      background: linear-gradient(180deg, rgba(15, 23, 42, 0.065) 0%, rgba(15, 23, 42, 0.03) 100%);
+      border-color: rgba(15, 23, 42, 0.07);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
     }
 
     .settings-row-icon svg {
-      width: 22px;
-      height: 22px;
+      width: 18px;
+      height: 18px;
     }
 
-    .settings-row.accent .settings-row-icon,
+    .settings-row.accent .settings-row-icon {
+      background: rgba(238, 80, 135, 0.16);
+      border-color: rgba(238, 80, 135, 0.28);
+      color: #ee5087;
+    }
+
     .settings-row.accent .settings-row-label {
       color: #ee5087;
     }
@@ -5561,7 +5637,12 @@
       color: #d63663;
     }
 
-    .settings-row.danger .settings-row-icon,
+    .settings-row.danger .settings-row-icon {
+      background: rgba(248, 113, 113, 0.15);
+      border-color: rgba(248, 113, 113, 0.26);
+      color: #f87171;
+    }
+
     .settings-row.danger .settings-row-label {
       color: #f87171;
     }
@@ -5574,7 +5655,7 @@
     .settings-row-label {
       flex: 1;
       min-width: 0;
-      font-size: 16px;
+      font-size: 15.5px;
       font-weight: 500;
       line-height: 1.3;
       white-space: nowrap;
@@ -5583,7 +5664,7 @@
     }
 
     .settings-row-value {
-      font-size: 15px;
+      font-size: 14.5px;
       font-weight: 400;
       color: var(--tg-theme-hint-color);
       max-width: 44%;
@@ -5593,13 +5674,43 @@
       text-align: right;
     }
 
+    .settings-row-value.pill {
+      max-width: none;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.085);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      color: var(--tg-theme-text-color);
+    }
+
+    :root[data-theme="light"] .settings-row-value.pill {
+      background: rgba(15, 23, 42, 0.055);
+      border-color: rgba(15, 23, 42, 0.08);
+      box-shadow: inset 0 1px 0 #ffffff;
+    }
+
     .settings-row-value.linked {
       color: #ee5087;
-      font-weight: 500;
+      font-weight: 600;
+    }
+
+    .settings-row-value.pill.linked {
+      background: rgba(238, 80, 135, 0.16);
+      border-color: rgba(238, 80, 135, 0.34);
+      color: #ff79a8;
     }
 
     :root[data-theme="light"] .settings-row-value.linked {
       color: #d63663;
+    }
+
+    :root[data-theme="light"] .settings-row-value.pill.linked {
+      background: rgba(214, 54, 99, 0.11);
+      border-color: rgba(214, 54, 99, 0.24);
+      color: #be185d;
     }
 
     .settings-row-chevron {
@@ -5608,6 +5719,155 @@
       flex-shrink: 0;
       color: var(--tg-theme-hint-color);
       opacity: 0.65;
+    }
+
+    /* Liquid Glass Segmented Capsule Control (Dark / Light theme, etc.) */
+    .lg-seg {
+      position: relative;
+      display: inline-grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      align-items: center;
+      flex-shrink: 0;
+      height: 36px;
+      padding: 3px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.075);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.24), inset 0 -1px 0 rgba(255, 255, 255, 0.08);
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    :root[data-theme="light"] .lg-seg {
+      background: rgba(15, 23, 42, 0.06);
+      border-color: rgba(15, 23, 42, 0.08);
+      box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08), 0 1px 0 rgba(255, 255, 255, 0.85);
+    }
+
+    .lg-seg-thumb {
+      position: absolute;
+      top: 3px;
+      bottom: 3px;
+      left: 3px;
+      width: calc((100% - 6px) / 2);
+      border-radius: 999px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.11) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.30);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48), 0 3px 10px rgba(0, 0, 0, 0.28);
+      pointer-events: none;
+      z-index: 0;
+      transform: translate3d(0, 0, 0);
+      transition: transform 320ms cubic-bezier(0.32, 1.16, 0.54, 1);
+    }
+
+    :root[data-theme="light"] .lg-seg-thumb {
+      background: linear-gradient(180deg, #ffffff 0%, rgba(244, 246, 250, 0.94) 100%);
+      border-color: rgba(15, 23, 42, 0.09);
+      box-shadow: inset 0 1px 0 #ffffff, 0 3px 10px rgba(15, 23, 42, 0.13);
+    }
+
+    .lg-seg.is-second .lg-seg-thumb {
+      transform: translate3d(100%, 0, 0);
+    }
+
+    .lg-seg-opt {
+      position: relative;
+      z-index: 1;
+      height: 100%;
+      min-width: 68px;
+      padding: 0 10px;
+      border: none;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--tg-theme-hint-color);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: -0.005em;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      white-space: nowrap;
+      transition: color 220ms var(--ease-silk), transform 180ms var(--ease-spring);
+    }
+
+    .lg-seg-opt.active {
+      color: var(--tg-theme-text-color);
+    }
+
+    .lg-seg-opt:active {
+      transform: scale(0.95);
+    }
+
+    /* iOS 26 Liquid Glass Pill Toggle Switch */
+    .lg-switch {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+      width: 54px;
+      height: 32px;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    .lg-switch input {
+      position: absolute;
+      opacity: 0;
+      width: 0;
+      height: 0;
+      pointer-events: none;
+    }
+
+    .lg-switch-track {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.08) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.30), inset 0 -1px 0 rgba(255, 255, 255, 0.10);
+      transition: background 260ms var(--ease-silk), border-color 260ms var(--ease-silk), box-shadow 260ms var(--ease-silk);
+    }
+
+    :root[data-theme="light"] .lg-switch-track {
+      background: linear-gradient(180deg, rgba(15, 23, 42, 0.12) 0%, rgba(15, 23, 42, 0.08) 100%);
+      border-color: rgba(15, 23, 42, 0.10);
+      box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.12), 0 1px 0 rgba(255, 255, 255, 0.85);
+    }
+
+    .lg-switch-thumb {
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 28px;
+      height: 26px;
+      border-radius: 999px;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(232, 236, 244, 0.90) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.85);
+      box-shadow: inset 0 1px 1px #ffffff, 0 3px 10px rgba(0, 0, 0, 0.30);
+      transition: transform 300ms cubic-bezier(0.32, 1.24, 0.52, 1), width 180ms var(--ease-silk);
+    }
+
+    .lg-switch:active .lg-switch-thumb {
+      width: 34px;
+    }
+
+    .lg-switch input:checked + .lg-switch-track {
+      background: linear-gradient(180deg, rgba(244, 92, 146, 0.96) 0%, rgba(214, 54, 108, 0.92) 100%);
+      border-color: rgba(255, 175, 204, 0.55);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 4px 16px rgba(238, 80, 135, 0.36);
+    }
+
+    .lg-switch input:checked + .lg-switch-track .lg-switch-thumb {
+      transform: translate3d(20px, 0, 0);
+    }
+
+    .lg-switch:active input:checked + .lg-switch-track .lg-switch-thumb {
+      transform: translate3d(14px, 0, 0);
     }
 
     .settings-note {
@@ -5797,9 +6057,10 @@
     .auth-primary-btn {
       width: 100%;
       min-height: 52px;
-      border: none;
+      border: 1px solid rgba(255, 175, 204, 0.42);
       border-radius: 999px;
-      background: #ee5087;
+      background: linear-gradient(180deg, #f35e93 0%, #dc3871 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 10px 24px rgba(238, 80, 135, 0.28);
       color: #ffffff;
       font-size: 15.5px;
       font-weight: 600;
@@ -5823,9 +6084,10 @@
     .auth-secondary-btn {
       width: 100%;
       min-height: 50px;
-      border: 1px solid var(--hairline-strong);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       border-radius: 999px;
-      background: transparent;
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.04) 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 6px 18px rgba(0, 0, 0, 0.18);
       color: var(--tg-theme-text-color);
       font-size: 15px;
       font-weight: 500;
@@ -5838,20 +6100,27 @@
       transition: background-color 240ms var(--ease-silk), transform 240ms var(--ease-spring);
     }
 
+    :root[data-theme="light"] .auth-secondary-btn {
+      border-color: rgba(15, 23, 42, 0.10);
+      background: linear-gradient(180deg, rgba(255, 255, 255, 0.94) 0%, rgba(244, 246, 251, 0.84) 100%);
+      box-shadow: inset 0 1px 0 #ffffff, 0 6px 18px rgba(15, 23, 42, 0.06);
+    }
+
     .auth-secondary-btn:active {
       transform: scale(0.98);
     }
 
     .auth-secondary-btn.tg-btn {
-      border: none;
-      background: #0088cc;
+      border: 1px solid rgba(125, 211, 252, 0.36);
+      background: linear-gradient(180deg, #1aa3e6 0%, #007ec2 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), 0 8px 22px rgba(0, 136, 204, 0.28);
       color: #ffffff;
       font-weight: 600;
     }
 
     :root[data-theme="light"] .auth-secondary-btn.tg-btn {
-      border: none;
-      background: #0088cc;
+      border: 1px solid rgba(125, 211, 252, 0.36);
+      background: linear-gradient(180deg, #1aa3e6 0%, #007ec2 100%);
       color: #ffffff;
     }
 
@@ -6329,26 +6598,28 @@
 
     .family-card {
       position: relative;
-      flex: 0 0 112px;
-      min-width: 112px;
+      flex: 0 0 116px;
+      min-width: 116px;
       scroll-snap-align: start;
       display: flex;
       flex-direction: column;
       align-items: center;
       text-align: center;
       gap: 8px;
-      padding: 14px 10px 12px;
-      border-radius: 20px;
-      background: #1c1c20;
-      border: 1.5px solid rgba(255, 255, 255, 0.06);
+      padding: 15px 10px 13px;
+      border-radius: 24px;
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.095) 0%, rgba(255, 255, 255, 0.03) 100%);
+      border: 1px solid rgba(255, 255, 255, 0.13);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 22px rgba(0, 0, 0, 0.24);
       color: var(--tg-theme-text-color);
       cursor: pointer;
-      transition: transform 240ms var(--ease-spring), border-color 240ms var(--ease-silk), background-color 240ms var(--ease-silk), box-shadow 240ms var(--ease-silk);
+      transition: transform 240ms var(--ease-spring), border-color 240ms var(--ease-silk), background 240ms var(--ease-silk), box-shadow 240ms var(--ease-silk);
     }
 
     :root[data-theme="light"] .family-card {
-      background: #ffffff;
-      border-color: rgba(15, 23, 42, 0.08);
+      background: linear-gradient(165deg, rgba(255, 255, 255, 0.94) 0%, rgba(244, 246, 251, 0.84) 100%);
+      border-color: rgba(15, 23, 42, 0.09);
+      box-shadow: inset 0 1px 0 #ffffff, 0 8px 22px rgba(15, 23, 42, 0.06);
     }
 
     .family-card:active {
@@ -6356,8 +6627,9 @@
     }
 
     .family-card.active {
-      border-color: var(--tg-theme-button-color);
-      background: rgba(238, 80, 135, 0.09);
+      border-color: rgba(238, 80, 135, 0.65);
+      background: linear-gradient(165deg, rgba(238, 80, 135, 0.20) 0%, rgba(238, 80, 135, 0.07) 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 10px 26px rgba(238, 80, 135, 0.20);
     }
 
     .family-avatar {
@@ -6372,13 +6644,14 @@
       color: #ffffff;
       overflow: hidden;
       flex-shrink: 0;
-      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.28);
     }
 
     .family-avatar.add-new {
-      background: var(--surface-soft);
+      background: rgba(255, 255, 255, 0.08);
       color: var(--tg-theme-text-color);
-      box-shadow: none;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
       border: 1.5px dashed var(--hairline-strong);
       font-size: 22px;
       font-weight: 500;
@@ -6419,8 +6692,9 @@
       width: 26px;
       height: 26px;
       border-radius: 999px;
-      border: none;
-      background: var(--surface-soft);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(255, 255, 255, 0.12);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
       color: var(--tg-theme-hint-color);
       display: inline-flex;
       align-items: center;
@@ -6428,6 +6702,12 @@
       cursor: pointer;
       padding: 0;
       transition: transform 200ms var(--ease-spring), color 200ms var(--ease-silk);
+    }
+
+    :root[data-theme="light"] .family-edit-btn {
+      background: rgba(15, 23, 42, 0.06);
+      border-color: rgba(15, 23, 42, 0.08);
+      box-shadow: inset 0 1px 0 #ffffff;
     }
 
     .family-edit-btn:active {
@@ -6505,18 +6785,16 @@
       -webkit-overflow-scrolling: touch;
       padding: 0;
       opacity: 1;
-      transform: scale(1);
-      transition: opacity 380ms var(--ease-silk), transform 380ms var(--ease-silk);
+      transition: opacity 200ms var(--ease-out);
     }
 
     .profile-gate.visible {
       display: flex;
-      animation: viewFadeSlide 420ms var(--ease-silk) both;
+      animation: viewFadeSlide 260ms var(--ease-out) both;
     }
 
     .profile-gate.is-leaving {
       opacity: 0;
-      transform: scale(1.03);
       pointer-events: none;
     }
 
@@ -7366,16 +7644,6 @@
         </a>
         <div class="top-right-controls">
           <button class="kid-top-pill" id="kidModeTopBadge" type="button" style="display:none;"></button>
-          <span class="top-count" id="topCount"></span>
-          <button class="pwa-install-btn" id="pwaInstallTopBtn" type="button" aria-label="Установить приложение">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M12 3v12"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <path d="M5 20h14"></path>
-            </svg>
-            <span>Установить</span>
-          </button>
-          <button class="theme-toggle-btn" id="themeToggleBtn" type="button" aria-label="Переключить тему" style="display:none;"></button>
         </div>
       </div>
     </header>
@@ -7729,7 +7997,10 @@
             </div>
             <div class="wp-lock-row" id="wpLockRow" style="display:none;">
               <span>Только я управляю плеером</span>
-              <input type="checkbox" id="wpHostLockToggle" />
+              <label class="lg-switch" aria-label="Только я управляю плеером">
+                <input type="checkbox" id="wpHostLockToggle" />
+                <span class="lg-switch-track"><span class="lg-switch-thumb"></span></span>
+              </label>
             </div>
             <div>
               <div class="wp-code-label" style="margin-bottom:6px;">В комнате</div>
@@ -7938,16 +8209,6 @@
           const bgVal = getComputedStyle(document.documentElement).getPropertyValue("--tg-theme-bg-color").trim();
           metaTheme.setAttribute("content", bgVal || (isDark ? "#000000" : "#f4f4f7"));
         }
-        const toggleBtn = document.getElementById("themeToggleBtn");
-        if (toggleBtn) {
-          toggleBtn.style.display = isTelegramEnv ? "none" : "inline-flex";
-          if (!isTelegramEnv) {
-            toggleBtn.title = isDark ? "Включить светлую тему" : "Включить тёмную тему";
-            toggleBtn.innerHTML = isDark
-              ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path></svg>'
-              : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>';
-          }
-        }
       }
 
       function applyTelegramTheme() {
@@ -8103,7 +8364,19 @@
       const cachedItems = loadJson(LS_CATALOG, []);
       let catalogDataVersion = 0;
       let featuredLgTargets = null;
+      let featuredLgResumeTimer = null;
       const viewRenderCache = { catalog: "", search: "", library: "", profile: "" };
+      function setCatalogViewHidden(isHidden) {
+        const el = document.getElementById("catalogView");
+        if (!el) return;
+        if (isHidden) {
+          el.classList.add("hidden");
+          el.setAttribute("data-lg-ignore", "");
+        } else {
+          el.removeAttribute("data-lg-ignore");
+          el.classList.remove("hidden");
+        }
+      }
       const state = {
         items: Array.isArray(cachedItems) ? cachedItems : [],
         loaded: Array.isArray(cachedItems) && cachedItems.length > 0,
@@ -9589,7 +9862,6 @@
         const catalogView = document.getElementById("catalogView");
         const detailView = document.getElementById("detailView");
         const bottomNav = document.getElementById("bottomNav");
-        const topCount = document.getElementById("topCount");
 
         if (!state.requiresVerification && !state.requiresAuth) {
           if (gateTurnstileCtrl) {
@@ -9601,25 +9873,25 @@
           bottomNav.style.display = "";
           if (!state.selectedItem) {
             if (state.tab === "profile") {
-              catalogView.classList.add("hidden");
+              setCatalogViewHidden(true);
               const pv = document.getElementById("profileView");
               if (pv) pv.classList.add("active");
             } else if (state.tab === "library") {
-              catalogView.classList.add("hidden");
+              setCatalogViewHidden(true);
               const lv = document.getElementById("libraryView");
               if (lv) lv.classList.add("active");
             } else if (state.tab === "search") {
-              catalogView.classList.add("hidden");
+              setCatalogViewHidden(true);
               const sv = document.getElementById("searchView");
               if (sv) sv.classList.add("active");
             } else {
-              catalogView.classList.remove("hidden");
+              setCatalogViewHidden(false);
             }
           }
           return false;
         }
 
-        catalogView.classList.add("hidden");
+        setCatalogViewHidden(true);
         const pvHide = document.getElementById("profileView");
         if (pvHide) pvHide.classList.remove("active");
         const lvHide = document.getElementById("libraryView");
@@ -9635,7 +9907,6 @@
         }
 
         if (state.requiresAuth) {
-          topCount.textContent = "Вход";
           if (gateTurnstileCtrl) {
             gateTurnstileCtrl.destroy();
             gateTurnstileCtrl = null;
@@ -9707,8 +9978,6 @@
           verifyGate.appendChild(wrap);
           return true;
         }
-
-        topCount.textContent = "Проверка";
 
         // Avoid re-rendering and resetting an already-mounted Turnstile challenge
         if (state.turnstileEnabled && state.turnstileSiteKey && verifyGate.dataset.mode === "turnstile" && gateTurnstileCtrl) {
@@ -9871,7 +10140,7 @@
         ].join("::");
       }
 
-      function renderCatalog(force) {
+      function renderCatalog(force, deferGlassMs) {
         if (renderVerificationGate()) return;
 
         const grid = document.getElementById("catalogGrid");
@@ -9881,12 +10150,11 @@
         const loadMoreWrap = document.getElementById("loadMoreWrap");
         const sectionTitle = document.getElementById("sectionTitle");
         const resetFilterBtn = document.getElementById("resetFilterBtn");
-        const topCount = document.getElementById("topCount");
 
         const sig = getCatalogRenderSig();
         if (!force && viewRenderCache.catalog === sig && (featuredSlot.children.length > 0 || grid.children.length > 0 || stateSlot.children.length > 0)) {
           if (state.tab === "catalog" && !state.selectedItem) {
-            resumeFeaturedLiquidGlass();
+            resumeFeaturedLiquidGlass(deferGlassMs);
           }
           return;
         }
@@ -9900,7 +10168,6 @@
         loadMoreWrap.style.display = "none";
 
         if (!state.loaded) {
-          topCount.textContent = "Обновление...";
           for (let i = 0; i < 6; i++) {
             const sk = document.createElement("div");
             sk.className = "skeleton-card";
@@ -9914,7 +10181,6 @@
         }
 
         if (state.error) {
-          topCount.textContent = "";
           stateSlot.innerHTML =
             '<div class="state-box"><p class="state-title">Не удалось загрузить каталог</p><p class="state-sub">' +
             escapeHtml(state.error) +
@@ -9926,7 +10192,6 @@
 
         const profilePool = getProfileCatalogItems();
         const filtered = getFilteredItems();
-        topCount.textContent = profilePool.length ? profilePool.length + " в базе" : "";
 
         const hasActiveFilter = state.category !== "all" || state.sortBy !== "recent";
         resetFilterBtn.style.display = hasActiveFilter ? "inline-block" : "none";
@@ -10471,7 +10736,7 @@
         syncDetailSeoHead(item, seasons[sIdx] || null);
 
         cleanupFeaturedLiquidGlass();
-        document.getElementById("catalogView").classList.add("hidden");
+        setCatalogViewHidden(true);
         const lvOnOpen = document.getElementById("libraryView");
         if (lvOnOpen) lvOnOpen.classList.remove("active");
         const svOnOpen = document.getElementById("searchView");
@@ -10579,7 +10844,7 @@
         if (pvSearch) pvSearch.classList.remove("active");
         const lvSearch = document.getElementById("libraryView");
         if (lvSearch) lvSearch.classList.remove("active");
-        document.getElementById("catalogView").classList.add("hidden");
+        setCatalogViewHidden(true);
         const svSearch = document.getElementById("searchView");
         if (svSearch) {
           svSearch.classList.remove("active");
@@ -10908,7 +11173,7 @@
           const dTop = document.getElementById("detailTopbar");
           if (dTop) dTop.classList.remove("is-scrolled");
           if (state.tab === "profile") {
-            document.getElementById("catalogView").classList.add("hidden");
+            setCatalogViewHidden(true);
             const lvBack = document.getElementById("libraryView");
             if (lvBack) lvBack.classList.remove("active");
             const svBack = document.getElementById("searchView");
@@ -10917,7 +11182,7 @@
             if (pvBack) pvBack.classList.add("active");
             renderProfileView();
           } else if (state.tab === "library") {
-            document.getElementById("catalogView").classList.add("hidden");
+            setCatalogViewHidden(true);
             const pvBack = document.getElementById("profileView");
             if (pvBack) pvBack.classList.remove("active");
             const svBack = document.getElementById("searchView");
@@ -10926,7 +11191,7 @@
             if (lvBack) lvBack.classList.add("active");
             renderLibraryView();
           } else if (state.tab === "search") {
-            document.getElementById("catalogView").classList.add("hidden");
+            setCatalogViewHidden(true);
             const pvBack = document.getElementById("profileView");
             if (pvBack) pvBack.classList.remove("active");
             const lvBack = document.getElementById("libraryView");
@@ -10937,7 +11202,7 @@
           } else {
             const svBack = document.getElementById("searchView");
             if (svBack) svBack.classList.remove("active");
-            document.getElementById("catalogView").classList.remove("hidden");
+            setCatalogViewHidden(false);
           }
           renderCatalog();
         };
@@ -12569,7 +12834,7 @@
         }
 
         if (nextTab === "search") {
-          catalogViewEl.classList.add("hidden");
+          setCatalogViewHidden(true);
           if (profileViewEl) profileViewEl.classList.remove("active");
           if (libraryViewEl) libraryViewEl.classList.remove("active");
           if (searchViewEl) searchViewEl.classList.add("active");
@@ -12588,7 +12853,7 @@
         if (searchViewEl) searchViewEl.classList.remove("active");
 
         if (nextTab === "profile") {
-          catalogViewEl.classList.add("hidden");
+          setCatalogViewHidden(true);
           if (libraryViewEl) libraryViewEl.classList.remove("active");
           if (profileViewEl) profileViewEl.classList.add("active");
           renderProfileView();
@@ -12599,7 +12864,7 @@
         }
 
         if (nextTab === "library") {
-          catalogViewEl.classList.add("hidden");
+          setCatalogViewHidden(true);
           if (profileViewEl) profileViewEl.classList.remove("active");
           if (libraryViewEl) libraryViewEl.classList.add("active");
           renderLibraryView();
@@ -12608,11 +12873,9 @@
 
         if (profileViewEl) profileViewEl.classList.remove("active");
         if (libraryViewEl) libraryViewEl.classList.remove("active");
-        catalogViewEl.classList.remove("hidden");
-        renderCatalog();
-        if (prevTab !== nextTab || wasDetailOpen) {
-          replayCatalogViewTransition();
-        }
+        setCatalogViewHidden(false);
+        const returningToCatalog = prevTab !== nextTab || wasDetailOpen;
+        renderCatalog(false, returningToCatalog ? 220 : 0);
       }
 
       if (bottomSearchBtn) {
@@ -12733,6 +12996,10 @@
       }
 
       function cleanupFeaturedLiquidGlass() {
+        if (featuredLgResumeTimer) {
+          clearTimeout(featuredLgResumeTimer);
+          featuredLgResumeTimer = null;
+        }
         if (!featuredLgHandles.length) return;
         featuredLgHandles.forEach(function (h) {
           try { h.remove(); } catch (e) {}
@@ -12740,9 +13007,8 @@
         featuredLgHandles = [];
       }
 
-      function resumeFeaturedLiquidGlass() {
-        const targets = featuredLgTargets;
-        if (!targets || state.tab !== "catalog" || state.selectedItem) return;
+      function mountFeaturedLgTargetsNow(targets) {
+        if (!targets || featuredLgTargets !== targets || state.tab !== "catalog" || state.selectedItem) return;
         if (featuredLgHandles.length > 0 && targets.moreBtn.isConnected && targets.moreBtn.classList.contains("lg-active")) {
           return;
         }
@@ -12755,6 +13021,27 @@
           if (hMore) featuredLgHandles.push(hMore);
           if (hBm) featuredLgHandles.push(hBm);
         });
+      }
+
+      function resumeFeaturedLiquidGlass(deferMs) {
+        const targets = featuredLgTargets;
+        if (!targets || state.tab !== "catalog" || state.selectedItem) return;
+        if (featuredLgHandles.length > 0 && targets.moreBtn.isConnected && targets.moreBtn.classList.contains("lg-active")) {
+          return;
+        }
+        if (featuredLgResumeTimer) {
+          clearTimeout(featuredLgResumeTimer);
+          featuredLgResumeTimer = null;
+        }
+        const delay = Number(deferMs) || 0;
+        if (delay > 0) {
+          featuredLgResumeTimer = setTimeout(function () {
+            featuredLgResumeTimer = null;
+            mountFeaturedLgTargetsNow(targets);
+          }, delay);
+        } else {
+          mountFeaturedLgTargetsNow(targets);
+        }
       }
 
       function cleanupDetailLiquidGlass() {
@@ -13077,22 +13364,11 @@
         if (lvLogo) lvLogo.classList.remove("active");
         const svLogo = document.getElementById("searchView");
         if (svLogo) svLogo.classList.remove("active");
-        document.getElementById("catalogView").classList.remove("hidden");
+        setCatalogViewHidden(false);
         setActiveNavTab("catalog", true);
         renderCatalog();
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
-
-      const themeToggleBtn = document.getElementById("themeToggleBtn");
-      if (themeToggleBtn) {
-        themeToggleBtn.addEventListener("click", function () {
-          if (isTelegramEnv) return;
-          const next = isDarkThemeActive() ? "light" : "dark";
-          document.documentElement.setAttribute("data-theme", next);
-          try { localStorage.setItem(LS_THEME, next); } catch (e) {}
-          syncAdaptiveLogoAndThemeUi();
-        });
-      }
 
       document.getElementById("shareFilmBtn").addEventListener("click", openShareSheet);
       document.getElementById("closeShareBtn").addEventListener("click", closeShareSheet);
@@ -13275,30 +13551,113 @@
       }
 
       function makeSettingsRow(opts) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "settings-row" + (opts.accent ? " accent" : "") + (opts.danger ? " danger" : "");
-        btn.appendChild(createSvgIcon(opts.iconPaths));
+        const isStatic = Boolean(opts.isStatic || (typeof opts.onClick !== "function" && opts.chevron === false));
+        const row = document.createElement(isStatic ? "div" : "button");
+        if (!isStatic) row.type = "button";
+        row.className = "settings-row" + (isStatic ? " is-static" : "") + (opts.accent ? " accent" : "") + (opts.danger ? " danger" : "");
+        row.appendChild(createSvgIcon(opts.iconPaths));
         const label = document.createElement("span");
         label.className = "settings-row-label";
         label.textContent = opts.label || "";
-        btn.appendChild(label);
-        if (opts.value) {
+        row.appendChild(label);
+        if (opts.trailingEl) {
+          row.appendChild(opts.trailingEl);
+        } else if (opts.value) {
           const val = document.createElement("span");
-          val.className = "settings-row-value" + (opts.valueLinked ? " linked" : "");
+          val.className = "settings-row-value" + (opts.pillValue ? " pill" : "") + (opts.valueLinked ? " linked" : "");
           val.textContent = opts.value;
-          btn.appendChild(val);
+          row.appendChild(val);
         }
-        if (opts.chevron !== false) {
-          btn.appendChild(createChevronSvg());
+        if (!opts.trailingEl && opts.chevron !== false) {
+          row.appendChild(createChevronSvg());
         }
-        if (typeof opts.onClick === "function") {
-          btn.addEventListener("click", function () {
+        if (!isStatic && typeof opts.onClick === "function") {
+          row.addEventListener("click", function () {
             haptic("light");
             opts.onClick();
           });
         }
-        return btn;
+        return row;
+      }
+
+      function makeLiquidSwitchControl(opts) {
+        const label = document.createElement("label");
+        label.className = "lg-switch";
+        if (opts && opts.ariaLabel) label.setAttribute("aria-label", opts.ariaLabel);
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = Boolean(opts && opts.checked);
+        const track = document.createElement("span");
+        track.className = "lg-switch-track";
+        const thumb = document.createElement("span");
+        thumb.className = "lg-switch-thumb";
+        track.appendChild(thumb);
+        label.appendChild(input);
+        label.appendChild(track);
+        label.addEventListener("click", function (ev) {
+          ev.stopPropagation();
+        });
+        input.addEventListener("change", function () {
+          haptic("light");
+          if (opts && typeof opts.onChange === "function") {
+            opts.onChange(input.checked, input);
+          }
+        });
+        return label;
+      }
+
+      function makeThemeSegmentRow() {
+        const seg = document.createElement("div");
+        seg.className = "lg-seg" + (!isDarkThemeActive() ? " is-second" : "");
+        seg.setAttribute("role", "group");
+        seg.setAttribute("aria-label", "Тема оформления");
+
+        const thumb = document.createElement("span");
+        thumb.className = "lg-seg-thumb";
+        thumb.setAttribute("aria-hidden", "true");
+        seg.appendChild(thumb);
+
+        const darkBtn = document.createElement("button");
+        darkBtn.type = "button";
+        darkBtn.className = "lg-seg-opt" + (isDarkThemeActive() ? " active" : "");
+        darkBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.5 6.5 0 0 0 9.8 9.8Z"></path></svg><span>Тёмная</span>';
+
+        const lightBtn = document.createElement("button");
+        lightBtn.type = "button";
+        lightBtn.className = "lg-seg-opt" + (!isDarkThemeActive() ? " active" : "");
+        lightBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4.2"></circle><path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6"></path></svg><span>Светлая</span>';
+
+        function applyThemeChoice(next) {
+          if ((next === "dark") === isDarkThemeActive()) return;
+          haptic("light");
+          document.documentElement.setAttribute("data-theme", next);
+          try { localStorage.setItem(LS_THEME, next); } catch (e) {}
+          const isLight = next === "light";
+          seg.classList.toggle("is-second", isLight);
+          darkBtn.classList.toggle("active", !isLight);
+          lightBtn.classList.toggle("active", isLight);
+          syncAdaptiveLogoAndThemeUi();
+          // Update guest logo inside Profile without tearing down the sliding thumb
+          const guestLogo = document.querySelector("#profileView .auth-welcome-logo");
+          if (guestLogo) {
+            guestLogo.src = isLight ? LOGO_LIGHT_BG : LOGO_DARK_BG;
+          }
+          viewRenderCache.profile = getProfileRenderSig();
+        }
+
+        darkBtn.addEventListener("click", function () { applyThemeChoice("dark"); });
+        lightBtn.addEventListener("click", function () { applyThemeChoice("light"); });
+
+        seg.appendChild(darkBtn);
+        seg.appendChild(lightBtn);
+
+        return makeSettingsRow({
+          iconPaths: '<path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.5 6.5 0 0 0 9.8 9.8Z"></path>',
+          label: "Тема",
+          trailingEl: seg,
+          chevron: false,
+          isStatic: true,
+        });
       }
 
       function makeSettingsSection(titleText, rows) {
@@ -15015,7 +15374,7 @@
           gateEl.classList.add("is-leaving");
           setTimeout(function () {
             gateEl.classList.remove("visible", "is-leaving");
-          }, 380);
+          }, 210);
         }
         syncTopKidBadge();
         renderCatalog();
@@ -16298,6 +16657,8 @@
           : "anon";
         const favCountSig = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); }).length;
         const histCountSig = Object.keys(state.progressMap).length;
+        const poolCountSig = getProfileCatalogItems().length;
+        const canInstallSig = (window.__kinoPwaCanShowInstall && window.__kinoPwaCanShowInstall()) ? 1 : 0;
         return [
           state.authLoaded ? 1 : 0,
           state.authConfigured ? 1 : 0,
@@ -16307,6 +16668,10 @@
           isDarkThemeActive() ? "d" : "l",
           favCountSig,
           histCountSig,
+          catalogDataVersion,
+          state.loaded ? 1 : 0,
+          poolCountSig,
+          canInstallSig,
           state.supportUsername || "",
         ].join("::");
       }
@@ -16324,6 +16689,8 @@
         const user = state.user;
         const favCount = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); }).length;
         const histCount = Object.keys(state.progressMap).length;
+        const profilePoolCount = getProfileCatalogItems().length;
+        const catalogCountLabel = profilePoolCount ? (profilePoolCount + " в базе") : (state.loaded ? "0" : "Обновление...");
         const themeLabel = isDarkThemeActive() ? "Тёмная" : "Светлая";
 
         // When signed out: clean full-screen sign-in / registration screen (no settings cards)
@@ -16470,6 +16837,46 @@
           }
 
           container.appendChild(welcome);
+
+          const guestAppRows = [
+            makeSettingsRow({
+              iconPaths: '<circle cx="12" cy="8" r="4"></circle><path d="M4.5 20c1.6-3.8 13.4-3.8 15 0"></path>',
+              label: "Режим Kino+ Kids (12+)",
+              trailingEl: makeLiquidSwitchControl({
+                ariaLabel: "Режим Kino+ Kids",
+                checked: guestKidsActive,
+                onChange: function (checked) {
+                  switchProfileWithGuard(checked ? KINO_KIDS_PROFILE_ID : "adult");
+                },
+              }),
+              chevron: false,
+              isStatic: true,
+            }),
+          ];
+          if (!isTelegramEnv) {
+            guestAppRows.push(makeThemeSegmentRow());
+          }
+          if (window.__kinoPwaCanShowInstall && window.__kinoPwaCanShowInstall()) {
+            guestAppRows.push(makeSettingsRow({
+              iconPaths: '<path d="M12 3v12"></path><polyline points="7 10 12 15 17 10"></polyline><path d="M5 20h14"></path>',
+              label: "Установить приложение",
+              value: "На экран",
+              pillValue: true,
+              valueLinked: true,
+              onClick: function () {
+                if (window.__kinoPwaPromptInstall) window.__kinoPwaPromptInstall();
+              },
+            }));
+          }
+          guestAppRows.push(makeSettingsRow({
+            iconPaths: '<rect x="3" y="4" width="18" height="16" rx="2.5"></rect><line x1="7" y1="9" x2="17" y2="9"></line><line x1="7" y1="14" x2="13" y2="14"></line>',
+            label: "Каталог",
+            value: catalogCountLabel,
+            pillValue: true,
+            chevron: false,
+            isStatic: true,
+          }));
+          container.appendChild(makeSettingsSection("Приложение", guestAppRows));
           return;
         }
 
@@ -16511,24 +16918,30 @@
         heroName.className = "profile-hero-name" + (isKinoKidsActive ? " is-kids-rainbow" : "");
         const heroSub = document.createElement("p");
         heroSub.className = "profile-hero-sub";
+        const heroBadge = document.createElement("div");
+        heroBadge.className = "profile-hero-badge";
 
         if (isKinoKidsActive) {
           heroName.textContent = "Kino+ Kids";
-          heroSub.textContent = "Детский профиль · До 12+ · Мультфильмы и семейное кино";
+          heroSub.textContent = "Мультфильмы и семейное кино";
+          heroBadge.textContent = "Детский режим · До 12+";
         } else if (isKid) {
           heroName.textContent = activeKid.name || "Ребёнок";
-          heroSub.textContent = "Детский профиль · До " + (Number(activeKid.age_limit) || 0) + "+ · Безопасный каталог";
+          heroSub.textContent = "Безопасный каталог без взрослых разделов";
+          heroBadge.textContent = "Детский профиль · До " + (Number(activeKid.age_limit) || 0) + "+";
         } else {
           heroName.textContent = user.display_name || user.email || (user.telegram_username ? "@" + user.telegram_username : "Профиль Kino+");
           const idParts = [];
           if (user.email) idParts.push(user.email);
           if (user.telegram_username) idParts.push("@" + user.telegram_username);
           else if (user.telegram_id) idParts.push("TG ID " + user.telegram_id);
-          heroSub.textContent = idParts.join(" · ") || "Аккаунт активен";
+          heroSub.textContent = idParts.join(" · ") || "Синхронизация включена";
+          heroBadge.textContent = "Основной профиль · Весь каталог";
         }
 
         hero.appendChild(heroName);
         hero.appendChild(heroSub);
+        hero.appendChild(heroBadge);
         container.appendChild(hero);
 
         // Family Profiles Horizontal Scroll Row
@@ -16647,6 +17060,7 @@
           mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"></rect><polyline points="3.5 6.5 12 13 20.5 6.5"></polyline>',
           tg: '<path d="M21 5L2.5 12.2L9.5 14.8L17.5 8.5L11.8 15.8L16.8 19.5L21 5Z"></path>',
           user: '<circle cx="12" cy="8" r="4"></circle><path d="M4.5 20c1.6-3.8 13.4-3.8 15 0"></path>',
+          kids: '<polygon points="12 3 14.7 8.5 20.8 9.4 16.4 13.7 17.4 19.8 12 16.9 6.6 19.8 7.6 13.7 3.2 9.4 9.3 8.5 12 3"></polygon>',
           lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path>',
           bookmark: '<path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path>',
           history: '<circle cx="12" cy="12" r="8.5"></circle><polyline points="12 7.5 12 12 15.2 13.8"></polyline>',
@@ -16656,7 +17070,7 @@
           trash: '<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>',
         };
 
-        container.appendChild(makeSettingsSection("Профиль", [
+        const profileRows = [
           makeSettingsRow({
             iconPaths: ICONS.user,
             label: isKinoKidsActive
@@ -16672,9 +17086,27 @@
             },
           }),
           makeSettingsRow({
+            iconPaths: ICONS.kids,
+            label: "Режим Kino+ Kids",
+            trailingEl: makeLiquidSwitchControl({
+              ariaLabel: "Режим Kino+ Kids",
+              checked: isKinoKidsActive,
+              onChange: function (checked, inputEl) {
+                if (!checked && isKinoKidsActive && user.has_pin) {
+                  // Keep switch synced until PIN succeeds
+                  inputEl.checked = true;
+                }
+                switchProfileWithGuard(checked ? KINO_KIDS_PROFILE_ID : "adult");
+              },
+            }),
+            chevron: false,
+            isStatic: true,
+          }),
+          makeSettingsRow({
             iconPaths: ICONS.lock,
             label: "PIN-код родителя",
             value: user.has_pin ? "Включён" : "Не задан",
+            pillValue: true,
             valueLinked: Boolean(user.has_pin),
             onClick: function () {
               if (isKid && user.has_pin) {
@@ -16691,6 +17123,7 @@
             iconPaths: ICONS.bookmark,
             label: "Избранное",
             value: String(favCount),
+            pillValue: true,
             onClick: function () {
               state.libraryFilter = "favorites";
               activateNavTab("library", true);
@@ -16700,12 +17133,14 @@
             iconPaths: ICONS.history,
             label: "История просмотров",
             value: String(histCount),
+            pillValue: true,
             onClick: function () {
               state.libraryFilter = "history";
               activateNavTab("library", true);
             },
           }),
-        ]));
+        ];
+        container.appendChild(makeSettingsSection("Профиль", profileRows));
 
         if (!isKid) {
           container.appendChild(makeSettingsSection("Привязки", [
@@ -16713,6 +17148,7 @@
               iconPaths: ICONS.mail,
               label: "Почта (Email)",
               value: user.email || "Привязать",
+              pillValue: !user.email,
               valueLinked: !user.email,
               onClick: function () {
                 if (user.email) openUnlinkSheet("email");
@@ -16725,6 +17161,7 @@
               value: user.telegram_id
                 ? (user.telegram_username ? "@" + user.telegram_username : "Привязан")
                 : "Привязать",
+              pillValue: !user.telegram_id,
               valueLinked: !user.telegram_id,
               onClick: function () {
                 if (user.telegram_id) openUnlinkSheet("telegram");
@@ -16736,19 +17173,28 @@
 
         const appRows = [];
         if (!isTelegramEnv) {
+          appRows.push(makeThemeSegmentRow());
+        }
+        if (window.__kinoPwaCanShowInstall && window.__kinoPwaCanShowInstall()) {
           appRows.push(makeSettingsRow({
-            iconPaths: ICONS.palette,
-            label: "Тема оформления",
-            value: themeLabel,
+            iconPaths: '<path d="M12 3v12"></path><polyline points="7 10 12 15 17 10"></polyline><path d="M5 20h14"></path>',
+            label: "Установить приложение",
+            value: "На экран",
+            pillValue: true,
+            valueLinked: true,
             onClick: function () {
-              const next = isDarkThemeActive() ? "light" : "dark";
-              document.documentElement.setAttribute("data-theme", next);
-              try { localStorage.setItem(LS_THEME, next); } catch (e) {}
-              syncAdaptiveLogoAndThemeUi();
-              renderProfileView();
+              if (window.__kinoPwaPromptInstall) window.__kinoPwaPromptInstall();
             },
           }));
         }
+        appRows.push(makeSettingsRow({
+          iconPaths: '<rect x="3" y="4" width="18" height="16" rx="2.5"></rect><line x1="7" y1="9" x2="17" y2="9"></line><line x1="7" y1="14" x2="13" y2="14"></line>',
+          label: "Каталог",
+          value: catalogCountLabel,
+          pillValue: true,
+          chevron: false,
+          isStatic: true,
+        }));
         if (user) {
           appRows.push(makeSettingsRow({
             iconPaths: ICONS.sync,
@@ -16766,17 +17212,6 @@
             showToast("Кэш каталога очищен");
           },
         }));
-        if (window.__kinoPwaCanShowInstall && window.__kinoPwaCanShowInstall()) {
-          appRows.push(makeSettingsRow({
-            iconPaths: '<path d="M12 3v12"></path><polyline points="7 10 12 15 17 10"></polyline><path d="M5 20h14"></path>',
-            label: "Установить приложение (PWA)",
-            value: "На экран",
-            valueLinked: true,
-            onClick: function () {
-              if (window.__kinoPwaPromptInstall) window.__kinoPwaPromptInstall();
-            },
-          }));
-        }
         container.appendChild(makeSettingsSection("Приложение", appRows));
 
         container.appendChild(makeSettingsSection("Помощь", [
@@ -17156,7 +17591,6 @@
         let deferredInstallPrompt = null;
         let isInstalled = isStandalone;
 
-        const installTopBtn = document.getElementById("pwaInstallTopBtn");
         const iosBackdrop = document.getElementById("pwaIosBackdrop");
         const closeIosBtn = document.getElementById("closePwaIosBtn");
         const offlinePill = document.getElementById("pwaOfflinePill");
@@ -17167,8 +17601,8 @@
         }
 
         function syncInstallUi() {
-          if (installTopBtn) {
-            installTopBtn.classList.toggle("visible", canShowInstallUi());
+          if (state.tab === "profile") {
+            renderProfileView();
           }
         }
 
@@ -17194,10 +17628,6 @@
 
         window.__kinoPwaCanShowInstall = canShowInstallUi;
         window.__kinoPwaPromptInstall = triggerInstall;
-
-        if (installTopBtn) {
-          installTopBtn.addEventListener("click", triggerInstall);
-        }
         if (closeIosBtn && iosBackdrop) {
           closeIosBtn.addEventListener("click", function () {
             iosBackdrop.classList.remove("visible");
