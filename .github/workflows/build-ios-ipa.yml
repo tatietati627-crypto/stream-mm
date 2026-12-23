@@ -76,7 +76,26 @@ jobs:
       - name: Install XcodeGen
         run: |
           if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
+            TMP_DIR="$(mktemp -d)"
+            if curl -fsSL "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" -o "$TMP_DIR/xcodegen.zip"; then
+              unzip -qo "$TMP_DIR/xcodegen.zip" -d "$TMP_DIR"
+              if [ -x "$TMP_DIR/xcodegen/install.sh" ]; then
+                (cd "$TMP_DIR/xcodegen" && sudo ./install.sh /usr/local)
+              elif [ -f "$TMP_DIR/xcodegen/bin/xcodegen" ]; then
+                sudo mkdir -p /usr/local/bin /usr/local/share
+                sudo cp "$TMP_DIR/xcodegen/bin/xcodegen" /usr/local/bin/xcodegen
+                sudo chmod +x /usr/local/bin/xcodegen
+                if [ -d "$TMP_DIR/xcodegen/share/xcodegen" ]; then
+                  sudo rm -rf /usr/local/share/xcodegen
+                  sudo cp -R "$TMP_DIR/xcodegen/share/xcodegen" /usr/local/share/xcodegen
+                fi
+              else
+                brew install xcodegen
+              fi
+            else
+              brew install xcodegen
+            fi
+            rm -rf "$TMP_DIR"
           fi
           xcodegen --version
 
