@@ -747,7 +747,7 @@ def _is_season_menu_button(text: str) -> bool:
 
 
 def _is_target_season_button(text: str, target_season: int) -> bool:
-    low = re.sub(r"\s+", " ", text.lower()).strip()
+    low = re.sub(r"^[✔️✔✅🔳🔲☑️☐📺🎬\s]+", "", re.sub(r"\s+", " ", (text or "").lower())).strip()
     if low == str(target_season):
         return True
     if re.match(rf"^(?:[^\w]*\s*)?{target_season}\s*сезон\b", low):
@@ -760,7 +760,7 @@ def _is_target_season_button(text: str, target_season: int) -> bool:
 
 
 def _is_numbered_season_button(text: str) -> bool:
-    low = re.sub(r"\s+", " ", text.lower()).strip()
+    low = re.sub(r"^[✔️✔✅🔳🔲☑️☐📺🎬\s]+", "", re.sub(r"\s+", " ", (text or "").lower())).strip()
     if re.match(r"^(?:[^\w]*\s*)?\d+\s*сезон\b", low):
         return True
     if re.match(r"^(?:[^\w]*\s*)?сезон[:\s\-—]*\d+\b", low):
@@ -4769,15 +4769,28 @@ class GrabberManager:
                     )
                     _add_batch_record(existing_rec)
                     if not quiet_progress:
+                        regrab_hint = ""
+                        if len(titles) == 1:
+                            regrab_arg = (
+                                f"kp{int(existing_rec['kp_id'])}"
+                                if (existing_rec and existing_rec.get("kp_id"))
+                                else query_text
+                            )
+                            regrab_hint = (
+                                f"\n💡 Чтобы удалить старое и перезагрузить заново: "
+                                f"<code>/regrab {html.escape(regrab_arg)}</code>"
+                            )
                         if existing_rec:
                             await self._notify_admin(
                                 f"⏭ [{idx}/{len(titles)}] Уже есть в канале (добавлен в файл): "
-                                f"<b>{html.escape(str(existing_rec.get('title') or query_text))}</b>",
+                                f"<b>{html.escape(str(existing_rec.get('title') or query_text))}</b>"
+                                f"{regrab_hint}",
                                 parse_mode="html",
                             )
                         else:
                             await self._notify_admin(
-                                f"⏭ [{idx}/{len(titles)}] Пропущено (уже есть в канале): <b>{html.escape(query_text)}</b>",
+                                f"⏭ [{idx}/{len(titles)}] Пропущено (уже есть в канале): <b>{html.escape(query_text)}</b>"
+                                f"{regrab_hint}",
                                 parse_mode="html",
                             )
                     continue
