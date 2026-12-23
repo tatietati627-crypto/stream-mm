@@ -36,49 +36,14 @@ struct MainTabView: View {
     @State private var selectedTab: MainTab = .home
 
     var body: some View {
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            nativeLiquidGlassTabView
-        } else {
-            customFluidGlassTabContainer
-        }
-        #else
-        customFluidGlassTabContainer
-        #endif
-    }
-
-    #if compiler(>=6.2)
-    @available(iOS 26.0, *)
-    private var nativeLiquidGlassTabView: some View {
-        TabView(selection: $selectedTab) {
-            Tab("Главная", systemImage: "house.fill", value: MainTab.home) {
-                HomeView()
-            }
-            Tab("Фильмы", systemImage: "film.fill", value: MainTab.movies) {
-                MoviesView()
-            }
-            Tab("Избранное", systemImage: "bookmark.fill", value: MainTab.favorites) {
-                FavoritesView()
-            }
-            Tab("Профиль", systemImage: "person.fill", value: MainTab.account) {
-                AccountView()
-            }
-            Tab(value: MainTab.search, role: .search) {
-                SearchView()
-            }
-        }
-        .tabBarMinimizeBehavior(.onScrollDown)
-        .tint(KinoPalette.accentBright)
-    }
-    #endif
-
-    private var customFluidGlassTabContainer: some View {
         FluidGlassTabContainer(selectedTab: $selectedTab)
     }
 }
 
 /// Persistent multi-tab container with an interactive drag-to-scrub Liquid Glass pill
-/// and detached circular Search orb matching Apple's iOS 26 silhouette.
+/// and detached circular Search orb. Always stays anchored at the bottom on BOTH iPhone and iPad
+/// (unlike native iPadOS TabView which moves tabs to the top bar), while using real native
+/// Apple `GlassEffectContainer` + `.glassEffect(...)` on iOS/iPadOS 26+.
 private struct FluidGlassTabContainer: View {
     @Binding var selectedTab: MainTab
     @State private var keyboardVisible = false
@@ -121,14 +86,11 @@ private struct FluidGlassTabContainer: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if !keyboardVisible {
-                HStack(spacing: 12) {
-                    liquidGlassPillBar
-                    detachedSearchOrb
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .frame(maxWidth: 520)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                floatingDock
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                    .frame(maxWidth: 520)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -142,6 +104,37 @@ private struct FluidGlassTabContainer: View {
                 keyboardVisible = false
             }
         }
+        .onChange(of: selectedTab) { _, newTab in
+            if newTab != .search && keyboardVisible {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) {
+                    keyboardVisible = false
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var floatingDock: some View {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 16) {
+                HStack(spacing: 12) {
+                    liquidGlassPillBar
+                    detachedSearchOrb
+                }
+            }
+        } else {
+            HStack(spacing: 12) {
+                liquidGlassPillBar
+                detachedSearchOrb
+            }
+        }
+        #else
+        HStack(spacing: 12) {
+            liquidGlassPillBar
+            detachedSearchOrb
+        }
+        #endif
     }
 
     private var liquidGlassPillBar: some View {
