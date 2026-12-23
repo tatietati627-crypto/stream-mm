@@ -129,7 +129,8 @@ fun TvActionButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     primary: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    onFocused: (() -> Unit)? = null
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
@@ -159,7 +160,10 @@ fun TvActionButton(
     Surface(
         modifier = modifier
             .scale(scale)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onFocused?.invoke()
+            }
             .focusable(enabled = enabled)
             .onKeyEvent { event ->
                 if (enabled && event.type == KeyEventType.KeyUp &&

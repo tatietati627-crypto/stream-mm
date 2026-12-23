@@ -355,6 +355,7 @@ fun TvAppRoot(
             historyCount = progressMap.size,
             autoplayNext = autoplayNext,
             playIntroOnLaunch = playIntroOnLaunch,
+            isRefreshing = isRefreshing,
             apiClient = apiClient,
             onToggleAutoplay = {
                 autoplayNext = it
@@ -364,6 +365,7 @@ fun TvAppRoot(
                 playIntroOnLaunch = it
                 sessionStore.playIntroOnLaunch = it
             },
+            onRefreshCatalog = ::refreshCatalog,
             onSwitchProfile = {
                 route = TvRoute.ProfilePicker(allowBack = true)
             },

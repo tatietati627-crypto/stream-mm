@@ -19,6 +19,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SwitchAccount
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Icon
@@ -54,9 +55,11 @@ fun AccountScreen(
     historyCount: Int,
     autoplayNext: Boolean,
     playIntroOnLaunch: Boolean,
+    isRefreshing: Boolean,
     apiClient: KinoApiClient,
     onToggleAutoplay: (Boolean) -> Unit,
     onToggleIntro: (Boolean) -> Unit,
+    onRefreshCatalog: () -> Unit,
     onSwitchProfile: () -> Unit,
     onLogin: () -> Unit,
     onLogout: () -> Unit,
@@ -195,6 +198,31 @@ fun AccountScreen(
                 active = playIntroOnLaunch,
                 onClick = { onToggleIntro(!playIntroOnLaunch) }
             )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Каталог фильмов и сериалов",
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (isRefreshing) "Обновляем список…" else "Загрузить свежие релизы с сервера",
+                        color = KinoColors.TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+                TvActionButton(
+                    text = if (isRefreshing) "Обновление…" else "Обновить каталог",
+                    icon = Icons.Rounded.Refresh,
+                    enabled = !isRefreshing,
+                    onClick = onRefreshCatalog
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
