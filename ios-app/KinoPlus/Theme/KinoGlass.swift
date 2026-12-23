@@ -66,10 +66,14 @@ struct KinoLiquidGlassModifier<S: InsettableShape>: ViewModifier {
         if #available(iOS 26.0, *) {
             let effectiveTint = tint ?? Color.black.opacity(0.45)
             content
-                .glassEffect(
-                    interactive ? .clear.tint(effectiveTint).interactive() : .clear.tint(effectiveTint),
-                    in: shape
-                )
+                .background {
+                    Color.clear
+                        .glassEffect(
+                            interactive ? .clear.tint(effectiveTint).interactive() : .clear.tint(effectiveTint),
+                            in: shape
+                        )
+                        .allowsHitTesting(false)
+                }
                 .environment(\.colorScheme, .dark)
         } else {
             fallbackGlass(content)

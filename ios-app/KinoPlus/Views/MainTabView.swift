@@ -90,6 +90,7 @@ private struct FluidGlassTabContainer: View {
                     .padding(.horizontal, 16)
                     .padding(.bottom, 10)
                     .frame(maxWidth: 520)
+                    .zIndex(100)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -203,6 +204,10 @@ private struct FluidGlassTabContainer: View {
                         .animation(.spring(response: 0.28, dampingFraction: 0.58), value: barPulse)
                 }
 
+                // Hit-absorber layer so touches NEVER leak through the dock to movies underneath
+                Color.black.opacity(0.001)
+                    .allowsHitTesting(true)
+
                 // Tab icons + crisp labels
                 HStack(spacing: 0) {
                     ForEach(Array(tabs.enumerated()), id: \.element) { idx, tab in
@@ -218,14 +223,15 @@ private struct FluidGlassTabContainer: View {
                         }
                         .foregroundStyle(isSelected ? .white : .white.opacity(0.60))
                         .frame(width: slotWidth, height: geo.size.height)
-                        .contentShape(Rectangle())
                     }
                 }
                 .padding(.horizontal, innerPadding)
+                .allowsHitTesting(false)
             }
+            .frame(width: geo.size.width, height: geo.size.height)
             .contentShape(Capsule())
-            .gesture(
-                DragGesture(minimumDistance: 0)
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 0, coordinateSpace: .local)
                     .onChanged { value in
                         let x = value.location.x
                         let rawIdx = Int(((x - innerPadding) / slotWidth).rounded(.down))
@@ -269,7 +275,8 @@ private struct FluidGlassTabContainer: View {
             )
         }
         .frame(height: 60)
-        .kinoGlass(in: Capsule(), interactive: true)
+        .kinoGlass(in: Capsule(), interactive: false)
+        .contentShape(Capsule())
         .scaleEffect(isPressingBar ? 1.03 : 1.0)
         .animation(.spring(response: 0.28, dampingFraction: 0.62), value: isPressingBar)
     }
@@ -282,15 +289,19 @@ private struct FluidGlassTabContainer: View {
                 selectedTab = .search
             }
         } label: {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 20, weight: isSearchSelected ? .bold : .semibold))
-                .foregroundStyle(isSearchSelected ? KinoPalette.accentBright : .white)
-                .frame(width: 60, height: 60)
-                .kinoGlass(
-                    in: Circle(),
-                    interactive: true,
-                    tint: isSearchSelected ? KinoPalette.accent.opacity(0.45) : nil
-                )
+            ZStack {
+                Color.black.opacity(0.001)
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 20, weight: isSearchSelected ? .bold : .semibold))
+                    .foregroundStyle(isSearchSelected ? KinoPalette.accentBright : .white)
+            }
+            .frame(width: 60, height: 60)
+            .kinoGlass(
+                in: Circle(),
+                interactive: false,
+                tint: isSearchSelected ? KinoPalette.accent.opacity(0.45) : nil
+            )
+            .contentShape(Circle())
         }
         .buttonStyle(KinoGlassButtonStyle(pressedScale: 1.12))
     }
