@@ -69,7 +69,7 @@ fun TvAppRoot(
         if (u != null && profileId != SessionStore.PROFILE_ADULT) {
             val child = u.profiles.firstOrNull { it.id == profileId }
             val mergedFavs = (localFavs + child?.favorites.orEmpty()).distinct()
-            val mergedProg = buildMap {
+            val mergedProg = buildMap<String, WatchProgressEntry> {
                 putAll(child?.progress.orEmpty())
                 localProg.forEach { (k, v) ->
                     val existing = this[k]
@@ -80,7 +80,7 @@ fun TvAppRoot(
             progressMap = mergedProg
         } else if (u != null) {
             val mergedFavs = (localFavs + u.favorites).distinct()
-            val mergedProg = buildMap {
+            val mergedProg = buildMap<String, WatchProgressEntry> {
                 putAll(u.progress)
                 localProg.forEach { (k, v) ->
                     val existing = this[k]
