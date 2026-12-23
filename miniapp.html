@@ -409,7 +409,7 @@
       -webkit-backdrop-filter: none;
       border-bottom: 1px solid transparent;
       padding: calc(4px + var(--safe-top)) 16px 4px;
-      transition: background-color 360ms var(--ease-silk), border-color 360ms var(--ease-silk), backdrop-filter 360ms var(--ease-silk), -webkit-backdrop-filter 360ms var(--ease-silk), opacity 340ms var(--ease-silk), transform 360ms var(--ease-silk);
+      transition: background-color 280ms var(--ease-silk), border-color 280ms var(--ease-silk), opacity 260ms var(--ease-silk), transform 280ms var(--ease-silk);
     }
 
     body.in-detail .top-bar {
@@ -725,23 +725,26 @@
     }
 
     .catalog-view {
-      animation: viewFadeSlide 160ms var(--ease-out) both;
+      position: relative;
     }
 
     .catalog-view.hidden {
-      height: 0 !important;
+      position: fixed !important;
+      top: -99999px !important;
+      left: 16px !important;
+      right: 16px !important;
+      width: auto !important;
+      max-width: 1168px !important;
+      height: 100vh !important;
       min-height: 0 !important;
-      max-height: 0 !important;
+      max-height: 100vh !important;
       overflow: hidden !important;
       visibility: hidden !important;
       pointer-events: none !important;
       opacity: 0 !important;
-      margin: 0 !important;
+      margin: 0 auto !important;
       padding: 0 !important;
-      animation: none !important;
-      width: 100%;
       contain: layout paint style;
-      content-visibility: hidden;
     }
 
     /* Search & Category Toolbar */
@@ -1010,8 +1013,9 @@
       justify-content: flex-end;
       width: 100vw;
       margin: -14px calc(50% - 50vw) 18px;
-      padding: 40px 0 24px;
-      height: clamp(390px, 58vh, 490px);
+      margin-top: calc(-14px - 53px - var(--safe-top));
+      padding: calc(53px + var(--safe-top) + 32px) 0 24px;
+      height: clamp(435px, 62vh, 540px);
       border: none;
       border-radius: 0;
       background: #000000;
@@ -1020,12 +1024,6 @@
       cursor: pointer;
       text-align: left;
       touch-action: pan-y;
-    }
-
-    .app-shell.has-hero-top .featured-hero {
-      margin-top: calc(-14px - 53px - var(--safe-top));
-      padding-top: calc(53px + var(--safe-top) + 32px);
-      height: clamp(435px, 62vh, 540px);
     }
 
     .featured-hero-img {
@@ -1319,14 +1317,10 @@
 
     @media (min-width: 720px) {
       .featured-hero {
-        height: clamp(430px, 58vh, 560px);
-        margin-bottom: 22px;
-        padding: 48px 0 30px;
-      }
-      .app-shell.has-hero-top .featured-hero {
-        margin-top: calc(-14px - 57px - var(--safe-top));
-        padding-top: calc(57px + var(--safe-top) + 38px);
         height: clamp(480px, 62vh, 610px);
+        margin-bottom: 22px;
+        margin-top: calc(-14px - 57px - var(--safe-top));
+        padding: calc(57px + var(--safe-top) + 38px) 0 30px;
       }
       .featured-hero-scrim {
         background: linear-gradient(
@@ -4639,7 +4633,7 @@
     }
 
     .catalog-view.tab-switching {
-      animation: viewFadeSlide 160ms var(--ease-out) both;
+      animation: none;
     }
 
     @media (max-width: 360px) {
@@ -7417,20 +7411,18 @@
       <section class="detail-view" id="detailView" aria-live="polite">
         <div class="detail-topbar" id="detailTopbar">
           <button class="back-btn" id="backBtn" type="button" data-lg-button aria-label="Назад">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="15 18 9 12 15 6"></polyline>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14.75 5.75L8.5 12l6.25 6.25"></path>
             </svg>
             <span class="back-btn-label">Назад</span>
           </button>
           <div class="detail-topbar-right">
             <button class="mode-switch-btn" id="togglePosterModeBtn" type="button" data-lg-button style="display:none;">Постер и инфо</button>
             <button class="share-glass-btn" id="shareFilmBtn" type="button" data-lg-button aria-label="Поделиться">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <circle cx="18" cy="5" r="3"></circle>
-                <circle cx="6" cy="12" r="3"></circle>
-                <circle cx="18" cy="19" r="3"></circle>
-                <line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line>
-                <line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v11.5"></path>
+                <path d="M8.25 6.75L12 3l3.75 3.75"></path>
+                <path d="M8.5 9.5H6.75A2.25 2.25 0 0 0 4.5 11.75v6.75A2.25 2.25 0 0 0 6.75 20.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75A2.25 2.25 0 0 0 17.25 9.5H15.5"></path>
               </svg>
               <span>Поделиться</span>
             </button>
@@ -7453,17 +7445,16 @@
                 <div class="detail-cta-main">
                   <button class="primary-btn" id="playNowBtn" type="button">Смотреть</button>
                   <button class="fav-btn" id="heroWatchPartyBtn" type="button" data-lg-button aria-label="Смотреть вместе" title="Смотреть вместе">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-                      <circle cx="9" cy="7" r="4"></circle>
-                      <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-                      <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <circle cx="9.25" cy="7.75" r="3.25"></circle>
+                      <path d="M3.25 18.75c0-2.6 2.68-4.5 6-4.5s6 1.9 6 4.5"></path>
+                      <path d="M14.75 5.25a2.65 2.65 0 0 1 0 5.3"></path>
+                      <path d="M17.25 14.5c2.15.4 3.75 1.75 3.75 3.75"></path>
                     </svg>
                   </button>
                   <button class="fav-btn" id="favToggleBtn" type="button" data-lg-button aria-label="Добавить в избранное" title="В избранное">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <line x1="12" y1="5" x2="12" y2="19"></line>
-                      <line x1="5" y1="12" x2="19" y2="12"></line>
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M12 4.75v14.5M4.75 12h14.5"></path>
                     </svg>
                   </button>
                 </div>
@@ -7490,9 +7481,10 @@
           ></video>
           <div class="player-audio-wrap" id="playerAudioWrap" style="display:none;">
             <button class="player-audio-toggle" id="playerAudioToggleBtn" type="button" data-lg-button aria-haspopup="true" aria-expanded="false" aria-label="Сменить озвучку">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M3 18v-6a9 9 0 0 1 18 0v6"></path>
-                <path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4.5 13.5V12a7.5 7.5 0 0 1 15 0v1.5"></path>
+                <rect x="3.5" y="13.25" width="3.75" height="6.25" rx="1.875"></rect>
+                <rect x="16.75" y="13.25" width="3.75" height="6.25" rx="1.875"></rect>
               </svg>
               <span id="playerAudioToggleLabel">Озвучка</span>
             </button>
@@ -7566,8 +7558,8 @@
             <span class="details-toggle-sub" id="detailsToggleSub">Рейтинги · ID · Актёры</span>
           </span>
           <span class="details-toggle-chevron" aria-hidden="true">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="6 9 12 15 18 9"></polyline>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M5.75 9.25L12 15.5l6.25-6.25"></path>
             </svg>
           </span>
         </button>
@@ -7606,8 +7598,9 @@
 
         <div class="report-detail-row">
           <button class="report-detail-btn" id="reportDetailBtn" type="button">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4 22V4a1 1 0 0 1 1-1h11l-1.5 4.5L16 12H5"></path>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M5.25 20.5V4.5"></path>
+              <path d="M5.25 5.25c2.8-1.4 5.2 1.2 8.2.5 1.8-.4 3.4-1.2 5-.7v8.75c-1.6-.5-3.2.3-5 .7-3 .7-5.4-1.9-8.2-.5"></path>
             </svg>
             <span>Пожаловаться на видео</span>
           </button>
@@ -7622,8 +7615,8 @@
         </div>
         <div class="search-box" id="searchBox">
           <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="8"></circle>
-            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            <circle cx="10.75" cy="10.75" r="6.75"></circle>
+            <path d="M15.75 15.75L20 20"></path>
           </svg>
           <input
             id="searchInput"
@@ -7634,9 +7627,8 @@
             enterkeyhint="search"
           />
           <button id="clearSearchBtn" class="clear-btn" type="button" aria-label="Очистить поиск">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6.25 6.25l11.5 11.5M17.75 6.25L6.25 17.75"></path>
             </svg>
           </button>
         </div>
@@ -7691,9 +7683,8 @@
           <div class="share-sheet-head">
             <h3 class="share-sheet-title" id="shareSheetTitle">Поделиться фильмом</h3>
             <button class="share-close-btn" id="closeShareBtn" type="button" aria-label="Закрыть">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6.25 6.25l11.5 11.5M17.75 6.25L6.25 17.75"></path>
               </svg>
             </button>
           </div>
@@ -7710,9 +7701,8 @@
           <div class="share-sheet-head">
             <h3 class="share-sheet-title" id="wpSheetTitle">Смотреть вместе</h3>
             <button class="share-close-btn" id="wpCloseSheetBtn" type="button" aria-label="Закрыть">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="18" y1="6" x2="6" y2="18"></line>
-                <line x1="6" y1="6" x2="18" y2="18"></line>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6.25 6.25l11.5 11.5M17.75 6.25L6.25 17.75"></path>
               </svg>
             </button>
           </div>
@@ -7755,8 +7745,8 @@
       <div class="auth-fullscreen-inner">
         <div class="auth-topbar">
           <button class="auth-back-btn" id="closeAuthSheetBtn" type="button" aria-label="Назад">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="15 18 9 12 15 6"></polyline>
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14.75 5.75L8.5 12l6.25 6.25"></path>
             </svg>
             <span>Назад</span>
           </button>
@@ -7775,40 +7765,36 @@
         <div data-lg-tabs id="lgNavRow">
           <button class="nav-tab active" data-tab="catalog" data-lg-tab data-lg-item="catalog" data-selected role="tab" type="button" aria-label="Каталог" aria-selected="true">
             <span class="nav-icon-wrap" data-lg-tab-icon aria-hidden="true">
-              <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="3.5" y="3.5" width="7" height="7" rx="2"></rect>
-                <rect x="13.5" y="3.5" width="7" height="7" rx="2"></rect>
-                <rect x="3.5" y="13.5" width="7" height="7" rx="2"></rect>
-                <rect x="13.5" y="13.5" width="7" height="7" rx="2"></rect>
+              <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3.1 10.6L11.15 3.6a1.35 1.35 0 0 1 1.7 0l3.15 2.75V4.95a.65.65 0 0 1 .65-.65h.95a.65.65 0 0 1 .65.65V8.3l2.65 2.3"></path>
+                <path d="M5.25 9.05V18.85A1.65 1.65 0 0 0 6.9 20.5h3.15v-5.2a1.95 1.95 0 0 1 3.9 0v5.2h3.15a1.65 1.65 0 0 0 1.65-1.65V9.05"></path>
               </svg>
               <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
-                <rect x="3" y="3" width="8" height="8" rx="2.4"></rect>
-                <rect x="13" y="3" width="8" height="8" rx="2.4"></rect>
-                <rect x="3" y="13" width="8" height="8" rx="2.4"></rect>
-                <rect x="13" y="13" width="8" height="8" rx="2.4"></rect>
+                <path d="M11.15 3.45a1.35 1.35 0 0 1 1.7 0l3.15 2.6V5.25a.65.65 0 0 1 .65-.65h.7a.65.65 0 0 1 .65.65V7.7l3 2.5a.82.82 0 0 1-.52 1.45H19v7.45a1.65 1.65 0 0 1-1.65 1.65h-3.5V15.1a1.85 1.85 0 0 0-3.7 0v5.65H6.65A1.65 1.65 0 0 1 5 19.1v-7.45H3.52a.82.82 0 0 1-.52-1.45Z"></path>
               </svg>
             </span>
             <span class="nav-tab-label" data-lg-tab-label>Каталог</span>
           </button>
           <button class="nav-tab" data-tab="library" data-lg-tab data-lg-item="library" role="tab" type="button" aria-label="Медиатека" aria-selected="false">
             <span class="nav-icon-wrap" data-lg-tab-icon aria-hidden="true">
-              <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path>
+              <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M6.5 4.75C6.5 3.78 7.28 3 8.25 3h7.5C16.72 3 17.5 3.78 17.5 4.75V20.1c0 .58-.65.92-1.13.6L12 17.75 7.63 20.7c-.48.32-1.13-.02-1.13-.6V4.75Z"></path>
               </svg>
               <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M8 2.5C6.62 2.5 5.5 3.62 5.5 5V20.3C5.5 20.92 6.19 21.3 6.72 20.95L12 17.5L17.28 20.95C17.81 21.3 18.5 20.92 18.5 20.3V5C18.5 3.62 17.38 2.5 16 2.5H8Z"></path>
+                <path d="M8 2.5C6.62 2.5 5.5 3.62 5.5 5v15.3c0 .62.69 1 1.22.65L12 17.5l5.28 3.45c.53.35 1.22-.03 1.22-.65V5c0-1.38-1.12-2.5-2.5-2.5H8Z"></path>
               </svg>
             </span>
             <span class="nav-tab-label" data-lg-tab-label>Медиатека</span>
           </button>
           <button class="nav-tab" data-tab="profile" data-lg-tab data-lg-item="profile" role="tab" type="button" aria-label="Профиль" aria-selected="false">
             <span class="nav-icon-wrap" data-lg-tab-icon aria-hidden="true">
-              <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="3.2"></circle>
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+              <svg class="icon-outline" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="7.9" r="3.45"></circle>
+                <path d="M5.25 18.9C5.25 15.75 8.05 13.9 12 13.9s6.75 1.85 6.75 5c0 .9-.7 1.45-1.7 1.45H6.95c-1 0-1.7-.55-1.7-1.45Z"></path>
               </svg>
               <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
-                <path fill-rule="evenodd" clip-rule="evenodd" d="M10.44 5.02 L10.78 2.33 Q11.15 2.14 12.00 2.05 Q12.85 2.14 13.22 2.33 L13.56 5.02 Q14.68 5.53 15.83 5.96 L17.98 4.30 Q18.37 4.42 19.04 4.96 Q19.58 5.63 19.70 6.02 L18.04 8.17 Q18.47 9.32 18.98 10.44 L21.67 10.78 Q21.86 11.15 21.95 12.00 Q21.86 12.85 21.67 13.22 L18.98 13.56 Q18.47 14.68 18.04 15.83 L19.70 17.98 Q19.58 18.37 19.04 19.04 Q18.37 19.58 17.98 19.70 L15.83 18.04 Q14.68 18.47 13.56 18.98 L13.22 21.67 Q12.85 21.86 12.00 21.95 Q11.15 21.86 10.78 21.67 L10.44 18.98 Q9.32 18.47 8.17 18.04 L6.02 19.70 Q5.63 19.58 4.96 19.04 Q4.42 18.37 4.30 17.98 L5.96 15.83 Q5.53 14.68 5.02 13.56 L2.33 13.22 Q2.14 12.85 2.05 12.00 Q2.14 11.15 2.33 10.78 L5.02 10.44 Q5.53 9.32 5.96 8.17 L4.30 6.02 Q4.42 5.63 4.96 4.96 Q5.63 4.42 6.02 4.30 L8.17 5.96 Q9.32 5.53 10.44 5.02 Z M12.00 8.85a3.15 3.15 0 1 0 0 6.30a3.15 3.15 0 1 0 0 -6.30Z"></path>
+                <circle cx="12" cy="7.8" r="3.6"></circle>
+                <path d="M5 19c0-3.35 2.95-5.25 7-5.25s7 1.9 7 5.25c0 1-.75 1.6-1.85 1.6H6.85C5.75 20.6 5 20 5 19Z"></path>
               </svg>
             </span>
             <span class="nav-tab-label" data-lg-tab-label>Профиль</span>
@@ -7818,10 +7804,7 @@
           <span class="nav-tab" data-lg-tab data-lg-item="catalog">
             <span class="nav-icon-wrap" data-lg-tab-icon aria-hidden="true">
               <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
-                <rect x="3" y="3" width="8" height="8" rx="2.4"></rect>
-                <rect x="13" y="3" width="8" height="8" rx="2.4"></rect>
-                <rect x="3" y="13" width="8" height="8" rx="2.4"></rect>
-                <rect x="13" y="13" width="8" height="8" rx="2.4"></rect>
+                <path d="M11.15 3.45a1.35 1.35 0 0 1 1.7 0l3.15 2.6V5.25a.65.65 0 0 1 .65-.65h.7a.65.65 0 0 1 .65.65V7.7l3 2.5a.82.82 0 0 1-.52 1.45H19v7.45a1.65 1.65 0 0 1-1.65 1.65h-3.5V15.1a1.85 1.85 0 0 0-3.7 0v5.65H6.65A1.65 1.65 0 0 1 5 19.1v-7.45H3.52a.82.82 0 0 1-.52-1.45Z"></path>
               </svg>
             </span>
             <span class="nav-tab-label" data-lg-tab-label>Каталог</span>
@@ -7829,7 +7812,7 @@
           <span class="nav-tab" data-lg-tab data-lg-item="library">
             <span class="nav-icon-wrap" data-lg-tab-icon aria-hidden="true">
               <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M8 2.5C6.62 2.5 5.5 3.62 5.5 5V20.3C5.5 20.92 6.19 21.3 6.72 20.95L12 17.5L17.28 20.95C17.81 21.3 18.5 20.92 18.5 20.3V5C18.5 3.62 17.38 2.5 16 2.5H8Z"></path>
+                <path d="M8 2.5C6.62 2.5 5.5 3.62 5.5 5v15.3c0 .62.69 1 1.22.65L12 17.5l5.28 3.45c.53.35 1.22-.03 1.22-.65V5c0-1.38-1.12-2.5-2.5-2.5H8Z"></path>
               </svg>
             </span>
             <span class="nav-tab-label" data-lg-tab-label>Медиатека</span>
@@ -7837,7 +7820,8 @@
           <span class="nav-tab" data-lg-tab data-lg-item="profile">
             <span class="nav-icon-wrap" data-lg-tab-icon aria-hidden="true">
               <svg class="icon-solid" viewBox="0 0 24 24" fill="currentColor">
-                <path fill-rule="evenodd" clip-rule="evenodd" d="M10.44 5.02 L10.78 2.33 Q11.15 2.14 12.00 2.05 Q12.85 2.14 13.22 2.33 L13.56 5.02 Q14.68 5.53 15.83 5.96 L17.98 4.30 Q18.37 4.42 19.04 4.96 Q19.58 5.63 19.70 6.02 L18.04 8.17 Q18.47 9.32 18.98 10.44 L21.67 10.78 Q21.86 11.15 21.95 12.00 Q21.86 12.85 21.67 13.22 L18.98 13.56 Q18.47 14.68 18.04 15.83 L19.70 17.98 Q19.58 18.37 19.04 19.04 Q18.37 19.58 17.98 19.70 L15.83 18.04 Q14.68 18.47 13.56 18.98 L13.22 21.67 Q12.85 21.86 12.00 21.95 Q11.15 21.86 10.78 21.67 L10.44 18.98 Q9.32 18.47 8.17 18.04 L6.02 19.70 Q5.63 19.58 4.96 19.04 Q4.42 18.37 4.30 17.98 L5.96 15.83 Q5.53 14.68 5.02 13.56 L2.33 13.22 Q2.14 12.85 2.05 12.00 Q2.14 11.15 2.33 10.78 L5.02 10.44 Q5.53 9.32 5.96 8.17 L4.30 6.02 Q4.42 5.63 4.96 4.96 Q5.63 4.42 6.02 4.30 L8.17 5.96 Q9.32 5.53 10.44 5.02 Z M12.00 8.85a3.15 3.15 0 1 0 0 6.30a3.15 3.15 0 1 0 0 -6.30Z"></path>
+                <circle cx="12" cy="7.8" r="3.6"></circle>
+                <path d="M5 19c0-3.35 2.95-5.25 7-5.25s7 1.9 7 5.25c0 1-.75 1.6-1.85 1.6H6.85C5.75 20.6 5 20 5 19Z"></path>
               </svg>
             </span>
             <span class="nav-tab-label" data-lg-tab-label>Профиль</span>
@@ -7852,9 +7836,9 @@
         aria-label="Поиск"
         aria-pressed="false"
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="11" cy="11" r="7.2"></circle>
-          <line x1="20" y1="20" x2="16.2" y2="16.2"></line>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="10.75" cy="10.75" r="6.75"></circle>
+          <path d="M15.75 15.75L20 20"></path>
         </svg>
       </button>
     </nav>
@@ -8096,13 +8080,16 @@
       let featuredLgTargets = null;
       let featuredLgResumeTimer = null;
       const viewRenderCache = { catalog: "", search: "", library: "", profile: "" };
+      let lastCatalogProfileId = null;
       function setCatalogViewHidden(isHidden) {
         const el = document.getElementById("catalogView");
         if (!el) return;
         if (isHidden) {
           el.classList.add("hidden");
           el.setAttribute("data-lg-ignore", "");
+          el.inert = true;
         } else {
+          el.inert = false;
           el.removeAttribute("data-lg-ignore");
           el.classList.remove("hidden");
         }
@@ -8813,7 +8800,7 @@
             const playBadge = document.createElement("span");
             playBadge.className = "wide-play-badge";
             playBadge.setAttribute("aria-hidden", "true");
-            playBadge.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+            playBadge.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M7.5 5.3c0-1.02 1.12-1.65 2-1.12l10.1 6.2c.83.51.83 1.73 0 2.24l-10.1 6.2c-.88.53-2-.1-2-1.12V5.3Z"></path></svg>';
             bottom.appendChild(playBadge);
           }
           box.appendChild(bottom);
@@ -8964,13 +8951,13 @@
         prevBtn.type = "button";
         prevBtn.className = "shelf-arrow-btn is-prev";
         prevBtn.setAttribute("aria-label", "Прокрутить назад");
-        prevBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>';
+        prevBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M14.75 5.75L8.5 12l6.25 6.25"></path></svg>';
 
         const nextBtn = document.createElement("button");
         nextBtn.type = "button";
         nextBtn.className = "shelf-arrow-btn is-next";
         nextBtn.setAttribute("aria-label", "Прокрутить вперёд");
-        nextBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+        nextBtn.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9.25 5.75L15.5 12l-6.25 6.25"></path></svg>';
 
         function syncArrows() {
           const maxScroll = scrollerEl.scrollWidth - scrollerEl.clientWidth;
@@ -9208,66 +9195,66 @@
           key: "Боевик",
           label: "Боевики",
           bg: "linear-gradient(135deg, #b91c1c 0%, #450a0a 100%)",
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M13.25 2.75L4.75 13h6.75l-1.25 8.25L19.25 11h-6.75l.75-8.25Z"></path></svg>',
         },
         {
           key: "Комедия",
           label: "Комедии",
           bg: "linear-gradient(135deg, #d97706 0%, #451a03 100%)",
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M8 14s1.5 2 4 2 4-2 4-2"></path><line x1="9" y1="9" x2="9.01" y2="9"></line><line x1="15" y1="9" x2="15.01" y2="9"></line></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.25"></circle><path d="M8.5 14.25c1 1.65 2.25 2.25 3.5 2.25s2.5-.6 3.5-2.25"></path><circle cx="9.25" cy="9.5" r="0.8" fill="currentColor" stroke="none"></circle><circle cx="14.75" cy="9.5" r="0.8" fill="currentColor" stroke="none"></circle></svg>',
           kidSafe: true,
         },
         {
           key: "Фантастика",
           label: "Фантастика",
           bg: "linear-gradient(135deg, #2563eb 0%, #1e1b4b 100%)",
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"></circle><path d="M12 2.75v2"></path><path d="M12 19.25v2"></path><path d="M5.45 5.45l1.45 1.45"></path><path d="M17.1 17.1l1.45 1.45"></path><path d="M2.75 12h2"></path><path d="M19.25 12h2"></path><path d="M5.45 18.55l1.45-1.45"></path><path d="M17.1 6.9l1.45-1.45"></path></svg>',
           kidSafe: true,
         },
         {
           key: "Триллер",
           label: "Триллеры",
           bg: "linear-gradient(135deg, #0f766e 0%, #042f2e 100%)",
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12s3.25-6.5 9.5-6.5S21.5 12 21.5 12s-3.25 6.5-9.5 6.5S2.5 12 2.5 12Z"></path><circle cx="12" cy="12" r="3"></circle></svg>',
         },
         {
           key: "Драма",
           label: "Драмы",
           bg: "linear-gradient(135deg, #9d174d 0%, #3b0764 100%)",
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"></path></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M19.25 13.75c1.5-1.45 2.75-3.1 2.75-5.25a5.25 5.25 0 0 0-9.15-3.55L12 5.9l-.85-.95A5.25 5.25 0 0 0 2 8.5c0 2.15 1.25 3.8 2.75 5.25L12 20.5l7.25-6.75Z"></path></svg>',
         },
         {
           key: "Ужасы",
           label: "Ужасы",
           bg: "linear-gradient(135deg, #374151 0%, #09090b 100%)",
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 10h.01"></path><path d="M15 10h.01"></path><path d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"></path></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M20.25 14.35A8.25 8.25 0 0 1 9.65 3.75a8.5 8.5 0 1 0 10.6 10.6Z"></path><path d="M16.5 4.25v2.5M15.25 5.5h2.5"></path></svg>',
         },
         {
           key: "Мультфильм",
           label: "Мультфильмы",
           bg: "linear-gradient(135deg, #059669 0%, #064e3b 100%)",
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.25l2.55 5.2 5.75.85-4.15 4.05.98 5.7L12 16.35l-5.13 2.7.98-5.7-4.15-4.05 5.75-.85L12 3.25Z"></path></svg>',
           kidSafe: true,
         },
         {
           key: "Аниме",
           label: "Аниме",
           bg: "linear-gradient(135deg, #7c3aed 0%, #2e1065 100%)",
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.25l1.65 5.1 5.1 1.65-5.1 1.65-1.65 5.1-1.65-5.1-5.1-1.65 5.1-1.65L12 3.25Z"></path><path d="M18.5 16.5l.65 1.85 1.85.65-1.85.65-.65 1.85-.65-1.85-1.85-.65 1.85-.65.65-1.85Z"></path></svg>',
           kidSafe: true,
         },
         {
           key: "Семейный",
           label: "Семейное",
           bg: "linear-gradient(135deg, #0284c7 0%, #0c4a6e 100%)",
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 10.5L12 3.5l8.5 7v8.75a1.75 1.75 0 0 1-1.75 1.75H5.25a1.75 1.75 0 0 1-1.75-1.75V10.5Z"></path></svg>',
           kidSafe: true,
         },
         {
           key: "Приключения",
           label: "Приключения",
           bg: "linear-gradient(135deg, #c2410c 0%, #431407 100%)",
-          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon></svg>',
+          icon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.25"></circle><path d="M15.75 8.25l-2.1 5.4-5.4 2.1 2.1-5.4 5.4-2.1Z"></path></svg>',
           kidSafe: true,
         },
       ];
@@ -9372,7 +9359,7 @@
               chip.type = "button";
               chip.className = "search-recent-chip";
               chip.innerHTML =
-                '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15.5 14"></polyline></svg>';
+                '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.25V12l3.25 2"></path></svg>';
               const span = document.createElement("span");
               span.textContent = term;
               chip.appendChild(span);
@@ -9847,8 +9834,13 @@
         return true;
       }
 
+      function syncFeaturedBookmarkUi() {
+        if (!featuredLgTargets || !featuredLgTargets.item || typeof featuredLgTargets.syncBmIcon !== "function") return;
+        if (!featuredLgTargets.bmBtn || !featuredLgTargets.bmBtn.isConnected) return;
+        featuredLgTargets.syncBmIcon(Boolean(state.favorites[featuredLgTargets.item.bot_id]));
+      }
+
       function getCatalogRenderSig() {
-        const favSig = Object.keys(state.favorites).filter(function (k) { return Boolean(state.favorites[k]); }).sort().join(",");
         const progSig = Object.keys(state.progressMap).map(function (k) {
           const p = state.progressMap[k];
           return k + ":" + ((p && p.updatedAt) || 0);
@@ -9865,7 +9857,6 @@
           state.sortBy || "recent",
           state.visibleCount,
           state.activeProfileId || "adult",
-          favSig,
           progSig,
         ].join("::");
       }
@@ -9883,12 +9874,14 @@
 
         const sig = getCatalogRenderSig();
         if (!force && viewRenderCache.catalog === sig && (featuredSlot.children.length > 0 || grid.children.length > 0 || stateSlot.children.length > 0)) {
+          syncFeaturedBookmarkUi();
           if (state.tab === "catalog" && !state.selectedItem) {
             resumeFeaturedLiquidGlass(deferGlassMs);
           }
           return;
         }
         viewRenderCache.catalog = sig;
+        lastCatalogProfileId = state.activeProfileId || "adult";
         featuredLgTargets = null;
 
         grid.innerHTML = "";
@@ -10073,7 +10066,7 @@
             const playBtn = document.createElement("button");
             playBtn.type = "button";
             playBtn.className = "featured-cta";
-            playBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+            playBtn.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 5.3c0-1.02 1.12-1.65 2-1.12l10.1 6.2c.83.51.83 1.73 0 2.24l-10.1 6.2c-.88.53-2-.1-2-1.12V5.3Z"></path></svg>';
             const playSpan = document.createElement("span");
             playSpan.textContent = "Смотреть";
             playBtn.appendChild(playSpan);
@@ -10108,8 +10101,8 @@
               bmBtn.setAttribute("aria-pressed", saved ? "true" : "false");
               bmBtn.setAttribute("aria-label", saved ? "Удалить из избранного" : "Добавить в избранное");
               bmIconSlot.innerHTML = saved
-                ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path></svg>'
-                : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path></svg>';
+                ? '<svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 2.5C6.62 2.5 5.5 3.62 5.5 5v15.3c0 .62.69 1 1.22.65L12 17.5l5.28 3.45c.53.35 1.22-.03 1.22-.65V5c0-1.38-1.12-2.5-2.5-2.5H8Z"></path></svg>'
+                : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4.75C6.5 3.78 7.28 3 8.25 3h7.5C16.72 3 17.5 3.78 17.5 4.75V20.1c0 .58-.65.92-1.13.6L12 17.75 7.63 20.7c-.48.32-1.13-.02-1.13-.6V4.75Z"></path></svg>';
             }
             syncBmIcon(isBmSaved);
             bmBtn.addEventListener("click", function (e) {
@@ -10161,7 +10154,7 @@
             infoWrap.appendChild(info);
             fCard.appendChild(infoWrap);
 
-            featuredLgTargets = { fCard: fCard, moreBtn: moreBtn, bmBtn: bmBtn };
+            featuredLgTargets = { fCard: fCard, moreBtn: moreBtn, bmBtn: bmBtn, item: slideItem, syncBmIcon: syncBmIcon };
             if (state.tab === "catalog" && !state.selectedItem) {
               resumeFeaturedLiquidGlass();
             }
@@ -10234,7 +10227,7 @@
             const moreBtn = document.createElement("button");
             moreBtn.type = "button";
             moreBtn.className = "shelf-more-btn";
-            moreBtn.innerHTML = 'Все <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+            moreBtn.innerHTML = 'Все <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round"><path d="M9.25 5.75L15.5 12l-6.25 6.25"></path></svg>';
             moreBtn.addEventListener("click", function () {
               haptic("light");
               if (shelf.targetTab) {
@@ -10933,8 +10926,8 @@
             const svBack = document.getElementById("searchView");
             if (svBack) svBack.classList.remove("active");
             setCatalogViewHidden(false);
+            renderCatalog(false, 0);
           }
-          renderCatalog();
         };
         if (!instant && dvClose && dvClose.classList.contains("active")) {
           dvClose.classList.add("is-closing");
@@ -11276,8 +11269,8 @@
         favBtn.setAttribute("aria-label", isFav ? "Удалить из избранного" : "Добавить в избранное");
         favBtn.setAttribute("title", isFav ? "В избранном" : "В избранное");
         favBtn.innerHTML = isFav
-          ? '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>'
-          : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+          ? '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.75 12.75l4.75 4.75L19.25 6.75"></path></svg>'
+          : '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.75v14.5M4.75 12h14.5"></path></svg>';
 
         if (typeof syncDetailLiquidGlass === "function") {
           syncDetailLiquidGlass();
@@ -11967,7 +11960,7 @@
             primary: true,
             title: "Отправить в Telegram (Mini App)",
             sub: "Откроется прямо внутри Telegram",
-            icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m22 2-7 20-4-9-9-4Z"></path><path d="M22 2 11 13"></path></svg>',
+            icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 3.5L3.25 10.75l6.4 2.4 2.4 6.4L20.5 3.5Z"></path><path d="M9.65 13.15L20.5 3.5"></path></svg>',
             onClick: function () {
               const tgShare = "https://t.me/share/url?url=" + encodeURIComponent(urls.miniAppFilmUrl) + "&text=" + encodeURIComponent(shareText);
               closeShareSheet();
@@ -11979,7 +11972,7 @@
           primary: !urls.miniAppFilmUrl,
           title: "Поделиться ссылкой на сайт Kino+",
           sub: urls.siteFilmUrl,
-          icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"></circle><circle cx="6" cy="12" r="3"></circle><circle cx="18" cy="19" r="3"></circle><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"></line><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"></line></svg>',
+          icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v11.5"></path><path d="M8.25 6.75L12 3l3.75 3.75"></path><path d="M8.5 9.5H6.75A2.25 2.25 0 0 0 4.5 11.75v6.75A2.25 2.25 0 0 0 6.75 20.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75A2.25 2.25 0 0 0 17.25 9.5H15.5"></path></svg>',
           onClick: function () {
             closeShareSheet();
             if (!isTelegramEnv && navigator.share) {
@@ -11994,7 +11987,7 @@
           primary: false,
           title: "Скопировать ссылку на сайт",
           sub: urls.siteFilmUrl,
-          icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></svg>',
+          icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8" width="11.5" height="13" rx="2.5"></rect><path d="M15.5 8V5.5A2.5 2.5 0 0 0 13 3H6.5A2.5 2.5 0 0 0 4 5.5v9A2.5 2.5 0 0 0 6.5 17H8.5"></path></svg>',
           onClick: function () {
             closeShareSheet();
             copyText(urls.siteFilmUrl, "Ссылка на сайт");
@@ -12005,7 +11998,7 @@
             primary: false,
             title: "Скопировать ссылку Mini App",
             sub: urls.miniAppFilmUrl,
-            icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path></svg>',
+            icon: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M9.75 14.25l4.5-4.5"></path><path d="M8.75 10.25l-2.5 2.5a3.54 3.54 0 0 0 5 5l2.5-2.5"></path><path d="M15.25 13.75l2.5-2.5a3.54 3.54 0 0 0-5-5l-2.5 2.5"></path></svg>',
             onClick: function () {
               closeShareSheet();
               copyText(urls.miniAppFilmUrl, "Ссылка Mini App");
@@ -12557,10 +12550,8 @@
 
         if (prevTab !== nextTab && window.scrollY > 0) {
           window.scrollTo(0, 0);
-        }
-
-        if (nextTab !== "catalog") {
-          cleanupFeaturedLiquidGlass();
+          const topBarReset = document.querySelector(".top-bar");
+          if (topBarReset) topBarReset.classList.remove("is-scrolled");
         }
 
         if (nextTab === "search") {
@@ -12604,8 +12595,24 @@
         if (profileViewEl) profileViewEl.classList.remove("active");
         if (libraryViewEl) libraryViewEl.classList.remove("active");
         setCatalogViewHidden(false);
-        const returningToCatalog = prevTab !== nextTab || wasDetailOpen;
-        renderCatalog(false, returningToCatalog ? 220 : 0);
+        const curProfileId = state.activeProfileId || "adult";
+        const fSlotCheck = catalogViewEl ? catalogViewEl.querySelector("#featuredSlot") : null;
+        const cGridCheck = catalogViewEl ? catalogViewEl.querySelector("#catalogGrid") : null;
+        const catalogHasDom = Boolean(
+          (fSlotCheck && fSlotCheck.children.length) ||
+          (cGridCheck && cGridCheck.children.length)
+        );
+        const sameProfile = lastCatalogProfileId === curProfileId;
+        if (prevTab !== nextTab && catalogHasDom && sameProfile && viewRenderCache.catalog !== getCatalogRenderSig()) {
+          syncFeaturedBookmarkUi();
+          requestAnimationFrame(function () {
+            if (state.tab === "catalog" && !state.selectedItem) {
+              renderCatalog(false, 0);
+            }
+          });
+        } else {
+          renderCatalog(false, 0);
+        }
       }
 
       if (bottomSearchBtn) {
@@ -13269,14 +13276,14 @@
       function createSvgIcon(pathsHtml, viewBox) {
         const span = document.createElement("span");
         span.className = "settings-row-icon";
-        span.innerHTML = '<svg viewBox="' + (viewBox || "0 0 24 24") + '" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + pathsHtml + "</svg>";
+        span.innerHTML = '<svg viewBox="' + (viewBox || "0 0 24 24") + '" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + pathsHtml + "</svg>";
         return span;
       }
 
       function createChevronSvg() {
         const span = document.createElement("span");
         span.className = "settings-row-chevron";
-        span.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>';
+        span.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 6L15.5 12l-6 6"></path></svg>';
         return span;
       }
 
@@ -15127,7 +15134,7 @@
           if (isKidModeActive() && state.user.has_pin) {
             const lockEl = document.createElement("span");
             lockEl.className = "netflix-avatar-lock";
-            lockEl.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>';
+            lockEl.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5.25" y="10.75" width="13.5" height="9.75" rx="2.75"></rect><path d="M8.5 10.75V7.5a3.5 3.5 0 0 1 7 0v3.25"></path></svg>';
             adultBox.appendChild(lockEl);
           }
 
@@ -15241,7 +15248,7 @@
 
             const addBox = document.createElement("div");
             addBox.className = "netflix-avatar-box is-add";
-            addBox.innerHTML = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>';
+            addBox.innerHTML = '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.75v14.5M4.75 12h14.5"></path></svg>';
 
             const addLbl = document.createElement("div");
             addLbl.className = "netflix-profile-label";
@@ -15275,7 +15282,7 @@
 
           const guestBox = document.createElement("div");
           guestBox.className = "netflix-avatar-box is-guest";
-          guestBox.innerHTML = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>';
+          guestBox.innerHTML = '<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8.15" r="3.65"></circle><path d="M4.75 19.25C4.75 15.9 7.85 14.25 12 14.25c4.15 0 7.25 1.65 7.25 5 0 .97-.8 1.5-1.9 1.5H6.65c-1.1 0-1.9-.53-1.9-1.5Z"></path></svg>';
 
           const guestLbl = document.createElement("div");
           guestLbl.className = "netflix-profile-label";
@@ -15331,7 +15338,7 @@
 
           const loginBox = document.createElement("div");
           loginBox.className = "netflix-avatar-box is-login";
-          loginBox.innerHTML = '<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path><polyline points="10 17 15 12 10 7"></polyline><line x1="15" y1="12" x2="3" y2="12"></line></svg>';
+          loginBox.innerHTML = '<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 7.5V5.75A2.25 2.25 0 0 1 12.75 3.5h5.5A2.25 2.25 0 0 1 20.5 5.75v12.5a2.25 2.25 0 0 1-2.25 2.25h-5.5a2.25 2.25 0 0 1-2.25-2.25V16.5"></path><path d="M3.75 12H14"></path><path d="M10.5 8.5L14 12l-3.5 3.5"></path></svg>';
 
           const loginLbl = document.createElement("div");
           loginLbl.className = "netflix-profile-label";
@@ -15408,7 +15415,7 @@
           const guestAv = document.createElement("div");
           guestAv.className = "family-avatar";
           guestAv.style.background = "#262b36";
-          guestAv.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>';
+          guestAv.innerHTML = '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.15" r="3.65"></circle><path d="M4.75 19.25C4.75 15.9 7.85 14.25 12 14.25c4.15 0 7.25 1.65 7.25 5 0 .97-.8 1.5-1.9 1.5H6.65c-1.1 0-1.9-.53-1.9-1.5Z"></path></svg>';
           const guestName = document.createElement("div");
           guestName.className = "family-name";
           guestName.textContent = "Гость";
@@ -16045,7 +16052,7 @@
             dismiss.type = "button";
             dismiss.className = "lib-continue-dismiss";
             dismiss.setAttribute("aria-label", "Убрать из истории");
-            dismiss.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+            dismiss.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M6.25 6.25l11.5 11.5M17.75 6.25L6.25 17.75"></path></svg>';
             dismiss.addEventListener("click", function (ev) {
               ev.stopPropagation();
               haptic("light");
@@ -16073,7 +16080,7 @@
 
             const playCircle = document.createElement("div");
             playCircle.className = "lib-continue-play";
-            playCircle.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+            playCircle.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 5.3c0-1.02 1.12-1.65 2-1.12l10.1 6.2c.83.51.83 1.73 0 2.24l-10.1 6.2c-.88.53-2-.1-2-1.12V5.3Z"></path></svg>';
             bottom.appendChild(playCircle);
             card.appendChild(bottom);
 
@@ -16148,8 +16155,8 @@
           const eIcon = document.createElement("div");
           eIcon.className = "lib-empty-icon";
           eIcon.innerHTML = activeFilter === "history"
-            ? '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"></circle><polyline points="12 7.5 12 12 15.2 13.8"></polyline></svg>'
-            : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path></svg>';
+            ? '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.25V12l3.25 2"></path></svg>'
+            : '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 4.75C6.5 3.78 7.28 3 8.25 3h7.5C16.72 3 17.5 3.78 17.5 4.75V20.1c0 .58-.65.92-1.13.6L12 17.75 7.63 20.7c-.48.32-1.13-.02-1.13-.6V4.75Z"></path></svg>';
           const eTitle = document.createElement("h3");
           eTitle.className = "lib-empty-title";
           const eSub = document.createElement("p");
@@ -16251,8 +16258,8 @@
           favAction.className = "lib-icon-btn" + (isFav ? " is-fav" : "");
           favAction.setAttribute("aria-label", isFav ? "Убрать из избранного" : "В избранное");
           favAction.innerHTML = isFav
-            ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 2.5C6.62 2.5 5.5 3.62 5.5 5V20.3C5.5 20.92 6.19 21.3 6.72 20.95L12 17.5L17.28 20.95C17.81 21.3 18.5 20.92 18.5 20.3V5C18.5 3.62 17.38 2.5 16 2.5H8Z"></path></svg>'
-            : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path></svg>';
+            ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 2.5C6.62 2.5 5.5 3.62 5.5 5v15.3c0 .62.69 1 1.22.65L12 17.5l5.28 3.45c.53.35 1.22-.03 1.22-.65V5c0-1.38-1.12-2.5-2.5-2.5H8Z"></path></svg>'
+            : '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4.75C6.5 3.78 7.28 3 8.25 3h7.5C16.72 3 17.5 3.78 17.5 4.75V20.1c0 .58-.65.92-1.13.6L12 17.75 7.63 20.7c-.48.32-1.13-.02-1.13-.6V4.75Z"></path></svg>';
           favAction.addEventListener("click", function (ev) {
             ev.stopPropagation();
             haptic("medium");
@@ -16273,7 +16280,7 @@
           playAction.type = "button";
           playAction.className = "lib-icon-btn is-play";
           playAction.setAttribute("aria-label", "Смотреть");
-          playAction.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>';
+          playAction.innerHTML = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7.5 5.3c0-1.02 1.12-1.65 2-1.12l10.1 6.2c.83.51.83 1.73 0 2.24l-10.1 6.2c-.88.53-2-.1-2-1.12V5.3Z"></path></svg>';
           playAction.addEventListener("click", function (ev) {
             ev.stopPropagation();
             openDetail(item, { autoplay: true });
@@ -16368,7 +16375,7 @@
           const emailBtn = document.createElement("button");
           emailBtn.type = "button";
           emailBtn.className = "auth-primary-btn";
-          emailBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"></rect><polyline points="3.5 6.5 12 13 20.5 6.5"></polyline></svg>';
+          emailBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M3.75 7.25l6.85 5.15a2.3 2.3 0 0 0 2.8 0l6.85-5.15"></path></svg>';
           const emailSpan = document.createElement("span");
           emailSpan.textContent = "Продолжить с Email";
           emailBtn.appendChild(emailSpan);
@@ -16381,7 +16388,7 @@
           const tgBtn = document.createElement("button");
           tgBtn.type = "button";
           tgBtn.className = "auth-secondary-btn tg-btn";
-          tgBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 5L2.5 12.2L9.5 14.8L17.5 8.5L11.8 15.8L16.8 19.5L21 5Z"></path></svg>';
+          tgBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 3.5L3.25 10.75l6.4 2.4 2.4 6.4L20.5 3.5Z"></path><path d="M9.65 13.15L20.5 3.5"></path></svg>';
           const tgSpan = document.createElement("span");
           tgSpan.textContent = "Войти через Telegram";
           tgBtn.appendChild(tgSpan);
@@ -16394,7 +16401,7 @@
           const qrBtn = document.createElement("button");
           qrBtn.type = "button";
           qrBtn.className = "auth-secondary-btn";
-          qrBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="3" height="3"></rect><line x1="21" y1="14" x2="21" y2="21"></line><line x1="14" y1="21" x2="21" y2="21"></line></svg>';
+          qrBtn.innerHTML = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.75"></rect><rect x="13.5" y="3.5" width="7" height="7" rx="1.75"></rect><rect x="3.5" y="13.5" width="7" height="7" rx="1.75"></rect><rect x="14" y="14" width="2.5" height="2.5" rx="0.6"></rect><path d="M20.25 14v4.5a1.75 1.75 0 0 1-1.75 1.75H14"></path></svg>';
           const qrSpan = document.createElement("span");
           qrSpan.textContent = "Вход по QR для TV";
           qrBtn.appendChild(qrSpan);
@@ -16426,7 +16433,7 @@
           const gAdultAv = document.createElement("div");
           gAdultAv.className = "family-avatar";
           gAdultAv.style.background = "#262b36";
-          gAdultAv.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path><circle cx="12" cy="7" r="4"></circle></svg>';
+          gAdultAv.innerHTML = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.15" r="3.65"></circle><path d="M4.75 19.25C4.75 15.9 7.85 14.25 12 14.25c4.15 0 7.25 1.65 7.25 5 0 .97-.8 1.5-1.9 1.5H6.65c-1.1 0-1.9-.53-1.9-1.5Z"></path></svg>';
           const gAdultNm = document.createElement("div");
           gAdultNm.className = "family-name";
           gAdultNm.textContent = "Гость";
@@ -16488,7 +16495,7 @@
           const guestAppRows = [];
           if (!isTelegramEnv) {
             guestAppRows.push(makeSettingsRow({
-              iconPaths: '<path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.5 6.5 0 0 0 9.8 9.8Z"></path>',
+              iconPaths: '<path d="M20.25 14.35A8.25 8.25 0 0 1 9.65 3.75a8.5 8.5 0 1 0 10.6 10.6Z"></path>',
               label: "Тема оформления",
               value: themeLabel,
               onClick: function () {
@@ -16502,7 +16509,7 @@
           }
           if (window.__kinoPwaCanShowInstall && window.__kinoPwaCanShowInstall()) {
             guestAppRows.push(makeSettingsRow({
-              iconPaths: '<path d="M12 3v12"></path><polyline points="7 10 12 15 17 10"></polyline><path d="M5 20h14"></path>',
+              iconPaths: '<path d="M12 3v11.5"></path><path d="M8.25 10.75L12 14.5l3.75-3.75"></path><path d="M8.5 9.5H6.75A2.25 2.25 0 0 0 4.5 11.75v6.75A2.25 2.25 0 0 0 6.75 20.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75A2.25 2.25 0 0 0 17.25 9.5H15.5"></path>',
               label: "Установить приложение",
               value: "На экран",
               valueLinked: true,
@@ -16512,7 +16519,7 @@
             }));
           }
           guestAppRows.push(makeSettingsRow({
-            iconPaths: '<rect x="3" y="4" width="18" height="16" rx="2.5"></rect><line x1="7" y1="9" x2="17" y2="9"></line><line x1="7" y1="14" x2="13" y2="14"></line>',
+            iconPaths: '<rect x="4" y="9" width="16" height="11.5" rx="2.5"></rect><path d="M6.25 6h11.5"></path><path d="M8.25 3.25h7.5"></path>',
             label: "Каталог",
             value: catalogCountLabel,
             chevron: false,
@@ -16640,7 +16647,7 @@
           editBtn.type = "button";
           editBtn.className = "family-edit-btn";
           editBtn.setAttribute("aria-label", "Настроить профиль");
-          editBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>';
+          editBtn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.4 3.85a2.12 2.12 0 0 1 3 3L8.25 18l-4 .95.95-4L16.4 3.85Z"></path></svg>';
           editBtn.addEventListener("click", function (ev) {
             ev.stopPropagation();
             haptic("light");
@@ -16692,16 +16699,16 @@
         container.appendChild(famGrid);
 
         const ICONS = {
-          mail: '<rect x="3" y="5" width="18" height="14" rx="2.5"></rect><polyline points="3.5 6.5 12 13 20.5 6.5"></polyline>',
-          tg: '<path d="M21 5L2.5 12.2L9.5 14.8L17.5 8.5L11.8 15.8L16.8 19.5L21 5Z"></path>',
-          user: '<circle cx="12" cy="8" r="4"></circle><path d="M4.5 20c1.6-3.8 13.4-3.8 15 0"></path>',
-          lock: '<rect x="5" y="11" width="14" height="10" rx="2.5"></rect><path d="M8 11V7a4 4 0 0 1 8 0v4"></path>',
-          bookmark: '<path d="M6.2 4.8C6.2 3.806 7.006 3 8 3H16C16.994 3 17.8 3.806 17.8 4.8V20.2L12 16.4L6.2 20.2V4.8Z"></path>',
-          history: '<circle cx="12" cy="12" r="8.5"></circle><polyline points="12 7.5 12 12 15.2 13.8"></polyline>',
-          palette: '<path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.5 6.5 0 0 0 9.8 9.8Z"></path>',
-          sync: '<path d="M21 12a9 9 0 0 0-15.5-6.3L3 8"></path><polyline points="3 3 3 8 8 8"></polyline><path d="M3 12a9 9 0 0 0 15.5 6.3L21 16"></path><polyline points="21 21 21 16 16 16"></polyline>',
-          logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line>',
-          trash: '<polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>',
+          mail: '<rect x="3" y="5" width="18" height="14" rx="3"></rect><path d="M3.75 7.25l6.85 5.15a2.3 2.3 0 0 0 2.8 0l6.85-5.15"></path>',
+          tg: '<path d="M20.5 3.5L3.25 10.75l6.4 2.4 2.4 6.4L20.5 3.5Z"></path><path d="M9.65 13.15L20.5 3.5"></path>',
+          user: '<circle cx="12" cy="12" r="9.25"></circle><circle cx="12" cy="9.35" r="2.75"></circle><path d="M6.35 18.85c1.35-2.1 3.35-3.1 5.65-3.1s4.3 1 5.65 3.1"></path>',
+          lock: '<rect x="5.25" y="10.75" width="13.5" height="9.75" rx="2.75"></rect><path d="M8.5 10.75V7.5a3.5 3.5 0 0 1 7 0v3.25"></path>',
+          bookmark: '<path d="M6.5 4.75C6.5 3.78 7.28 3 8.25 3h7.5C16.72 3 17.5 3.78 17.5 4.75V20.1c0 .58-.65.92-1.13.6L12 17.75 7.63 20.7c-.48.32-1.13-.02-1.13-.6V4.75Z"></path>',
+          history: '<circle cx="12" cy="12" r="9"></circle><path d="M12 7.25V12l3.25 2"></path>',
+          palette: '<path d="M20.25 14.35A8.25 8.25 0 0 1 9.65 3.75a8.5 8.5 0 1 0 10.6 10.6Z"></path>',
+          sync: '<path d="M20 11a8 8 0 0 0-14.3-4.9L4.25 7.75"></path><path d="M4.25 3.75v4h4"></path><path d="M4 13a8 8 0 0 0 14.3 4.9l1.45-1.65"></path><path d="M19.75 20.25v-4h-4"></path>',
+          logout: '<path d="M14.5 7.5V5.75A2.25 2.25 0 0 0 12.25 3.5h-6A2.25 2.25 0 0 0 4 5.75v12.5A2.25 2.25 0 0 0 6.25 20.5h6a2.25 2.25 0 0 0 2.25-2.25V16.5"></path><path d="M10 12h10.25"></path><path d="M16.75 8.5L20.5 12l-3.75 3.5"></path>',
+          trash: '<path d="M4 6.5h16"></path><path d="M9.25 6.5V4.75A1.75 1.75 0 0 1 11 3h2a1.75 1.75 0 0 1 1.75 1.75V6.5"></path><path d="M6.25 6.5l1 12.25A2.25 2.25 0 0 0 9.5 20.75h5a2.25 2.25 0 0 0 2.25-2L17.75 6.5"></path><path d="M10 10.5v6"></path><path d="M14 10.5v6"></path>',
         };
 
         container.appendChild(makeSettingsSection("Профиль", [
@@ -16799,7 +16806,7 @@
         }
         if (window.__kinoPwaCanShowInstall && window.__kinoPwaCanShowInstall()) {
           appRows.push(makeSettingsRow({
-            iconPaths: '<path d="M12 3v12"></path><polyline points="7 10 12 15 17 10"></polyline><path d="M5 20h14"></path>',
+            iconPaths: '<path d="M12 3v11.5"></path><path d="M8.25 10.75L12 14.5l3.75-3.75"></path><path d="M8.5 9.5H6.75A2.25 2.25 0 0 0 4.5 11.75v6.75A2.25 2.25 0 0 0 6.75 20.75h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75A2.25 2.25 0 0 0 17.25 9.5H15.5"></path>',
             label: "Установить приложение",
             value: "На экран",
             valueLinked: true,
@@ -16809,7 +16816,7 @@
           }));
         }
         appRows.push(makeSettingsRow({
-          iconPaths: '<rect x="3" y="4" width="18" height="16" rx="2.5"></rect><line x1="7" y1="9" x2="17" y2="9"></line><line x1="7" y1="14" x2="13" y2="14"></line>',
+          iconPaths: '<rect x="4" y="9" width="16" height="11.5" rx="2.5"></rect><path d="M6.25 6h11.5"></path><path d="M8.25 3.25h7.5"></path>',
           label: "Каталог",
           value: catalogCountLabel,
           chevron: false,
@@ -16835,7 +16842,7 @@
 
         container.appendChild(makeSettingsSection("Помощь", [
           makeSettingsRow({
-            iconPaths: '<circle cx="12" cy="12" r="9.5"></circle><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line>',
+            iconPaths: '<circle cx="12" cy="12" r="9.25"></circle><path d="M9.35 9.15a2.75 2.75 0 0 1 5.3.9c0 1.75-2.65 2.35-2.65 3.85"></path><circle cx="12" cy="16.9" r="0.7" fill="currentColor" stroke="none"></circle>',
             label: "Поддержка",
             value: state.supportUsername ? "@" + state.supportUsername : "Написать",
             onClick: openSupportSheet,
