@@ -843,6 +843,133 @@ def _is_back_button(text: str) -> bool:
     return low in ("назад", "back", "вернуться")
 
 
+def _is_episode_voices_button(text: str) -> bool:
+    low = (text or "").lower()
+    return "озвучки серии" in low
+
+
+def _is_checked_toggle_button(text: str) -> bool:
+    stripped = (text or "").strip()
+    return stripped.startswith(("✅", "✔️", "☑", "✔"))
+
+
+def _clean_voice_button_label(text: str) -> str:
+    return re.sub(r"^[✔️✔✅🔳🔲☑️☐\s]+", "", (text or "").strip()).strip()
+
+
+def _extract_active_voice_hint(msg: Any) -> str:
+    raw = (getattr(msg, "raw_text", None) or "").strip()
+    if not raw:
+        return ""
+    first_line = raw.splitlines()[0].strip()
+    m = re.search(r"\(([^()]{2,60})\)\s*$", first_line)
+    if not m:
+        return ""
+    inside = m.group(1).strip()
+    if re.fullmatch(r"(?:19|20)\d{2}", inside):
+        return ""
+    inside = re.sub(r"\[[^\]]+\]", "", inside).strip()
+    return inside.lower()
+
+
+def _is_missing_voice_message(msg: Any) -> bool:
+    if not msg or _has_video_media(msg):
+        return False
+    low = (getattr(msg, "raw_text", None) or "").lower()
+    if any(
+        phrase in low
+        for phrase in (
+            "выбранная озвучка",
+            "еще не загружена",
+            "ещё не загружена",
+            "выбери другую",
+            "выберите другую",
+            "озвучка не найдена",
+            "нет озвуч",
+        )
+    ):
+        return True
+    return (
+        _find_button(msg, _is_all_voices_button) is not None
+        or _find_button(msg, _is_episode_voices_button) is not None
+    )
+
+
+def _is_non_voice_control_button(text: str) -> bool:
+    clean = _clean_voice_button_label(text)
+    low = re.sub(r"[^\w\sа-яё]+", " ", clean.lower()).strip()
+    if not low:
+        return True
+    if _is_back_button(text) or _is_all_voices_button(text) or _is_episode_voices_button(text):
+        return True
+    if _is_voice_menu_button(text) or _is_forward_button(text) or _is_season_menu_button(text):
+        return True
+    if _is_first_episode_button(clean) or clean.isdigit():
+        return True
+    if re.match(r"^\d+\s*сери", low):
+        return True
+    if any(
+        bad in low
+        for bad in (
+            "смотреть",
+            "оценить",
+            "качество",
+            "подпис",
+            "vip",
+            "оплат",
+            "купить",
+            "помощ",
+            "поиск",
+            "меню",
+            "закрыть",
+            "открыть",
+            "сообщить",
+        )
+    ):
+        return True
+    return False
+
+
+def _list_alt_voice_buttons(
+    msg: Any,
+    *,
+    allow_english: bool = False,
+    failed_hint: str = "",
+) -> list[tuple[int, int, int, str, str]]:
+    """Return sorted (priority, row, col, raw_text, clean_name) candidates for switching voiceover."""
+    buttons = getattr(msg, "buttons", None)
+    if not buttons:
+        return []
+    out: list[tuple[int, int, int, str, str]] = []
+    for r_idx, row in enumerate(buttons):
+        for c_idx, btn in enumerate(row):
+            text = (getattr(btn, "text", "") or "").strip()
+            if not text or _is_non_voice_control_button(text):
+                continue
+            low = text.lower()
+            if any(bad in low for bad in ("[ua]", "украин", "субтитр")) or re.search(r"\bsubs?\b", low):
+                continue
+            if not allow_english and _is_english_voice_button(text):
+                continue
+            clean_name = _clean_voice_button_label(text)
+            clean_low = re.sub(r"\[[^\]]+\]", "", clean_name).strip().lower()
+            if not clean_low:
+                continue
+            matches_failed = bool(
+                failed_hint and (failed_hint in clean_low or clean_low in failed_hint)
+            )
+            is_checked = _is_checked_toggle_button(text)
+            if matches_failed:
+                prio = 2
+            elif is_checked:
+                prio = 1
+            else:
+                prio = 0
+            out.append((prio, r_idx, c_idx, text, clean_low))
+    out.sort(key=lambda item: (item[0], item[1], item[2]))
+    return out
+
+
 def _parse_se_from_text(text: str, *, allow_nxnn: bool = False) -> tuple[int | None, int | None]:
     if not text:
         return None, None
@@ -2399,6 +2526,19 @@ class GrabberManager:
                     return clicked_msg, source_entity
                 if _is_bot_check_message(clicked_msg):
                     raise BotCheckRequiredError(message=clicked_msg, chat_peer=source_entity)
+                if _is_missing_voice_message(clicked_msg):
+                    recovered = await self._recover_missing_voice_episode(
+                        clicked_msg, source_entity
+                    )
+                    if recovered is not None:
+                        return recovered, source_entity
+
+            if _is_missing_voice_message(latest_incoming):
+                recovered = await self._recover_missing_voice_episode(
+                    latest_incoming, source_entity
+                )
+                if recovered is not None:
+                    return recovered, source_entity
 
             if _is_bot_check_message(latest_incoming):
                 raise BotCheckRequiredError(message=latest_incoming, chat_peer=source_entity)
@@ -2498,6 +2638,19 @@ class GrabberManager:
                     return clicked_msg, source_entity
                 if _is_bot_check_message(clicked_msg):
                     raise BotCheckRequiredError(message=clicked_msg, chat_peer=source_entity)
+                if _is_missing_voice_message(clicked_msg):
+                    recovered = await self._recover_missing_voice_episode(
+                        clicked_msg, source_entity
+                    )
+                    if recovered is not None:
+                        return recovered, source_entity
+
+            if _is_missing_voice_message(candidate):
+                recovered = await self._recover_missing_voice_episode(
+                    candidate, source_entity
+                )
+                if recovered is not None:
+                    return recovered, source_entity
 
         reply_hint = ""
         for candidate in (latest_incoming, sent_msg):
@@ -2564,6 +2717,105 @@ class GrabberManager:
             lambda mid=msg.id: self.user_client.get_messages(chat_peer, ids=mid)
         )
         return fresh or msg
+
+    async def _recover_missing_voice_episode(
+        self,
+        msg: Any,
+        chat_peer: Any,
+        *,
+        seen_doc_ids: set[int] | None = None,
+        allow_english: bool = False,
+    ) -> Any:
+        """
+        When SOURCE_BOT returns a warning like 'Выбранная озвучка в этой серии еще не загружена, выбери другую'
+        (or a voice selection screen without video), switch to an available loaded voiceover for this episode.
+        """
+        if not msg or _has_video_media(msg):
+            return None
+        if not _is_missing_voice_message(msg) and _find_button(msg, _is_voice_menu_button) is None:
+            return None
+
+        cur = msg
+        failed_hint = _extract_active_voice_hint(cur)
+
+        has_voice_tabs = (
+            _find_button(cur, _is_episode_voices_button) is not None
+            or _find_button(cur, _is_all_voices_button) is not None
+        )
+        if not has_voice_tabs:
+            vmenu_btn = _find_button(cur, _is_voice_menu_button)
+            if vmenu_btn:
+                vr, vc, _ = vmenu_btn
+                cur = await self._click_and_wait_update(cur, vr, vc, chat_peer=chat_peer)
+                if _has_video_media(cur):
+                    did = _get_doc_id(cur)
+                    if seen_doc_ids is None or did is None or did not in seen_doc_ids:
+                        return cur
+
+        ep_voices_btn = _find_button(cur, _is_episode_voices_button)
+        if ep_voices_btn and not _is_checked_toggle_button(ep_voices_btn[2]):
+            er, ec, _ = ep_voices_btn
+            filtered_msg = await self._click_and_wait_update(cur, er, ec, chat_peer=chat_peer)
+            if _has_video_media(filtered_msg):
+                did = _get_doc_id(filtered_msg)
+                if seen_doc_ids is None or did is None or did not in seen_doc_ids:
+                    return filtered_msg
+            if _list_alt_voice_buttons(filtered_msg, allow_english=allow_english, failed_hint=failed_hint):
+                cur = filtered_msg
+            else:
+                all_btn = _find_button(filtered_msg, _is_all_voices_button)
+                if all_btn and not _is_checked_toggle_button(all_btn[2]):
+                    ar, ac, _ = all_btn
+                    cur = await self._click_and_wait_update(filtered_msg, ar, ac, chat_peer=chat_peer)
+
+        tried_clean: set[str] = set()
+        for _ in range(8):
+            if self.stop_event.is_set():
+                raise GrabCancelled()
+
+            candidates = [
+                c
+                for c in _list_alt_voice_buttons(
+                    cur, allow_english=allow_english, failed_hint=failed_hint
+                )
+                if c[4] not in tried_clean
+            ]
+            if not candidates:
+                break
+
+            _, r_idx, c_idx, raw_label, clean_low = candidates[0]
+            tried_clean.add(clean_low)
+            logger.info(
+                f"Episode missing selected voice ({failed_hint or 'default'}); switching to '{_clean_voice_button_label(raw_label)}'"
+            )
+            resp = await self._click_and_wait_update(cur, r_idx, c_idx, chat_peer=chat_peer)
+
+            if not _has_video_media(resp):
+                first_ep = _find_button(resp, _is_first_episode_button)
+                if first_ep:
+                    fr, fc, _ = first_ep
+                    resp = await self._click_and_wait_update(resp, fr, fc, chat_peer=chat_peer)
+
+            if _has_video_media(resp):
+                did = _get_doc_id(resp)
+                if seen_doc_ids is None or did is None or did not in seen_doc_ids:
+                    return resp
+
+            if _list_alt_voice_buttons(resp, allow_english=allow_english, failed_hint=failed_hint):
+                cur = resp
+            else:
+                back_btn = _find_button(resp, _is_back_button)
+                if back_btn:
+                    br, bc, _ = back_btn
+                    back_msg = await self._click_and_wait_update(resp, br, bc, chat_peer=chat_peer)
+                    if _has_video_media(back_msg):
+                        did = _get_doc_id(back_msg)
+                        if seen_doc_ids is None or did is None or did not in seen_doc_ids:
+                            return back_msg
+                    if _list_alt_voice_buttons(back_msg, allow_english=allow_english, failed_hint=failed_hint):
+                        cur = back_msg
+
+        return None
 
     # ------------------------------------------------------------------
     # Forwarding Video & Publishing Posters to Channels
@@ -3215,6 +3467,13 @@ class GrabberManager:
                 msg = await self._click_and_wait_update(msg, r_idx, c_idx, chat_peer=chat_peer)
 
                 if not _has_video_media(msg):
+                    recovered = await self._recover_missing_voice_episode(
+                        msg, chat_peer, seen_doc_ids=seen_doc_ids
+                    )
+                    if recovered is not None:
+                        msg = recovered
+
+                if not _has_video_media(msg):
                     break
 
                 doc_id = _get_doc_id(msg)
@@ -3285,6 +3544,13 @@ class GrabberManager:
             ):
                 er, ec, _ = first_ep_btn
                 msg = await self._click_and_wait_update(msg, er, ec, chat_peer=chat_peer)
+
+            if not _has_video_media(msg):
+                recovered = await self._recover_missing_voice_episode(
+                    msg, chat_peer, seen_doc_ids=seen_doc_ids
+                )
+                if recovered is not None:
+                    msg = recovered
 
             if not _has_video_media(msg):
                 break
