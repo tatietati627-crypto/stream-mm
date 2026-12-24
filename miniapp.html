@@ -397,19 +397,20 @@
       overflow-x: clip;
     }
 
-    /* Fixed Top App Bar (transparent at top, smoothly appears on scroll) */
+    /* Fixed Top App Bar — minimal dark fade, floating logo + profile pill only */
     .top-bar {
       position: fixed;
       top: 0;
       left: 0;
       right: 0;
       z-index: 45;
-      background: transparent;
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0.56) 0%, rgba(0, 0, 0, 0.20) 56%, rgba(0, 0, 0, 0) 100%);
       backdrop-filter: none;
       -webkit-backdrop-filter: none;
-      border-bottom: 1px solid transparent;
-      padding: calc(4px + var(--safe-top)) 16px 4px;
-      transition: background-color 280ms var(--ease-silk), border-color 280ms var(--ease-silk), opacity 260ms var(--ease-silk), transform 280ms var(--ease-silk);
+      border-bottom: none;
+      padding: calc(10px + var(--safe-top)) 20px 18px;
+      pointer-events: none;
+      transition: opacity 260ms var(--ease-silk), transform 280ms var(--ease-silk);
     }
 
     body.in-detail .top-bar {
@@ -419,10 +420,10 @@
     }
 
     .top-bar.is-scrolled {
-      background: var(--tg-theme-header-bg-color);
-      backdrop-filter: blur(24px) saturate(135%);
-      -webkit-backdrop-filter: blur(24px) saturate(135%);
-      border-bottom-color: var(--hairline);
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0.28) 60%, rgba(0, 0, 0, 0) 100%);
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      border-bottom: none;
     }
 
     .app-shell.has-hero-top .top-bar:not(.is-scrolled) .top-count {
@@ -444,14 +445,19 @@
     }
 
     .top-bar-inner {
-      max-width: 1200px;
+      width: 100%;
+      max-width: none;
       margin: 0 auto;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      min-height: 44px;
-      height: 44px;
+      min-height: 40px;
+      height: 40px;
+    }
+
+    .top-bar-inner > * {
+      pointer-events: auto;
     }
 
     .brand-logo-link {
@@ -6150,34 +6156,113 @@
       animation: pulseFade 1.6s ease-in-out infinite;
     }
 
-    /* Kid Mode Top Bar Indicator */
+    /* Floating Profile Switcher Pill (top-right) */
     .kid-top-pill {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      height: 30px;
-      padding: 0 11px 0 9px;
+      gap: 8px;
+      height: 36px;
+      padding: 0 14px 0 6px;
       border-radius: 999px;
-      border: 1px solid rgba(56, 189, 248, 0.35);
-      background: rgba(56, 189, 248, 0.16);
-      color: var(--tg-theme-text-color);
-      font-size: 12px;
-      font-weight: 700;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: rgba(26, 28, 36, 0.42);
+      backdrop-filter: blur(18px) saturate(145%);
+      -webkit-backdrop-filter: blur(18px) saturate(145%);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 4px 16px rgba(0, 0, 0, 0.22);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
       cursor: pointer;
       white-space: nowrap;
-      transition: transform 220ms var(--ease-spring), background-color 240ms var(--ease-silk);
+      max-width: 170px;
+      transition: transform 200ms var(--ease-spring), background-color 200ms var(--ease-silk);
     }
 
     .kid-top-pill:active {
-      transform: scale(0.94);
+      transform: scale(0.95);
+    }
+
+    .kid-top-pill:hover {
+      background: rgba(34, 38, 48, 0.56);
     }
 
     .app-shell.has-hero-top .top-bar:not(.is-scrolled) .kid-top-pill {
-      background: rgba(18, 22, 32, 0.56);
-      border-color: rgba(255, 255, 255, 0.28);
+      background: rgba(24, 28, 38, 0.36);
+      border-color: rgba(255, 255, 255, 0.26);
       color: #ffffff;
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .kid-top-pill.lg-active,
+    .app-shell.has-hero-top .top-bar:not(.is-scrolled) .kid-top-pill.lg-active {
+      border: none;
+      background: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      overflow: visible;
+      isolation: auto;
+      transform: none;
+      backface-visibility: visible;
+      -webkit-backface-visibility: visible;
+      color: #ffffff;
+      color-scheme: dark;
+      --lg-button-height: 36px;
+      --lg-button-padding: 0px;
+      padding: 0 14px 0 6px;
+      transition: none;
+    }
+
+    .kid-top-pill.lg-active:hover {
+      background: transparent;
+    }
+
+    .kid-top-pill.lg-active:active {
+      transform: none;
+    }
+
+    .top-profile-content {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      position: relative;
+      z-index: 1;
+    }
+
+    .top-profile-avatar {
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      font-size: 11px;
+      font-weight: 700;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .top-profile-avatar svg {
+      width: 14px;
+      height: 14px;
+      display: block;
+    }
+
+    .top-profile-avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .top-profile-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      line-height: 1;
     }
 
     .kid-top-dot {
@@ -7370,7 +7455,17 @@
           <span class="brand-fallback" id="brandFallback" style="display:none;">Kino+</span>
         </a>
         <div class="top-right-controls">
-          <button class="kid-top-pill" id="kidModeTopBadge" type="button" style="display:none;"></button>
+          <button class="kid-top-pill" id="kidModeTopBadge" type="button" data-lg-button aria-label="Выбор профиля">
+            <span class="top-profile-content" id="topProfileContent">
+              <span class="top-profile-avatar" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="currentColor">
+                  <circle cx="12" cy="7.8" r="3.8"></circle>
+                  <path d="M4.8 19.2C4.8 15.8 7.8 13.9 12 13.9s7.2 1.9 7.2 5.3c0 .95-.75 1.5-1.85 1.5H6.65c-1.1 0-1.85-.55-1.85-1.5Z"></path>
+                </svg>
+              </span>
+              <span class="top-profile-name">Гость</span>
+            </span>
+          </button>
         </div>
       </div>
     </header>
@@ -8336,24 +8431,54 @@
         });
       }
 
+      var lgProfileBtn = null;
       function syncTopKidBadge() {
         const badge = document.getElementById("kidModeTopBadge");
+        const contentEl = document.getElementById("topProfileContent");
         document.documentElement.removeAttribute("data-kids-rainbow");
         if (!badge) return;
+        const targetEl = contentEl || badge;
+        const personSvg = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="7.8" r="3.8"></circle><path d="M4.8 19.2C4.8 15.8 7.8 13.9 12 13.9s7.2 1.9 7.2 5.3c0 .95-.75 1.5-1.85 1.5H6.65c-1.1 0-1.85-.55-1.85-1.5Z"></path></svg>';
         const prof = getActiveProfile();
-        if (!prof || prof.id === KINO_KIDS_PROFILE_ID) {
-          badge.style.display = "none";
-          badge.classList.remove("is-kids", "is-kids-rainbow");
-          badge.innerHTML = "";
-          return;
-        }
-        const ageTxt = (Number(prof.age_limit) || 0) + "+";
-        const color = /^#[0-9a-f]{6}$/i.test(String(prof.avatar_color || "")) ? prof.avatar_color : "#38bdf8";
         badge.style.display = "inline-flex";
         badge.classList.remove("is-kids", "is-kids-rainbow");
-        badge.innerHTML =
-          '<span class="kid-top-dot" style="background:' + escapeHtml(color) + '"></span>' +
-          '<span>' + escapeHtml(prof.name) + ' · ' + escapeHtml(ageTxt) + '</span>';
+        if (prof && prof.id === KINO_KIDS_PROFILE_ID) {
+          targetEl.innerHTML =
+            '<span class="top-profile-avatar is-kids-rainbow-bg" aria-hidden="true">K+</span>' +
+            '<span class="top-profile-name">Kino+ Kids</span>';
+        } else if (prof) {
+          const color = /^#[0-9a-f]{6}$/i.test(String(prof.avatar_color || "")) ? prof.avatar_color : "#38bdf8";
+          const initial = String(prof.name || "П").trim().charAt(0).toUpperCase() || "П";
+          targetEl.innerHTML =
+            '<span class="top-profile-avatar" style="background:' + escapeHtml(color) + '" aria-hidden="true">' + escapeHtml(initial) + '</span>' +
+            '<span class="top-profile-name">' + escapeHtml(prof.name || "Профиль") + '</span>';
+        } else if (state.user) {
+          const dispName = String(state.user.display_name || state.user.first_name || state.user.username || state.user.email || "Профиль").split("@")[0].trim() || "Профиль";
+          const avUrl = String(state.user.avatar_url || state.user.photo_url || "").trim();
+          const initial = dispName.charAt(0).toUpperCase() || "П";
+          const avHtml = avUrl
+            ? '<img src="' + escapeHtml(avUrl) + '" alt="" referrerpolicy="no-referrer" />'
+            : escapeHtml(initial);
+          targetEl.innerHTML =
+            '<span class="top-profile-avatar" aria-hidden="true">' + avHtml + '</span>' +
+            '<span class="top-profile-name">' + escapeHtml(dispName) + '</span>';
+        } else {
+          targetEl.innerHTML =
+            '<span class="top-profile-avatar" aria-hidden="true">' + personSvg + '</span>' +
+            '<span class="top-profile-name">Гость</span>';
+        }
+        if (lgProfileBtn && typeof lgProfileBtn.update === "function") {
+          lgProfileBtn.update({
+            material: "regular",
+            appearance: "dark",
+            radius: "capsule",
+          });
+          if (typeof lgEngineState !== "undefined" && lgEngineState.coreMod && typeof lgEngineState.coreMod.refreshGlass === "function") {
+            requestAnimationFrame(function () {
+              try { lgEngineState.coreMod.refreshGlass(); } catch (e) {}
+            });
+          }
+        }
       }
 
       const kidBadgeEl = document.getElementById("kidModeTopBadge");
@@ -12886,6 +13011,15 @@
                 radius: "capsule",
               });
             }
+            const topProfilePillEl = document.getElementById("kidModeTopBadge");
+            if (topProfilePillEl && !lgProfileBtn) {
+              lgProfileBtn = mountLgButton(topProfilePillEl, {
+                interactive: true,
+                material: "regular",
+                appearance: "dark",
+                radius: "capsule",
+              });
+            }
             // Keep theme (light/dark) synchronized with document data-theme
             if (typeof MutationObserver !== "undefined") {
               const lgThemeObs = new MutationObserver(function () {
@@ -12897,6 +13031,13 @@
                   lgSearchBtn.update({
                     material: "regular",
                     appearance: app,
+                    radius: "capsule",
+                  });
+                }
+                if (lgProfileBtn) {
+                  lgProfileBtn.update({
+                    material: "regular",
+                    appearance: "dark",
                     radius: "capsule",
                   });
                 }
@@ -12915,6 +13056,10 @@
             if (lgSearchBtn) {
               try { lgSearchBtn.remove(); } catch (e2) {}
               lgSearchBtn = null;
+            }
+            if (lgProfileBtn) {
+              try { lgProfileBtn.remove(); } catch (e3) {}
+              lgProfileBtn = null;
             }
           }
         }).catch(function () {
