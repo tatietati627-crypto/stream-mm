@@ -9316,6 +9316,19 @@ async def handle_set_kp(event):
     )
 
 
+def _tg_affected_count(res: Any) -> int:
+    if not res:
+        return 0
+    if not isinstance(res, (list, tuple)):
+        res = [res]
+    pts_sum = 0
+    for r in res:
+        pts = getattr(r, "pts_count", None)
+        if pts is not None:
+            pts_sum += int(pts)
+    return pts_sum if pts_sum > 0 else 0
+
+
 @bot.on(events.NewMessage(pattern=r"^/regrab(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_regrab(event):
     """Delete broken episodes of a specific series/movie from BIN_CHANNEL & FORUM_GROUP and re-grab it cleanly."""
@@ -9339,107 +9352,352 @@ async def handle_regrab(event):
     )
 
     target_kp = parse_kp_id(query)
-    target_key = _series_match_key(query) if not target_kp else ""
+    target_imdb = parse_imdb_id(query) if not target_kp else None
+    target_key = _series_match_key(query) if not (target_kp or target_imdb) else ""
 
     if not target_kp and target_key:
         for item in CATALOG.values():
-            if _series_match_key(item.get("title", "")) == target_key and item.get("kp_id"):
-                target_kp = int(item["kp_id"])
-                break
+            if _series_match_key(item.get("title", "")) == target_key:
+                if item.get("kp_id"):
+                    target_kp = int(item["kp_id"])
+                if not target_imdb and item.get("imdb_id"):
+                    target_imdb = parse_imdb_id(str(item["imdb_id"]))
+                if target_kp:
+                    break
     if not target_kp and target_key:
-        for rec in grabber.export_records:
-            if _series_match_key(str(rec.get("title") or "")) == target_key and rec.get("kp_id"):
-                target_kp = int(rec["kp_id"])
-                break
+        for rec in list(grabber.export_records or []):
+            if _series_match_key(str(rec.get("title") or "")) == target_key:
+                if rec.get("kp_id"):
+                    target_kp = int(rec["kp_id"])
+                if not target_imdb and rec.get("imdb_id"):
+                    target_imdb = parse_imdb_id(str(rec["imdb_id"]))
+                if target_kp:
+                    break
+    if not target_kp and target_key and kinopoisk_client.is_configured():
+        try:
+            kp_found = await asyncio.wait_for(kinopoisk_client.search_by_keyword(query), timeout=8.0)
+            if kp_found and getattr(kp_found, "kp_id", None):
+                target_kp = int(kp_found.kp_id)
+        except Exception:
+            pass
 
     matched_title = query
     ids_to_delete: dict[str, set[int]] = {"bin": set(), "forum": set()}
+    max_catalog_id: dict[str, int] = {"bin": 0, "forum": 0}
 
-    # Collect from CATALOG first
+    # 1. Collect from CATALOG first (instant, 0 API calls)
     for s_key, item in list(CATALOG.items()):
-        item_kp = item.get("kp_id")
-        item_key = _series_match_key(item.get("title", ""))
-        if (target_kp and item_kp and int(item_kp) == target_kp) or (
-            target_key and item_key and item_key == target_key
-        ):
+        try:
             st, mid = parse_storage_key(s_key)
+        except Exception:
+            continue
+        if mid > max_catalog_id.get(st, 0):
+            max_catalog_id[st] = mid
+        item_kp = item.get("kp_id")
+        item_imdb = parse_imdb_id(str(item.get("imdb_id") or ""))
+        item_key = _series_match_key(item.get("title", ""))
+        if (
+            (target_kp and item_kp and int(item_kp) == target_kp)
+            or (target_imdb and item_imdb and item_imdb == target_imdb)
+            or (target_key and item_key and item_key == target_key)
+        ):
             ids_to_delete[st].add(mid)
             if item.get("title"):
                 matched_title = _series_base_title(str(item["title"]))
 
-    # Also scan BIN_CHANNEL and FORUM_GROUP to catch recent uploads & poster posts not yet synced
+    # 2. Also collect episode IDs directly from grabber.export_records (catches fresh /grab uploads)
+    for rec in list(grabber.export_records or []):
+        rec_kp = rec.get("kp_id")
+        rec_imdb = parse_imdb_id(str(rec.get("imdb_id") or ""))
+        rec_key = _series_match_key(str(rec.get("title") or ""))
+        if not (
+            (target_kp and rec_kp and int(rec_kp) == target_kp)
+            or (target_imdb and rec_imdb and rec_imdb == target_imdb)
+            or (target_key and rec_key and rec_key == target_key)
+        ):
+            continue
+        if rec.get("title"):
+            matched_title = _series_base_title(str(rec["title"]))
+        for s_key_name in ("seasons", "en_seasons"):
+            for s_obj in rec.get(s_key_name) or []:
+                for ep in s_obj.get("episodes") or []:
+                    u = str(ep.get("url") or "").strip()
+                    if "/stream/" in u:
+                        tok = u.rsplit("/stream/", 1)[-1].split("?", 1)[0].split("#", 1)[0].strip()
+                        try:
+                            st, mid = parse_storage_token(tok)
+                            ids_to_delete[st].add(mid)
+                        except Exception:
+                            pass
+
+    def _msg_matches_target(msg) -> tuple[bool, str]:
+        if not msg or getattr(msg, "action", None) is not None:
+            return False, ""
+        raw_msg_text = msg.raw_text or ""
+        if is_intro_storage_message(msg):
+            return False, ""
+        kp_m = KP_TEXT_RE.search(raw_msg_text)
+        msg_kp = int(kp_m.group(1)) if kp_m else None
+        msg_title = extract_clean_title(msg, "")
+        poster_title = ""
+        if not msg_title or msg_title == "Видео":
+            poster_line_m = re.search(r"🖼\s*Постер:\s*(?!https?://)(.+)", raw_msg_text)
+            if poster_line_m:
+                poster_title = poster_line_m.group(1).strip()
+        msg_key = _series_match_key(poster_title or msg_title)
+        if (target_kp and msg_kp == target_kp) or (target_key and msg_key and msg_key == target_key):
+            return True, (msg_title if msg_title and msg_title != "Видео" else "")
+        return False, ""
+
+    async def _scan_batch(storage: str, target_chat: int, id_list: list[int]) -> tuple[bool, bool]:
+        """Fetch one batch of message IDs with FloodWait feedback. Returns (ok, found_any)."""
+        nonlocal matched_title
+        for _ in range(3):
+            try:
+                messages = await asyncio.wait_for(
+                    bot.get_messages(target_chat, ids=id_list), timeout=20.0
+                )
+                break
+            except FloodWaitError as e:
+                wait_s = int(e.seconds) + 1
+                try:
+                    await status.edit(
+                        f"⏳ <i>Telegram ограничил запросы при поиске</i> <b>{html.escape(matched_title)}</b> "
+                        f"(<code>{storage}</code>): жду <code>{wait_s}</code> сек...",
+                        parse_mode="html",
+                    )
+                except Exception:
+                    pass
+                await asyncio.sleep(min(wait_s, 120))
+            except Exception as e:
+                logger.error(f"Error scanning {storage} in /regrab ({id_list[0]}-{id_list[-1]}): {e}")
+                return False, False
+        else:
+            return False, False
+
+        found_any = False
+        for msg in messages or []:
+            if not msg:
+                continue
+            found_any = True
+            matched, found_t = _msg_matches_target(msg)
+            if matched:
+                ids_to_delete[storage].add(int(msg.id))
+                if found_t:
+                    matched_title = _series_base_title(found_t)
+        return True, found_any
+
+    # 3. Catch poster posts & unsynced recent uploads WITHOUT hanging on full 1..N bot scans
     storages_to_scan: list[tuple[str, int]] = [("bin", BIN_CHANNEL)]
     if FORUM_GROUP:
         storages_to_scan.append(("forum", FORUM_GROUP))
 
+    user_ready = False
+    if user_client is not None:
+        try:
+            if not user_client.is_connected():
+                await asyncio.wait_for(user_client.connect(), timeout=10.0)
+            user_ready = bool(await asyncio.wait_for(user_client.is_user_authorized(), timeout=8.0))
+        except Exception as ue:
+            logger.debug(f"/regrab user_client check skipped: {ue}")
+            user_ready = False
+
+    search_terms: list[str] = []
+    if target_kp:
+        search_terms.append(f"kp{target_kp}")
+    base_for_search = _series_base_title(matched_title)
+    if base_for_search and base_for_search.lower() not in [s.lower() for s in search_terms]:
+        search_terms.append(base_for_search)
+
     for storage, target_chat in storages_to_scan:
-        batch_size = 100
-        current_start = 1
-        empty_batches = 0
-        while True:
-            batch_end = current_start + batch_size
+        known_ids = sorted(ids_to_delete[storage])
+        searched_via_user = False
+
+        # Fast path: Telegram server-side search via user_client (<1s even for 50k messages)
+        if user_ready and search_terms:
             try:
-                messages = await bot.get_messages(target_chat, ids=list(range(current_start, batch_end)))
-            except FloodWaitError as e:
-                await asyncio.sleep(e.seconds + 1)
-                continue
-            except Exception as e:
-                logger.error(f"Error scanning {storage} in /regrab ({current_start}-{batch_end - 1}): {e}")
-                break
+                for sq in search_terms[:2]:
+                    async def _do_user_search(term=sq):
+                        found_msgs = []
+                        async for m in user_client.iter_messages(target_chat, search=term, limit=250):
+                            found_msgs.append(m)
+                        return found_msgs
 
-            found_in_batch = False
-            for msg in messages:
-                if not msg:
-                    continue
-                found_in_batch = True
-                action = getattr(msg, "action", None)
-                if action is not None:
-                    continue
-                raw_msg_text = msg.raw_text or ""
-                if is_intro_storage_message(msg):
-                    continue
-                kp_m = KP_TEXT_RE.search(raw_msg_text)
-                msg_kp = int(kp_m.group(1)) if kp_m else None
-                msg_title = extract_clean_title(msg, "")
-                poster_title = ""
-                if not msg_title or msg_title == "Видео":
-                    poster_line_m = re.search(r"🖼\s*Постер:\s*(?!https?://)(.+)", raw_msg_text)
-                    if poster_line_m:
-                        poster_title = poster_line_m.group(1).strip()
-                msg_key = _series_match_key(poster_title or msg_title)
-                if (target_kp and msg_kp == target_kp) or (target_key and msg_key and msg_key == target_key):
-                    ids_to_delete[storage].add(int(msg.id))
-                    if msg_title and msg_title != "Видео":
-                        matched_title = _series_base_title(msg_title)
+                    found_msgs = await asyncio.wait_for(_do_user_search(), timeout=15.0)
+                    searched_via_user = True
+                    for m in found_msgs:
+                        matched, found_t = _msg_matches_target(m)
+                        if matched:
+                            ids_to_delete[storage].add(int(m.id))
+                            if found_t:
+                                matched_title = _series_base_title(found_t)
+            except Exception as se:
+                logger.debug(f"/regrab user_client search failed for {storage}: {se}")
+                searched_via_user = False
 
-            if found_in_batch:
-                empty_batches = 0
-            else:
-                empty_batches += 1
-                if empty_batches >= 3:
+        if searched_via_user:
+            continue
+
+        # Fallback: targeted bot.get_messages scan ONLY around known IDs + unsynced tail
+        batch_size = 100
+        if known_ids:
+            # Scan small window around matched IDs to catch adjacent poster posts
+            ranges: list[list[int]] = []
+            for mid in known_ids:
+                lo, hi = max(1, mid - 12), mid + 15
+                if ranges and lo <= ranges[-1][1] + 1:
+                    ranges[-1][1] = max(ranges[-1][1], hi)
+                else:
+                    ranges.append([lo, hi])
+            nearby_to_check: list[int] = []
+            known_set = set(known_ids)
+            for lo, hi in ranges:
+                for cand in range(lo, hi + 1):
+                    if cand not in known_set:
+                        nearby_to_check.append(cand)
+            for i in range(0, len(nearby_to_check), batch_size):
+                await _scan_batch(storage, target_chat, nearby_to_check[i : i + batch_size])
+                await asyncio.sleep(0.08)
+
+            # Scan only unsynced tail after max(max_catalog_id, max(known_ids))
+            tail_start = max(max_catalog_id.get(storage, 0), known_ids[-1]) + 1
+            empty_batches = 0
+            cur = tail_start
+            for step in range(20):
+                ok_b, found_any = await _scan_batch(storage, target_chat, list(range(cur, cur + batch_size)))
+                if not ok_b:
                     break
-            current_start = batch_end
+                if found_any:
+                    empty_batches = 0
+                else:
+                    empty_batches += 1
+                    if empty_batches >= 2:
+                        break
+                cur += batch_size
+                if step % 5 == 4:
+                    try:
+                        await status.edit(
+                            f"🗑 <i>Ищу несинхронизированные сообщения в</i> <code>{storage}</code> "
+                            f"(ID <code>{cur}</code>+)...",
+                            parse_mode="html",
+                        )
+                    except Exception:
+                        pass
+                await asyncio.sleep(0.12)
+        elif max_catalog_id.get(storage, 0) > 0:
+            # Check unsynced tail after max_catalog_id (catches fresh uploads not yet in CATALOG)
+            tail_start = max_catalog_id[storage] + 1
+            empty_batches = 0
+            cur = tail_start
+            for step in range(20):
+                ok_b, found_any = await _scan_batch(storage, target_chat, list(range(cur, cur + batch_size)))
+                if not ok_b:
+                    break
+                if found_any:
+                    empty_batches = 0
+                else:
+                    empty_batches += 1
+                    if empty_batches >= 2:
+                        break
+                cur += batch_size
+                if step % 5 == 4:
+                    try:
+                        await status.edit(
+                            f"🗑 <i>Ищу несинхронизированные сообщения в</i> <code>{storage}</code> "
+                            f"(ID <code>{cur}</code>+)...",
+                            parse_mode="html",
+                        )
+                    except Exception:
+                        pass
+                await asyncio.sleep(0.12)
+        else:
+            # Empty catalog for this storage: scan sequentially with progress updates & throttle
+            cur = 1
+            empty_batches = 0
+            for step in range(150):
+                ok_b, found_any = await _scan_batch(storage, target_chat, list(range(cur, cur + batch_size)))
+                if not ok_b:
+                    break
+                if found_any:
+                    empty_batches = 0
+                else:
+                    empty_batches += 1
+                    if empty_batches >= 2:
+                        break
+                cur += batch_size
+                if step % 10 == 9:
+                    try:
+                        await status.edit(
+                            f"🗑 <i>Сканирую</i> <code>{storage}</code>: ID <code>1–{cur}</code> "
+                            f"(найдено: <code>{len(ids_to_delete[storage])}</code>)...",
+                            parse_mode="html",
+                        )
+                    except Exception:
+                        pass
+                await asyncio.sleep(0.15)
+
+    total_to_delete = sum(len(s) for st, s in ids_to_delete.items() if st != "forum" or FORUM_GROUP)
+    if total_to_delete > 0:
+        try:
+            await status.edit(
+                f"🗑 <i>Удаляю</i> <code>{total_to_delete}</code> <i>сообщений для</i> "
+                f"<b>{html.escape(matched_title)}</b>...",
+                parse_mode="html",
+            )
+        except Exception:
+            pass
 
     deleted_count = 0
+    removed_catalog_count = 0
+    delete_errors: list[str] = []
     for storage, msg_set in ids_to_delete.items():
-        if storage == "forum" and not FORUM_GROUP:
+        if not msg_set or (storage == "forum" and not FORUM_GROUP):
             continue
         target_chat = get_chat_for_storage(storage)
         sorted_ids = sorted(msg_set)
         for idx in range(0, len(sorted_ids), 100):
             chunk = sorted_ids[idx : idx + 100]
+            chunk_deleted = 0
             try:
-                await bot.delete_messages(target_chat, chunk)
-                deleted_count += len(chunk)
+                res = await asyncio.wait_for(bot.delete_messages(target_chat, chunk), timeout=20.0)
+                pts = _tg_affected_count(res)
+                chunk_deleted = min(pts, len(chunk)) if pts > 0 else 0
             except FloodWaitError as e:
-                await asyncio.sleep(e.seconds + 1)
-                await bot.delete_messages(target_chat, chunk)
-                deleted_count += len(chunk)
+                wait_s = int(e.seconds) + 1
+                try:
+                    await status.edit(
+                        f"⏳ <i>FloodWait при удалении из</i> <code>{storage}</code>: жду <code>{wait_s}</code> сек...",
+                        parse_mode="html",
+                    )
+                except Exception:
+                    pass
+                await asyncio.sleep(min(wait_s, 120))
+                try:
+                    res = await asyncio.wait_for(bot.delete_messages(target_chat, chunk), timeout=20.0)
+                    pts = _tg_affected_count(res)
+                    chunk_deleted = min(pts, len(chunk)) if pts > 0 else 0
+                except Exception as del_err2:
+                    logger.warning(f"Failed deleting {storage} chunk after floodwait: {del_err2}")
+                    delete_errors.append(str(del_err2))
             except Exception as del_err:
                 logger.warning(f"Failed deleting {storage} chunk {chunk[:5]}: {del_err}")
+                delete_errors.append(str(del_err))
+
+            if chunk_deleted == 0 and user_ready and user_client is not None:
+                try:
+                    u_res = await asyncio.wait_for(user_client.delete_messages(target_chat, chunk), timeout=20.0)
+                    u_pts = _tg_affected_count(u_res)
+                    if u_pts > 0:
+                        chunk_deleted = min(u_pts, len(chunk))
+                except Exception as u_del_err:
+                    logger.warning(f"user_client delete fallback failed in /regrab ({storage}): {u_del_err}")
+                    delete_errors.append(str(u_del_err))
+
+            deleted_count += chunk_deleted if chunk_deleted > 0 else 0
         for mid in sorted_ids:
             s_key = make_storage_key(storage, mid)
-            CATALOG.pop(s_key, None)
+            if CATALOG.pop(s_key, None) is not None:
+                removed_catalog_count += 1
             DISABLED_IDS.discard(s_key)
 
     deleted_stream_tokens: list[str] = []
@@ -9464,14 +9722,19 @@ async def handle_regrab(event):
     save_disabled_ids(DISABLED_IDS)
     rebuild_kp_stream_index()
 
-    grabber.unmark_grabbed(title=matched_title, kp_id=target_kp)
-    grabber.remove_export_record(title=matched_title, kp_id=target_kp)
+    grabber.unmark_grabbed(title=matched_title, kp_id=target_kp, imdb_id=target_imdb)
+    grabber.remove_export_record(title=matched_title, kp_id=target_kp, imdb_id=target_imdb)
 
-    regrab_query = f"kp{target_kp}" if target_kp else matched_title
+    err_note = ""
+    if delete_errors and deleted_count == 0:
+        err_note = f"\n⚠️ Ошибка удаления в Telegram: <code>{html.escape(delete_errors[0][:160])}</code>"
+
+    regrab_query = f"kp{target_kp}" if target_kp else (target_imdb or matched_title)
     if grabber.is_running():
         await status.edit(
             f"🧹 <b>Очистка выполнена!</b>\n\n"
-            f"🗑 Удалено старых сообщений: <code>{deleted_count}</code>\n"
+            f"🗑 Удалено из Telegram: <code>{deleted_count}</code>\n"
+            f"🗂 Удалено из базы: <code>{removed_catalog_count}</code>{err_note}\n"
             f"♻️ Запись сброшена из истории выгрузок.\n\n"
             f"Сейчас идёт другой импорт, поэтому перезагрузка не запущена автоматически.\n"
             f"Когда он закончится (или после /stop), отправьте:\n"
@@ -9482,7 +9745,8 @@ async def handle_regrab(event):
 
     ok, start_msg = await grabber.start_grab_list([regrab_query])
     await status.edit(
-        f"🧹 Удалено старых сообщений: <code>{deleted_count}</code>\n\n{start_msg}",
+        f"🧹 Удалено из Telegram: <code>{deleted_count}</code> · из базы: <code>{removed_catalog_count}</code>"
+        f"{err_note}\n\n{start_msg}",
         parse_mode="html",
     )
 
@@ -11252,7 +11516,7 @@ def _extract_host_only(raw_host: str) -> str:
 
 
 def _get_own_hosts(request) -> set[str]:
-    hosts: set[str] = {"ikino.plus", "www.ikino.plus", "localhost", "127.0.0.1"}
+    hosts: set[str] = {"ikino.plus", "www.ikino.plus", "tv.ikino.plus", "localhost", "127.0.0.1"}
     for cand in (request.host, request.headers.get("X-Forwarded-Host") or ""):
         ch = _extract_host_only(cand)
         if ch:
@@ -11324,6 +11588,9 @@ def _build_stream_cors_headers(request, *, is_embed: bool = False, allowed_origi
     if origin_url and _is_own_or_tg_host(origin_host, request):
         headers["Access-Control-Allow-Origin"] = origin_url
         headers["Access-Control-Allow-Credentials"] = "true"
+        if origin_host == "ikino.plus" or origin_host.endswith(".ikino.plus"):
+            headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+            return headers
     headers["Cross-Origin-Resource-Policy"] = "same-site"
     return headers
 
@@ -13122,19 +13389,91 @@ async def _configure_telegram_menu_button() -> None:
 # ------------------------------------------------------------------------------
 # App Initialization & Unified Event Loop Run
 # ------------------------------------------------------------------------------
+def _merge_vary_header(headers, value: str) -> None:
+    existing = str(headers.get("Vary") or "").strip()
+    if not existing:
+        headers["Vary"] = value
+        return
+    parts = [p.strip() for p in existing.split(",") if p.strip()]
+    if value.lower() not in [p.lower() for p in parts]:
+        parts.append(value)
+        headers["Vary"] = ", ".join(parts)
+
+
+def _apply_allowed_origin_cors(request, response: web.StreamResponse) -> web.StreamResponse:
+    """Allow https://tv.ikino.plus and *.ikino.plus subdomains (plus Telegram WebView) to access API, metadata, players, and streams."""
+    raw_origin = str(request.headers.get("Origin") or "").strip()
+    if not raw_origin:
+        return response
+    origin_url, origin_host = _normalize_origin_header(raw_origin)
+    if not origin_url or not _is_own_or_tg_host(origin_host, request):
+        return response
+    try:
+        hdrs = response.headers
+        existing_acao = hdrs.get("Access-Control-Allow-Origin")
+        if not existing_acao:
+            hdrs["Access-Control-Allow-Origin"] = origin_url
+            hdrs["Access-Control-Allow-Credentials"] = "true"
+        elif existing_acao != "*" and "Access-Control-Allow-Credentials" not in hdrs:
+            hdrs["Access-Control-Allow-Credentials"] = "true"
+        if "Access-Control-Expose-Headers" not in hdrs:
+            hdrs["Access-Control-Expose-Headers"] = (
+                "Content-Range, Content-Length, Accept-Ranges, Content-Type, Content-Disposition, "
+                "ETag, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Daily-Limit, "
+                "X-RateLimit-Daily-Remaining, Retry-After"
+            )
+        if origin_host == "ikino.plus" or origin_host.endswith(".ikino.plus"):
+            hdrs["Cross-Origin-Resource-Policy"] = "cross-origin"
+        _merge_vary_header(hdrs, "Origin")
+    except Exception:
+        pass
+    return response
+
+
 @web.middleware
 async def _http_error_safety_middleware(request, handler):
+    if request.method == "OPTIONS" and not request.path.startswith("/api/v1/"):
+        raw_origin = str(request.headers.get("Origin") or "").strip()
+        origin_url, origin_host = _normalize_origin_header(raw_origin)
+        if origin_url and _is_own_or_tg_host(origin_host, request):
+            req_hdrs = str(request.headers.get("Access-Control-Request-Headers") or "").strip()
+            allow_hdrs = (
+                req_hdrs
+                if req_hdrs
+                else "Authorization, X-API-Key, X-Telegram-Init-Data, Content-Type, Range, If-Range, Accept, Cache-Control"
+            )
+            preflight_headers = {
+                "Access-Control-Allow-Origin": origin_url,
+                "Access-Control-Allow-Credentials": "true",
+                "Access-Control-Allow-Methods": "GET, HEAD, POST, PATCH, PUT, DELETE, OPTIONS",
+                "Access-Control-Allow-Headers": allow_hdrs,
+                "Access-Control-Expose-Headers": (
+                    "Content-Range, Content-Length, Accept-Ranges, Content-Type, Content-Disposition, "
+                    "ETag, X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Daily-Limit, "
+                    "X-RateLimit-Daily-Remaining, Retry-After"
+                ),
+                "Access-Control-Max-Age": "86400",
+                "Vary": "Origin",
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+            }
+            if origin_host == "ikino.plus" or origin_host.endswith(".ikino.plus"):
+                preflight_headers["Cross-Origin-Resource-Policy"] = "cross-origin"
+            return web.Response(status=204, headers=preflight_headers)
     try:
-        return await handler(request)
-    except web.HTTPException:
+        resp = await handler(request)
+        return _apply_allowed_origin_cors(request, resp)
+    except web.HTTPException as http_exc:
+        _apply_allowed_origin_cors(request, http_exc)
         raise
     except asyncio.CancelledError:
         raise
     except Exception as exc:
         logger.error(f"Unhandled HTTP error on {request.method} {request.path}: {exc}", exc_info=True)
         if request.path.startswith("/api/"):
-            return web.json_response({"error": "Internal server error"}, status=500)
-        return web.Response(status=500, text="Internal Server Error")
+            err_resp = web.json_response({"error": "Internal server error"}, status=500)
+        else:
+            err_resp = web.Response(status=500, text="Internal Server Error")
+        return _apply_allowed_origin_cors(request, err_resp)
 
 
 def _get_request_client_ip(request) -> str:
@@ -14511,7 +14850,7 @@ async def handle_embed_player(request):
         ensure_ascii=False,
     ).replace("</", "<\\/")
 
-    ancestors = ["'self'", "https://ikino.plus"]
+    ancestors = ["'self'", "https://ikino.plus", "https://tv.ikino.plus", "https://*.ikino.plus"]
     for d in allowed_domains:
         clean_d = str(d or "").strip().lower()
         if clean_d == "localhost":
