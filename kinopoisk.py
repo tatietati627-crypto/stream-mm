@@ -146,6 +146,20 @@ class KinopoiskClient:
         except Exception:
             return None
 
+    def purge_cache(self, *, kp_ids: set[int] | list[int] | None = None) -> int:
+        """Remove entries matching the given KP IDs from in-memory cache and kp_cache.json."""
+        removed = 0
+        for kid in (kp_ids or ()):
+            try:
+                kid_int = int(kid)
+            except (TypeError, ValueError):
+                continue
+            if self._cache.pop(kid_int, None) is not None:
+                removed += 1
+        if removed:
+            self._save_cache()
+        return removed
+
     # ------------------------------------------------------------------
     # Provider Detection & HTTP Transport
     # ------------------------------------------------------------------

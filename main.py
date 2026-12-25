@@ -579,6 +579,179 @@ def save_disabled_ids(ids: set[str]) -> None:
 
 DISABLED_IDS: set[str] = load_disabled_ids()
 
+PURGED_FILE = "purged_ids.json"
+
+
+def load_purged_data() -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "storage_keys": set(),
+        "kp_ids": set(),
+        "imdb_ids": set(),
+        "tmdb_ids": set(),
+        "records": [],
+    }
+    try:
+        if os.path.exists(PURGED_FILE):
+            with open(PURGED_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                for sk in raw.get("storage_keys") or []:
+                    try:
+                        st, mid = parse_storage_key(sk)
+                        data["storage_keys"].add(make_storage_key(st, mid))
+                    except Exception:
+                        continue
+                for k in raw.get("kp_ids") or []:
+                    if str(k).isdigit():
+                        data["kp_ids"].add(int(k))
+                for iid in raw.get("imdb_ids") or []:
+                    clean_iid = parse_imdb_id(str(iid))
+                    if clean_iid:
+                        data["imdb_ids"].add(clean_iid)
+                for tid in raw.get("tmdb_ids") or []:
+                    if str(tid).isdigit():
+                        data["tmdb_ids"].add(int(tid))
+                if isinstance(raw.get("records"), list):
+                    data["records"] = [r for r in raw["records"] if isinstance(r, dict)]
+    except Exception as e:
+        logger.warning(f"Failed to load {PURGED_FILE}: {e}")
+    return data
+
+
+def save_purged_data() -> None:
+    try:
+        payload = {
+            "storage_keys": sorted(PURGED_DATA["storage_keys"]),
+            "kp_ids": sorted(PURGED_DATA["kp_ids"]),
+            "imdb_ids": sorted(PURGED_DATA["imdb_ids"]),
+            "tmdb_ids": sorted(PURGED_DATA["tmdb_ids"]),
+            "records": PURGED_DATA["records"][-500:],
+        }
+        tmp_path = f"{PURGED_FILE}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, PURGED_FILE)
+    except Exception as e:
+        logger.warning(f"Failed to save {PURGED_FILE}: {e}")
+
+
+PURGED_DATA: dict[str, Any] = load_purged_data()
+
+
+def is_purged_media(
+    *,
+    s_key: str = "",
+    kp_id: int | str | None = None,
+    imdb_id: str | None = None,
+    tmdb_id: int | str | None = None,
+) -> bool:
+    if s_key and s_key in PURGED_DATA["storage_keys"]:
+        return True
+    if kp_id is not None and str(kp_id).isdigit() and int(kp_id) in PURGED_DATA["kp_ids"]:
+        return True
+    if imdb_id:
+        clean_iid = parse_imdb_id(str(imdb_id))
+        if clean_iid and clean_iid in PURGED_DATA["imdb_ids"]:
+            return True
+    if tmdb_id is not None and str(tmdb_id).isdigit() and int(tmdb_id) in PURGED_DATA["tmdb_ids"]:
+        return True
+    return False
+
+
+def _record_purged_media(
+    *,
+    storage_keys: set[str] | list[str] = (),
+    kp_ids: set[int] | list[int] = (),
+    imdb_ids: set[str] | list[str] = (),
+    tmdb_ids: set[int] | list[int] = (),
+    title: str = "",
+    reason: str = "dmca",
+) -> None:
+    s_list = sorted({str(x) for x in storage_keys if x})
+    k_list = sorted({int(x) for x in kp_ids if str(x).isdigit()})
+    i_list = sorted({parse_imdb_id(str(x)) for x in imdb_ids if parse_imdb_id(str(x))})
+    t_list = sorted({int(x) for x in tmdb_ids if str(x).isdigit()})
+    PURGED_DATA["storage_keys"].update(s_list)
+    PURGED_DATA["kp_ids"].update(k_list)
+    PURGED_DATA["imdb_ids"].update(i_list)
+    PURGED_DATA["tmdb_ids"].update(t_list)
+    PURGED_DATA["records"].append({
+        "title": title or "",
+        "reason": reason,
+        "at": _utc_now_iso(),
+        "kp_ids": k_list,
+        "imdb_ids": i_list,
+        "tmdb_ids": t_list,
+        "storage_keys_count": len(s_list),
+    })
+    save_purged_data()
+
+
+def _remove_purged_media(
+    *,
+    s_keys: set[str] = set(),
+    kp_ids: set[int] = set(),
+    imdb_ids: set[str] = set(),
+    tmdb_ids: set[int] = set(),
+) -> int:
+    removed = 0
+    for sk in s_keys:
+        if sk in PURGED_DATA["storage_keys"]:
+            PURGED_DATA["storage_keys"].discard(sk)
+            removed += 1
+    for kid in kp_ids:
+        if kid in PURGED_DATA["kp_ids"]:
+            PURGED_DATA["kp_ids"].discard(kid)
+            removed += 1
+    for iid in imdb_ids:
+        clean_iid = parse_imdb_id(iid)
+        if clean_iid and clean_iid in PURGED_DATA["imdb_ids"]:
+            PURGED_DATA["imdb_ids"].discard(clean_iid)
+            removed += 1
+    for tid in tmdb_ids:
+        if tid in PURGED_DATA["tmdb_ids"]:
+            PURGED_DATA["tmdb_ids"].discard(tid)
+            removed += 1
+    if removed:
+        PURGED_DATA["records"] = [
+            r for r in PURGED_DATA["records"]
+            if not (
+                (set(r.get("kp_ids") or []) & kp_ids)
+                or (set(r.get("imdb_ids") or []) & imdb_ids)
+                or (set(r.get("tmdb_ids") or []) & tmdb_ids)
+            )
+        ]
+        save_purged_data()
+    return removed
+
+
+def _invalidate_all_runtime_caches() -> None:
+    global _catalog_version, _title_extras_version
+    _catalog_version += 1
+    _title_extras_version += 1
+    try:
+        _STREAM_MSG_CACHE.clear()
+        _VERIFIED_TARGET_CACHE.clear()
+        INLINE_SELECTION_CACHE.clear()
+        DELIVERED_INLINE_CACHE.clear()
+        _MINIAPP_CATALOG_CACHE["key"] = None
+        _MINIAPP_CATALOG_CACHE["raw"] = b""
+        _MINIAPP_CATALOG_CACHE["gz"] = b""
+        _SEO_ITEMS_CACHE["key"] = None
+        _SEO_ITEMS_CACHE["items"] = []
+        _SEO_HTML_CACHE.clear()
+        _SITEMAP_CACHE.clear()
+        _EXPORT_INDEX_CACHE["sig"] = None
+        _EXPORT_INDEX_CACHE["by_kp"] = {}
+        _EXPORT_INDEX_CACHE["by_imdb"] = {}
+        _EXPORT_INDEX_CACHE["by_skey"] = {}
+    except Exception:
+        pass
+    try:
+        rebuild_kp_stream_index()
+    except Exception:
+        pass
+
 CATALOG_FILE = "catalog.json"
 
 def load_catalog() -> dict[str, dict]:
@@ -2048,6 +2221,8 @@ def _build_site_catalog_items(
         raw_kp = entry.get("kp_id")
         kp_val = int(raw_kp) if (raw_kp and str(raw_kp).isdigit()) else None
         imdb_val = parse_imdb_id(entry.get("imdb_id"))
+        if is_purged_media(s_key=s_key, kp_id=kp_val, imdb_id=imdb_val):
+            continue
 
         if kp_val is None and imdb_val is None and not include_unbound:
             continue
@@ -2462,6 +2637,12 @@ def _build_site_catalog_items(
                 orig_title = omdb_meta.title
 
         if clean_imdb_filter and resolved_imdb != clean_imdb_filter:
+            continue
+        if is_purged_media(
+            kp_id=kp_val,
+            imdb_id=resolved_imdb,
+            tmdb_id=(tmdb_meta.tmdb_id if tmdb_meta else None),
+        ):
             continue
 
         desc_val = (
@@ -3017,7 +3198,10 @@ async def _sync_single_storage_tail(storage: str, target_chat: int) -> int:
             if DISABLED_MARKER in (msg.raw_text or "") and s_key not in DISABLED_IDS:
                 DISABLED_IDS.add(s_key)
                 disabled_changed = True
-            CATALOG[s_key] = _build_catalog_entry_from_msg(msg, file_name, file_size, storage=storage)
+            entry_new = _build_catalog_entry_from_msg(msg, file_name, file_size, storage=storage)
+            if is_purged_media(s_key=s_key, kp_id=entry_new.get("kp_id"), imdb_id=entry_new.get("imdb_id")):
+                continue
+            CATALOG[s_key] = entry_new
             added += 1
 
         if found_in_batch:
@@ -3157,6 +3341,8 @@ async def _sync_single_storage_full(
                 batch_disabled.add(s_key)
 
             entry = _build_catalog_entry_from_msg(msg, file_name, file_size, storage=storage)
+            if is_purged_media(s_key=s_key, kp_id=entry.get("kp_id"), imdb_id=entry.get("imdb_id")):
+                continue
             fresh_entries[s_key] = entry
             batch_entries[s_key] = entry
             indexed_count += 1
@@ -5579,6 +5765,13 @@ async def handle_callbacks(event):
         await _handle_devsub_callback(event, data)
         return
 
+    if data.startswith("purge:"):
+        if event.sender_id != ADMIN_ID:
+            await event.answer("Доступно только владельцу.", alert=True)
+            return
+        await _handle_purge_callback(event, data)
+        return
+
 @bot.on(events.NewMessage(pattern=r"^/start(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_start(event):
     """Welcome handler + anti-bot verification + deep-link video delivery."""
@@ -5668,6 +5861,9 @@ async def handle_start(event):
         "• `/fix_seasons [название или kpID]` — исправить номера сезонов и серий у уже загруженных видео\n"
         "• `/edit [название | ID | kpID | ссылка]` — изменить название, постер, KP/IMDb, сотрудничество или ТГК обсуждение\n"
         "• `/del [название | ID | kpID | ссылка]` — удалить фильм или сериал (или отдельную серию) из канала и каталога\n"
+        "• `/purge <ID | kpID | ttID | tmdbID | название> [now]` — **100% полное удаление** (каналы, PUBLIC_CHANNEL, сайт, мета, кэши + бан от повторного появления)\n"
+        "• `/purged` — список полностью удалённых и заблокированных ID\n"
+        "• `/unpurge <ID>` — снять блокировку с удалённого ID\n"
         "• `/regrab <название или kpID>` — удалить старые серии из хранилищ и перезагрузить сериал заново\n"
         "• `/sync_site [dry]` — принудительно отправить весь каталог (с KP/TMDB/IMDb ID) на сайт по Webhook\n"
         "• `/intro` — загрузить, включить/выключить или удалить интро-заставку перед фильмами\n"
@@ -9752,6 +9948,815 @@ async def handle_regrab(event):
         parse_mode="html",
     )
 
+
+# ------------------------------------------------------------------
+# /purge — 100% Complete Media Removal (DMCA / Legal Takedown)
+# ------------------------------------------------------------------
+_PURGE_PENDING: dict[str, dict[str, Any]] = {}
+
+
+def _parse_purge_identifiers(raw_query: str) -> dict[str, Any]:
+    """Parse any ID format (KP, IMDb, TMDB, code ID, stream/watch/film/meta URL, or title)."""
+    q = (raw_query or "").strip()
+    out: dict[str, Any] = {
+        "raw": q,
+        "kp_id": None,
+        "imdb_id": None,
+        "tmdb_id": None,
+        "storage_key": None,
+        "title_query": "",
+        "numeric_ambiguous": None,
+    }
+    if not q:
+        return out
+
+    # Extract identifier from URLs like /stream/g12, /watch/245, /film/kp12345, /film/12345/meta, /meta/tt123
+    url_m = re.search(r"/(?:stream|watch|film|meta)/([^\s/?#]+)", q, re.IGNORECASE)
+    token = url_m.group(1) if url_m else q.split()[0]
+    tok_low = token.strip().lower()
+
+    # Check explicit kp_123 / kp123
+    kp_m = re.fullmatch(r"kp[_-]?(\d+)", tok_low)
+    if kp_m:
+        out["kp_id"] = int(kp_m.group(1))
+        return out
+
+    # Check IMDb tt1234567
+    imdb_val = parse_imdb_id(tok_low)
+    if imdb_val:
+        out["imdb_id"] = imdb_val
+        return out
+
+    # Check explicit tmdb_123 / tmdb123
+    tmdb_m = re.fullmatch(r"tmdb[_-]?(\d+)", tok_low)
+    if tmdb_m:
+        out["tmdb_id"] = int(tmdb_m.group(1))
+        return out
+
+    # Check pure digits: could be KP ID, TMDB ID, or storage msg ID
+    if tok_low.isdigit() and len(q.split()) == 1:
+        num = int(tok_low)
+        out["numeric_ambiguous"] = num
+        return out
+
+    # Check prefixed storage code (e.g. br2454, g123, kn-000001)
+    if len(q.split()) == 1:
+        norm_tok = re.sub(r"^kn-0*", "", tok_low) if tok_low.startswith("kn-") else tok_low
+        try:
+            st, mid = parse_storage_token(norm_tok)
+            out["storage_key"] = make_storage_key(st, mid)
+            return out
+        except ValueError:
+            pass
+        if tok_low.startswith("kn-") and norm_tok.isdigit():
+            st, mid = "bin", int(norm_tok)
+            out["storage_key"] = make_storage_key(st, mid)
+            return out
+
+    out["title_query"] = q
+    return out
+
+
+def _collect_purge_plan(raw_query: str, reply_target: tuple[str, int] | None = None) -> dict[str, Any]:
+    """Transitively collect EVERY trace of a movie/series across catalog, exports, extras, and caches."""
+    parsed = _parse_purge_identifiers(raw_query)
+    if reply_target and not parsed["raw"]:
+        parsed["storage_key"] = make_storage_key(reply_target[0], reply_target[1])
+
+    kp_ids: set[int] = set()
+    imdb_ids: set[str] = set()
+    tmdb_ids: set[int] = set()
+    storage_keys: set[str] = set()
+    codes: set[str] = set()
+    titles: set[str] = set()
+    title_keys: set[str] = set()
+    extras_keys: set[str] = set()
+    extras_meta_msgs: list[tuple[str, int]] = []
+    export_hits = 0
+
+    def _add_title(t: str) -> None:
+        clean_t = _series_base_title(str(t or "")).strip()
+        if clean_t and clean_t != "Видео":
+            titles.add(clean_t)
+            tk = _series_match_key(clean_t)
+            if tk and len(tk) >= 2:
+                title_keys.add(tk)
+
+    def _harvest_entry(s_key: str, entry: dict[str, Any]) -> None:
+        storage_keys.add(s_key)
+        st, mid = parse_storage_key(s_key)
+        c_val = str(entry.get("code") or build_code_id(st, mid)).strip()
+        if c_val:
+            codes.add(c_val)
+        ek = entry.get("kp_id")
+        if ek and str(ek).isdigit():
+            kp_ids.add(int(ek))
+        ei = parse_imdb_id(str(entry.get("imdb_id") or ""))
+        if ei:
+            imdb_ids.add(ei)
+        et = entry.get("tmdb_id")
+        if et and str(et).isdigit():
+            tmdb_ids.add(int(et))
+        if entry.get("title"):
+            _add_title(str(entry["title"]))
+
+    # Seed from parsed identifier
+    if parsed["kp_id"]:
+        kp_ids.add(int(parsed["kp_id"]))
+    if parsed["imdb_id"]:
+        imdb_ids.add(parsed["imdb_id"])
+    if parsed["tmdb_id"]:
+        tmdb_ids.add(int(parsed["tmdb_id"]))
+    if parsed["storage_key"]:
+        sk = parsed["storage_key"]
+        storage_keys.add(sk)
+        if sk in CATALOG:
+            _harvest_entry(sk, CATALOG[sk])
+        else:
+            st, mid = parse_storage_key(sk)
+            codes.add(build_code_id(st, mid))
+
+    if parsed["numeric_ambiguous"] is not None:
+        num = int(parsed["numeric_ambiguous"])
+        matched_kp = any(
+            (e.get("kp_id") and str(e["kp_id"]).isdigit() and int(e["kp_id"]) == num)
+            for e in CATALOG.values()
+        ) or any(
+            (r.get("kp_id") and str(r["kp_id"]).isdigit() and int(r["kp_id"]) == num)
+            for r in (grabber.export_records or [])
+        ) or (num in kinopoisk_client._cache)
+        bin_sk = make_storage_key("bin", num)
+        forum_sk = make_storage_key("forum", num)
+        if matched_kp:
+            kp_ids.add(num)
+        elif bin_sk in CATALOG:
+            _harvest_entry(bin_sk, CATALOG[bin_sk])
+        elif FORUM_GROUP and forum_sk in CATALOG:
+            _harvest_entry(forum_sk, CATALOG[forum_sk])
+        else:
+            # Treat unknown bare number as KP ID AND also check as bin message ID
+            kp_ids.add(num)
+            storage_keys.add(bin_sk)
+            codes.add(build_code_id("bin", num))
+
+    if parsed["title_query"]:
+        _add_title(parsed["title_query"])
+
+    # Enrich seed IDs from caches (kp <-> imdb <-> tmdb <-> title)
+    def _expand_from_caches() -> bool:
+        changed = False
+        for kid in list(kp_ids):
+            km = kinopoisk_client._cache_get(kid)
+            if km:
+                if km.title:
+                    prev_len = len(titles)
+                    _add_title(km.title)
+                    if len(titles) > prev_len:
+                        changed = True
+                if getattr(km, "original_title", None):
+                    _add_title(km.original_title)
+            tm = tmdb_client.lookup_cached(kp_id=kid)
+            if tm:
+                if tm.tmdb_id and int(tm.tmdb_id) not in tmdb_ids:
+                    tmdb_ids.add(int(tm.tmdb_id))
+                    changed = True
+                ti = parse_imdb_id(tm.imdb_id or "")
+                if ti and ti not in imdb_ids:
+                    imdb_ids.add(ti)
+                    changed = True
+                if tm.title:
+                    _add_title(tm.title)
+                if tm.original_title:
+                    _add_title(tm.original_title)
+        for iid in list(imdb_ids):
+            tm = tmdb_client.lookup_cached(imdb_id=iid)
+            if tm:
+                if tm.tmdb_id and int(tm.tmdb_id) not in tmdb_ids:
+                    tmdb_ids.add(int(tm.tmdb_id))
+                    changed = True
+                if tm.title:
+                    _add_title(tm.title)
+                if tm.original_title:
+                    _add_title(tm.original_title)
+            om = omdb_client.lookup_cached(imdb_id=iid)
+            if om and om.title:
+                _add_title(om.title)
+        for tid in list(tmdb_ids):
+            tm = tmdb_client.get_by_tmdb_cached(tid)
+            if tm:
+                ti = parse_imdb_id(tm.imdb_id or "")
+                if ti and ti not in imdb_ids:
+                    imdb_ids.add(ti)
+                    changed = True
+                if tm.title:
+                    _add_title(tm.title)
+                if tm.original_title:
+                    _add_title(tm.original_title)
+        return changed
+
+    _expand_from_caches()
+
+    # Check if we should match by title_keys:
+    # Only match CATALOG by title when the user passed a title query OR when we found no explicit IDs.
+    use_title_match = bool(parsed["title_query"])
+
+    # Transitive sweep over CATALOG & export_records
+    for _ in range(3):
+        changed = False
+        for s_key, item in list(CATALOG.items()):
+            if s_key in storage_keys:
+                continue
+            item_kp = int(item["kp_id"]) if (item.get("kp_id") and str(item["kp_id"]).isdigit()) else None
+            item_imdb = parse_imdb_id(str(item.get("imdb_id") or ""))
+            item_tmdb = int(item["tmdb_id"]) if (item.get("tmdb_id") and str(item["tmdb_id"]).isdigit()) else None
+            if not item_tmdb and (item_kp or item_imdb):
+                tm_l = tmdb_client.lookup_cached(kp_id=item_kp, imdb_id=item_imdb)
+                if tm_l and tm_l.tmdb_id:
+                    item_tmdb = int(tm_l.tmdb_id)
+            item_tk = _series_match_key(str(item.get("title") or ""))
+            hit = (
+                (item_kp is not None and item_kp in kp_ids)
+                or (item_imdb and item_imdb in imdb_ids)
+                or (item_tmdb is not None and item_tmdb in tmdb_ids)
+                or (use_title_match and item_tk and item_tk in title_keys)
+            )
+            if hit:
+                _harvest_entry(s_key, item)
+                changed = True
+
+        for rec in list(grabber.export_records or []):
+            r_kp = int(rec["kp_id"]) if (rec.get("kp_id") and str(rec["kp_id"]).isdigit()) else None
+            r_imdb = parse_imdb_id(str(rec.get("imdb_id") or ""))
+            r_tmdb = int(rec["tmdb_id"]) if (rec.get("tmdb_id") and str(rec["tmdb_id"]).isdigit()) else None
+            r_tk = _series_match_key(str(rec.get("title") or ""))
+            ep_hit = False
+            ep_skeys: list[str] = []
+            for sk_name in ("seasons", "en_seasons"):
+                for s_obj in rec.get(sk_name) or []:
+                    for ep in s_obj.get("episodes") or []:
+                        u = str(ep.get("url") or "").strip()
+                        if "/stream/" in u:
+                            tok = u.rsplit("/stream/", 1)[-1].split("?", 1)[0].split("#", 1)[0].strip()
+                            try:
+                                st, mid = parse_storage_token(tok)
+                                esk = make_storage_key(st, mid)
+                                ep_skeys.append(esk)
+                                if esk in storage_keys:
+                                    ep_hit = True
+                            except Exception:
+                                pass
+            if (
+                ep_hit
+                or (r_kp is not None and r_kp in kp_ids)
+                or (r_imdb and r_imdb in imdb_ids)
+                or (r_tmdb is not None and r_tmdb in tmdb_ids)
+                or (use_title_match and r_tk and r_tk in title_keys)
+            ):
+                if r_kp is not None and r_kp not in kp_ids:
+                    kp_ids.add(r_kp)
+                    changed = True
+                if r_imdb and r_imdb not in imdb_ids:
+                    imdb_ids.add(r_imdb)
+                    changed = True
+                if r_tmdb is not None and r_tmdb not in tmdb_ids:
+                    tmdb_ids.add(r_tmdb)
+                    changed = True
+                if rec.get("title"):
+                    _add_title(str(rec["title"]))
+                for esk in ep_skeys:
+                    if esk not in storage_keys:
+                        storage_keys.add(esk)
+                        st, mid = parse_storage_key(esk)
+                        codes.add(build_code_id(st, mid))
+                        changed = True
+
+        if _expand_from_caches():
+            changed = True
+        if not changed:
+            break
+
+    # Count matching export records
+    for rec in list(grabber.export_records or []):
+        r_kp = int(rec["kp_id"]) if (rec.get("kp_id") and str(rec["kp_id"]).isdigit()) else None
+        r_imdb = parse_imdb_id(str(rec.get("imdb_id") or ""))
+        r_tk = _series_match_key(str(rec.get("title") or ""))
+        if (
+            (r_kp is not None and r_kp in kp_ids)
+            or (r_imdb and r_imdb in imdb_ids)
+            or (use_title_match and r_tk and r_tk in title_keys)
+        ):
+            export_hits += 1
+
+    # Match TITLE_EXTRAS entries (and their Telegram forum topic messages)
+    for gk, ext in list(TITLE_EXTRAS.items()):
+        gk_low = gk.lower()
+        match_ext = (
+            any(gk_low == f"kp:{kid}" for kid in kp_ids)
+            or any(gk_low == f"imdb:{iid}" for iid in imdb_ids)
+            or any(gk_low == f"title:{tk}" for tk in title_keys if use_title_match)
+        )
+        if not match_ext:
+            ext_title = _series_match_key(str(ext.get("title") or ""))
+            if use_title_match and ext_title and ext_title in title_keys:
+                match_ext = True
+        if match_ext:
+            extras_keys.add(gk)
+            m_mid = ext.get("meta_msg_id")
+            if m_mid and str(m_mid).isdigit():
+                m_st = str(ext.get("meta_storage") or ("forum" if FORUM_GROUP else "bin"))
+                extras_meta_msgs.append((m_st, int(m_mid)))
+
+    # Pick display title
+    display_title = ""
+    for kid in sorted(kp_ids):
+        km = kinopoisk_client._cache_get(kid)
+        if km and km.title:
+            display_title = km.title
+            break
+    if not display_title and titles:
+        display_title = sorted(titles, key=len)[0]
+    if not display_title:
+        display_title = parsed["raw"] or "Неизвестный тайтл"
+
+    return {
+        "raw": parsed["raw"],
+        "display_title": display_title,
+        "kp_ids": sorted(kp_ids),
+        "imdb_ids": sorted(imdb_ids),
+        "tmdb_ids": sorted(tmdb_ids),
+        "storage_keys": sorted(storage_keys),
+        "codes": sorted(codes),
+        "titles": sorted(titles),
+        "title_keys": sorted(title_keys),
+        "use_title_match": use_title_match,
+        "extras_keys": sorted(extras_keys),
+        "extras_meta_msgs": extras_meta_msgs,
+        "export_hits": export_hits,
+    }
+
+
+def _format_purge_preview(plan: dict[str, Any]) -> str:
+    id_lines = []
+    if plan["kp_ids"]:
+        id_lines.append("• <b>KP:</b> " + ", ".join(f"<code>kp{x}</code>" for x in plan["kp_ids"]))
+    if plan["imdb_ids"]:
+        id_lines.append("• <b>IMDb:</b> " + ", ".join(f"<code>{x}</code>" for x in plan["imdb_ids"]))
+    if plan["tmdb_ids"]:
+        id_lines.append("• <b>TMDB:</b> " + ", ".join(f"<code>tmdb{x}</code>" for x in plan["tmdb_ids"]))
+    if plan["codes"]:
+        sample_codes = plan["codes"][:12]
+        more = f" (+ ещё {len(plan['codes']) - 12})" if len(plan["codes"]) > 12 else ""
+        id_lines.append("• <b>Коды:</b> " + ", ".join(f"<code>{html.escape(c)}</code>" for c in sample_codes) + more)
+
+    bin_cnt = sum(1 for sk in plan["storage_keys"] if parse_storage_key(sk)[0] == "bin")
+    forum_cnt = sum(1 for sk in plan["storage_keys"] if parse_storage_key(sk)[0] == "forum")
+    ids_block = "\n".join(id_lines) if id_lines else "• <i>Явных ID не найдено (поиск будет по каналам и блок-листу)</i>"
+    pub_note = "\n• <b>PUBLIC_CHANNEL:</b> будет просканирован и очищен" if PUBLIC_CHANNEL else ""
+
+    return (
+        f"🚨 <b>ПОЛНОЕ УДАЛЕНИЕ (PURGE / DMCA)</b>\n\n"
+        f"🎬 <b>{html.escape(plan['display_title'])}</b>\n\n"
+        f"{ids_block}\n\n"
+        f"📦 <b>Найдено к удалению:</b>\n"
+        f"• <b>BIN_CHANNEL:</b> <code>{bin_cnt}</code> шт.\n"
+        f"• <b>FORUM_GROUP:</b> <code>{forum_cnt}</code> шт.\n"
+        f"• <b>Доп. записи (TITLE_EXTRAS):</b> <code>{len(plan['extras_keys'])}</code> шт.\n"
+        f"• <b>Экспорт (grabbed_export):</b> <code>{plan['export_hits']}</code> шт.{pub_note}\n\n"
+        f"🛡 Также будут очищены все кэши (KP/TMDB/OMDb/сайт/SEO), отправлен webhook и ID попадут в <b>вечный блок-лист</b> (ссылки начнут отдавать <code>410 Gone</code>).\n\n"
+        f"⚠️ <b>Действие необратимо!</b>"
+    )
+
+
+async def _execute_purge_plan(plan: dict[str, Any], status_msg=None) -> str:
+    kp_set = set(plan["kp_ids"])
+    imdb_set = set(plan["imdb_ids"])
+    tmdb_set = set(plan["tmdb_ids"])
+    title_key_set = set(plan["title_keys"])
+    code_set_low = {c.lower() for c in plan["codes"]}
+    ids_to_delete: dict[str, set[int]] = {"bin": set(), "forum": set(), "public": set()}
+
+    for sk in plan["storage_keys"]:
+        st, mid = parse_storage_key(sk)
+        if st in ids_to_delete:
+            ids_to_delete[st].add(int(mid))
+    for m_st, m_mid in plan["extras_meta_msgs"]:
+        if m_st in ids_to_delete:
+            ids_to_delete[m_st].add(int(m_mid))
+
+    def _msg_matches_purge(msg, *, is_public: bool = False) -> bool:
+        if not msg or getattr(msg, "action", None) is not None:
+            return False
+        if is_intro_storage_message(msg):
+            return False
+        raw_t = msg.raw_text or ""
+        low_t = raw_t.lower()
+        kp_m = KP_TEXT_RE.search(raw_t)
+        if kp_m and int(kp_m.group(1)) in kp_set:
+            return True
+        imdb_m = re.search(r"\b(tt\d{6,10})\b", raw_t, re.IGNORECASE)
+        if imdb_m and imdb_m.group(1).lower() in imdb_set:
+            return True
+        if code_set_low and any(re.search(rf"(?<![a-z0-9]){re.escape(c)}(?![a-z0-9])", low_t) for c in code_set_low if len(c) >= 3):
+            return True
+        if is_public or plan.get("use_title_match"):
+            m_title = extract_clean_title(msg, "")
+            poster_t = ""
+            if not m_title or m_title == "Видео":
+                pm = re.search(r"🖼\s*Постер:\s*(?!https?://)(.+)", raw_t)
+                if pm:
+                    poster_t = pm.group(1).strip()
+            mk = _series_match_key(poster_t or m_title)
+            if mk and mk in title_key_set:
+                return True
+        return False
+
+    user_ready = False
+    if user_client is not None:
+        try:
+            if not user_client.is_connected():
+                await asyncio.wait_for(user_client.connect(), timeout=10.0)
+            user_ready = bool(await asyncio.wait_for(user_client.is_user_authorized(), timeout=8.0))
+        except Exception:
+            user_ready = False
+
+    # Build search terms for server-side Telegram search across ALL channels
+    search_terms: list[str] = []
+    for kid in plan["kp_ids"][:2]:
+        search_terms.append(f"kp{kid}")
+    for iid in plan["imdb_ids"][:2]:
+        search_terms.append(iid)
+    for c in plan["codes"][:5]:
+        if c not in search_terms:
+            search_terms.append(c)
+    if plan["display_title"] and plan["display_title"] != plan["raw"]:
+        search_terms.append(plan["display_title"])
+    elif plan["titles"]:
+        search_terms.append(plan["titles"][0])
+
+    chats_to_scan: list[tuple[str, int]] = [("bin", BIN_CHANNEL)]
+    if FORUM_GROUP:
+        chats_to_scan.append(("forum", FORUM_GROUP))
+    if PUBLIC_CHANNEL and PUBLIC_CHANNEL not in (BIN_CHANNEL, FORUM_GROUP):
+        chats_to_scan.append(("public", PUBLIC_CHANNEL))
+
+    if status_msg:
+        try:
+            await status_msg.edit(
+                f"🔍 <i>Сканирую все каналы и хранилища для</i> <b>{html.escape(plan['display_title'])}</b>...",
+                parse_mode="html",
+            )
+        except Exception:
+            pass
+
+    for st_name, chat_id in chats_to_scan:
+        is_pub = (st_name == "public")
+        if user_ready and search_terms:
+            for term in search_terms[:8]:
+                try:
+                    async def _do_search(q=term, cid=chat_id):
+                        res_msgs = []
+                        async for m in user_client.iter_messages(cid, search=q, limit=250):
+                            res_msgs.append(m)
+                        return res_msgs
+                    found = await asyncio.wait_for(_do_search(), timeout=15.0)
+                    for m in found:
+                        if _msg_matches_purge(m, is_public=is_pub):
+                            ids_to_delete[st_name].add(int(m.id))
+                except Exception as se:
+                    logger.debug(f"/purge search failed ({st_name}, {term}): {se}")
+
+        # Also scan nearby messages around known IDs (catches poster posts) + unsynced tail for bin/forum
+        if not is_pub:
+            known = sorted(ids_to_delete[st_name])
+            nearby_ids: list[int] = []
+            if known:
+                ranges: list[list[int]] = []
+                for mid in known:
+                    lo, hi = max(1, mid - 12), mid + 15
+                    if ranges and lo <= ranges[-1][1] + 1:
+                        ranges[-1][1] = max(ranges[-1][1], hi)
+                    else:
+                        ranges.append([lo, hi])
+                known_set = set(known)
+                for lo, hi in ranges:
+                    for c_mid in range(lo, hi + 1):
+                        if c_mid not in known_set:
+                            nearby_ids.append(c_mid)
+            max_cat = max(
+                (parse_storage_key(k)[1] for k in CATALOG.keys() if parse_storage_key(k)[0] == st_name),
+                default=0,
+            )
+            tail_start = max(max_cat, known[-1] if known else 0) + 1
+            for batch in [nearby_ids[i : i + 100] for i in range(0, len(nearby_ids), 100)]:
+                try:
+                    msgs = await asyncio.wait_for(bot.get_messages(chat_id, ids=batch), timeout=20.0)
+                    for m in msgs or []:
+                        if _msg_matches_purge(m, is_public=False):
+                            ids_to_delete[st_name].add(int(m.id))
+                except Exception:
+                    pass
+                await asyncio.sleep(0.06)
+            if tail_start > 1:
+                cur = tail_start
+                empty_b = 0
+                for _ in range(15):
+                    try:
+                        msgs = await asyncio.wait_for(bot.get_messages(chat_id, ids=list(range(cur, cur + 100))), timeout=20.0)
+                    except Exception:
+                        break
+                    found_any = False
+                    for m in msgs or []:
+                        if not m:
+                            continue
+                        found_any = True
+                        if _msg_matches_purge(m, is_public=False):
+                            ids_to_delete[st_name].add(int(m.id))
+                    if found_any:
+                        empty_b = 0
+                    else:
+                        empty_b += 1
+                        if empty_b >= 2:
+                            break
+                    cur += 100
+                    await asyncio.sleep(0.08)
+
+    # 1. IMMEDIATELY write to permanent blocklist FIRST so site/API/stream return 410 Gone even mid-delete
+    all_dead_storage_keys: set[str] = set()
+    for st_name in ("bin", "forum"):
+        for mid in ids_to_delete[st_name]:
+            all_dead_storage_keys.add(make_storage_key(st_name, mid))
+
+    _record_purged_media(
+        storage_keys=all_dead_storage_keys,
+        kp_ids=kp_set,
+        imdb_ids=imdb_set,
+        tmdb_ids=tmdb_set,
+        title=plan["display_title"],
+        reason="dmca",
+    )
+
+    # 2. Delete messages from ALL Telegram storages (BIN_CHANNEL, FORUM_GROUP, PUBLIC_CHANNEL)
+    deleted_counts: dict[str, int] = {"bin": 0, "forum": 0, "public": 0}
+    tg_errors: list[str] = []
+    chat_map = {st: cid for st, cid in chats_to_scan}
+    for st_name, msg_set in ids_to_delete.items():
+        if not msg_set or st_name not in chat_map:
+            continue
+        chat_id = chat_map[st_name]
+        sorted_ids = sorted(msg_set)
+        for i in range(0, len(sorted_ids), 100):
+            chunk = sorted_ids[i : i + 100]
+            chunk_del = 0
+            try:
+                res = await asyncio.wait_for(bot.delete_messages(chat_id, chunk), timeout=20.0)
+                pts = _tg_affected_count(res)
+                chunk_del = min(pts, len(chunk)) if pts > 0 else 0
+            except FloodWaitError as fw:
+                await asyncio.sleep(min(int(fw.seconds) + 1, 120))
+                try:
+                    res = await asyncio.wait_for(bot.delete_messages(chat_id, chunk), timeout=20.0)
+                    pts = _tg_affected_count(res)
+                    chunk_del = min(pts, len(chunk)) if pts > 0 else 0
+                except Exception as e2:
+                    tg_errors.append(f"{st_name}: {e2}")
+            except Exception as e1:
+                tg_errors.append(f"{st_name}: {e1}")
+
+            if chunk_del == 0 and user_ready and user_client is not None:
+                try:
+                    u_res = await asyncio.wait_for(user_client.delete_messages(chat_id, chunk), timeout=20.0)
+                    u_pts = _tg_affected_count(u_res)
+                    if u_pts > 0:
+                        chunk_del = min(u_pts, len(chunk))
+                except Exception as ue:
+                    tg_errors.append(f"{st_name}(user): {ue}")
+            deleted_counts[st_name] += chunk_del
+
+    # 3. Remove from CATALOG & DISABLED_IDS
+    removed_catalog = 0
+    disabled_changed = False
+    for s_key in list(CATALOG.keys()):
+        item = CATALOG.get(s_key) or {}
+        if (
+            s_key in all_dead_storage_keys
+            or is_purged_media(s_key=s_key, kp_id=item.get("kp_id"), imdb_id=item.get("imdb_id"))
+        ):
+            CATALOG.pop(s_key, None)
+            removed_catalog += 1
+            if s_key in DISABLED_IDS:
+                DISABLED_IDS.discard(s_key)
+                disabled_changed = True
+    save_catalog(CATALOG)
+    if disabled_changed:
+        save_disabled_ids(DISABLED_IDS)
+
+    # 4. Remove from TITLE_EXTRAS
+    removed_extras = 0
+    for gk in list(plan["extras_keys"]):
+        if TITLE_EXTRAS.pop(gk, None) is not None:
+            removed_extras += 1
+    if removed_extras:
+        save_title_extras(TITLE_EXTRAS)
+
+    # 5. Clean grabber.export_records (seasons + en_seasons) & grabbed.json
+    grabber.prune_dead_msg_ids(all_dead_storage_keys)
+    removed_grabbed = 0
+    removed_exports = 0
+    for kid in kp_set:
+        removed_grabbed += grabber.unmark_grabbed(kp_id=kid)
+        removed_exports += grabber.remove_export_record(kp_id=kid)
+    for iid in imdb_set:
+        removed_grabbed += grabber.unmark_grabbed(imdb_id=iid)
+        removed_exports += grabber.remove_export_record(imdb_id=iid)
+    if plan.get("use_title_match"):
+        for t in plan["titles"]:
+            removed_grabbed += grabber.unmark_grabbed(title=t)
+            removed_exports += grabber.remove_export_record(title=t)
+
+    # 6. Purge persistent metadata caches (KP, TMDB, OMDb)
+    cache_kp = kinopoisk_client.purge_cache(kp_ids=kp_set) if hasattr(kinopoisk_client, "purge_cache") else 0
+    cache_tmdb = tmdb_client.purge_cache(tmdb_ids=tmdb_set, kp_ids=kp_set, imdb_ids=imdb_set) if hasattr(tmdb_client, "purge_cache") else 0
+    cache_omdb = omdb_client.purge_cache(imdb_ids=imdb_set) if hasattr(omdb_client, "purge_cache") else 0
+
+    # 7. Clear ALL runtime caches (site, Mini App, /meta, SEO, sitemap, stream)
+    _invalidate_all_runtime_caches()
+
+    # 8. Notify external sites via webhook
+    stream_tokens = [build_stream_token(*parse_storage_key(sk)) for sk in sorted(all_dead_storage_keys)]
+    if SITE_WEBHOOK_URL:
+        _schedule_site_webhook(
+            _post_site_webhook_payload({
+                "event": "media.deleted",
+                "purged": True,
+                "bot_id": f"kp_{plan['kp_ids'][0]}" if plan["kp_ids"] else (plan["imdb_ids"][0] if plan["imdb_ids"] else None),
+                "kp_id": plan["kp_ids"][0] if plan["kp_ids"] else None,
+                "imdb_id": plan["imdb_ids"][0] if plan["imdb_ids"] else None,
+                "tmdb_id": plan["tmdb_ids"][0] if plan["tmdb_ids"] else None,
+                "stream_ids": stream_tokens,
+            })
+        )
+
+    pub_line = f"\n• Удалено из <b>PUBLIC_CHANNEL</b>: <code>{deleted_counts['public']}</code> / <code>{len(ids_to_delete['public'])}</code>" if PUBLIC_CHANNEL else ""
+    err_line = ""
+    if tg_errors:
+        err_line = (
+            f"\n\n⚠️ <b>Замечания Telegram:</b> <code>{html.escape('; '.join(tg_errors)[:220])}</code>\n"
+            f"<i>Не переживайте: ID уже в вечном блок-листе — на сайте, в /meta, API и стриме отдаётся 410 Gone.</i>"
+        )
+
+    return (
+        f"✅ <b>100% УДАЛЕНИЕ ЗАВЕРШЕНО!</b>\n\n"
+        f"🎬 <b>{html.escape(plan['display_title'])}</b>\n\n"
+        f"• Удалено из <b>BIN_CHANNEL</b>: <code>{deleted_counts['bin']}</code> / <code>{len(ids_to_delete['bin'])}</code>\n"
+        f"• Удалено из <b>FORUM_GROUP</b>: <code>{deleted_counts['forum']}</code> / <code>{len(ids_to_delete['forum'])}</code>{pub_line}\n"
+        f"• Удалено из <b>каталога сайта</b>: <code>{removed_catalog}</code>\n"
+        f"• Удалено из <b>TITLE_EXTRAS</b>: <code>{removed_extras}</code>\n"
+        f"• Удалено из <b>экспорта / grabbed</b>: <code>{removed_exports}</code> / <code>{removed_grabbed}</code>\n"
+        f"• Очищено кэшей (<b>KP / TMDB / OMDb</b>): <code>{cache_kp} / {cache_tmdb} / {cache_omdb}</code>\n"
+        f"• <b>Блок-лист (410 Gone):</b> включён навсегда ✅\n"
+        f"• <b>Кэши сайта, /meta и SEO:</b> полностью сброшены ✅"
+        f"{err_line}"
+    )
+
+
+async def _handle_purge_callback(event, data: str) -> None:
+    if data == "purge:cancel":
+        await event.answer("Отменено")
+        try:
+            await event.edit("✖️ <i>Полное удаление отменено.</i>", parse_mode="html")
+        except Exception:
+            pass
+        return
+    if data.startswith("purge:go:"):
+        tok = data[len("purge:go:"):]
+        plan = _PURGE_PENDING.pop(tok, None)
+        if not plan:
+            await event.answer("Запрос устарел, повторите /purge.", alert=True)
+            return
+        await event.answer("Начинаю 100% удаление...")
+        status_msg = await event.edit(
+            f"💥 <i>Выполняю полное удаление</i> <b>{html.escape(plan['display_title'])}</b>...",
+            parse_mode="html",
+        )
+        report = await _execute_purge_plan(plan, status_msg=status_msg)
+        await status_msg.edit(report, parse_mode="html")
+
+
+@bot.on(events.NewMessage(pattern=r"^/(?:purge|nuke|dmca|del_all|delall|ban_film|remove_all)(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_purge_command(event):
+    """100% delete a movie/series from all Telegram channels, catalog, exports, extras, caches, and blocklist."""
+    if not is_owner(event):
+        return
+    raw_text = (event.raw_text or "").strip()
+    arg = re.sub(r"^/(?:purge|nuke|dmca|del_all|delall|ban_film|remove_all)(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
+
+    force_now = False
+    if arg:
+        parts = arg.split()
+        if parts[-1].lower() in ("now", "yes", "force", "!", "да"):
+            force_now = True
+            arg = " ".join(parts[:-1]).strip()
+
+    reply_target = None
+    if not arg and event.is_reply:
+        reply_target = await resolve_command_target(event)
+
+    if not arg and not reply_target:
+        await event.respond(
+            "🚨 <b>Полное удаление фильма (PURGE / DMCA)</b>\n\n"
+            "Удаляет тайтл <b>на 100%</b> из всех каналов (<code>BIN_CHANNEL</code>, <code>FORUM_GROUP</code>, <code>PUBLIC_CHANNEL</code>), "
+            "каталога сайта, <code>/meta</code>, <code>TITLE_EXTRAS</code>, экспортов, кэшей KP/TMDB/OMDb и добавляет ID в <b>вечный блок-лист</b> (<code>410 Gone</code>).\n\n"
+            "<b>Примеры:</b>\n"
+            "<code>/purge kp1032606</code>\n"
+            "<code>/purge tt1375666</code>\n"
+            "<code>/purge tmdb27205</code>\n"
+            "<code>/purge br2454</code> или <code>/purge g123</code>\n"
+            "<code>/purge 1032606</code>\n"
+            "<code>/purge Название фильма</code>\n"
+            "Добавьте <code>now</code> в конце для мгновенного удаления без подтверждения.\n\n"
+            "Список заблокированных: <code>/purged</code> · Снять блок: <code>/unpurge &lt;ID&gt;</code>",
+            parse_mode="html",
+        )
+        return
+
+    plan = _collect_purge_plan(arg, reply_target=reply_target)
+    if force_now:
+        status_msg = await event.respond(
+            f"💥 <i>Выполняю мгновенное полное удаление</i> <b>{html.escape(plan['display_title'])}</b>...",
+            parse_mode="html",
+        )
+        report = await _execute_purge_plan(plan, status_msg=status_msg)
+        await status_msg.edit(report, parse_mode="html")
+        return
+
+    tok = secrets.token_hex(6)
+    _PURGE_PENDING[tok] = plan
+    # Keep pending dict small
+    if len(_PURGE_PENDING) > 40:
+        for old_k in list(_PURGE_PENDING.keys())[:-40]:
+            _PURGE_PENDING.pop(old_k, None)
+
+    await event.respond(
+        _format_purge_preview(plan),
+        parse_mode="html",
+        buttons=[
+            [Button.inline("💥 Удалить 100% навсегда", f"purge:go:{tok}".encode("utf-8"))],
+            [Button.inline("✖️ Отмена", b"purge:cancel")],
+        ],
+    )
+
+
+@bot.on(events.NewMessage(pattern=r"^/purged(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_purged_list(event):
+    if not is_owner(event):
+        return
+    kps = sorted(PURGED_DATA["kp_ids"])
+    imds = sorted(PURGED_DATA["imdb_ids"])
+    tmds = sorted(PURGED_DATA["tmdb_ids"])
+    sks = sorted(PURGED_DATA["storage_keys"])
+    if not (kps or imds or tmds or sks):
+        await event.respond("🛡 Блок-лист полностью удалённых фильмов пуст.", parse_mode="html")
+        return
+    lines = ["🛡 <b>Полностью удалённые и заблокированные ID (410 Gone):</b>\n"]
+    if kps:
+        lines.append("• <b>KP:</b> " + ", ".join(f"<code>kp{x}</code>" for x in kps[:40]))
+    if imds:
+        lines.append("• <b>IMDb:</b> " + ", ".join(f"<code>{x}</code>" for x in imds[:40]))
+    if tmds:
+        lines.append("• <b>TMDB:</b> " + ", ".join(f"<code>tmdb{x}</code>" for x in tmds[:40]))
+    lines.append(f"• <b>Заблокировано файлов (storage_keys):</b> <code>{len(sks)}</code>")
+    lines.append("\nСнять блок: <code>/unpurge &lt;ID&gt;</code>")
+    await event.respond("\n".join(lines), parse_mode="html")
+
+
+@bot.on(events.NewMessage(pattern=r"^/unpurge(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
+async def handle_unpurge_command(event):
+    if not is_owner(event):
+        return
+    raw_text = (event.raw_text or "").strip()
+    arg = re.sub(r"^/unpurge(?:@[A-Za-z0-9_]+)?", "", raw_text, count=1).strip()
+    if not arg:
+        await event.respond("Использование: <code>/unpurge kp12345</code> (или <code>tt...</code>, <code>tmdb...</code>, <code>br123</code>)", parse_mode="html")
+        return
+    parsed = _parse_purge_identifiers(arg)
+    s_keys = {parsed["storage_key"]} if parsed["storage_key"] else set()
+    kp_ids = {parsed["kp_id"]} if parsed["kp_id"] else set()
+    imdb_ids = {parsed["imdb_id"]} if parsed["imdb_id"] else set()
+    tmdb_ids = {parsed["tmdb_id"]} if parsed["tmdb_id"] else set()
+    if parsed["numeric_ambiguous"] is not None:
+        num = int(parsed["numeric_ambiguous"])
+        kp_ids.add(num)
+        tmdb_ids.add(num)
+        s_keys.add(make_storage_key("bin", num))
+        s_keys.add(make_storage_key("forum", num))
+    removed = _remove_purged_media(s_keys=s_keys, kp_ids=kp_ids, imdb_ids=imdb_ids, tmdb_ids=tmdb_ids)
+    _invalidate_all_runtime_caches()
+    if removed:
+        await event.respond(f"✅ Снято блокировок: <code>{removed}</code>. При необходимости выполните <code>/sync</code>.", parse_mode="html")
+    else:
+        await event.respond("ℹ️ Этот ID не найден в блок-листе.", parse_mode="html")
+
+
 @bot.on(events.NewMessage(pattern=r"^/grab(?:@[A-Za-z0-9_]+)?(?:\s|$)"))
 async def handle_grab(event):
     """Start background mass import of titles (one per line) from SOURCE_BOT."""
@@ -11674,7 +12679,16 @@ async def handle_stream(request, override_message_id: str | None = None, embed_a
 
     try:
         raw_target_id = override_message_id if override_message_id is not None else request.match_info["message_id"]
-        storage, msg_id, _ = await resolve_stream_target(raw_target_id, request)
+        if is_purged_media(
+            kp_id=parse_kp_token(raw_target_id),
+            imdb_id=parse_imdb_id(raw_target_id),
+        ):
+            return web.Response(
+                status=410,
+                headers={**common_cors, "Cache-Control": "no-cache, no-store, must-revalidate"},
+                text="Content permanently removed",
+            )
+        storage, msg_id, stream_kp_id = await resolve_stream_target(raw_target_id, request)
     except LookupError as nf:
         return web.Response(status=404, headers=common_cors, text=str(nf))
     except (ValueError, KeyError):
@@ -11684,6 +12698,12 @@ async def handle_stream(request, override_message_id: str | None = None, embed_a
         return web.Response(status=404, headers=common_cors, text="Forum storage is not configured")
 
     s_key = make_storage_key(storage, msg_id)
+    if is_purged_media(s_key=s_key, kp_id=stream_kp_id, imdb_id=(CATALOG.get(s_key) or {}).get("imdb_id")):
+        return web.Response(
+            status=410,
+            headers={**common_cors, "Cache-Control": "no-cache, no-store, must-revalidate"},
+            text="Content permanently removed",
+        )
     if s_key in DISABLED_IDS:
         return web.Response(
             status=403,
@@ -12048,6 +13068,8 @@ async def handle_watch(request):
         return web.Response(status=404, content_type="text/html", charset="utf-8", text="<h2>Хранилище FORUM_GROUP не настроено</h2>")
 
     s_key = make_storage_key(storage, msg_id)
+    if is_purged_media(s_key=s_key, kp_id=kp_id, imdb_id=(CATALOG.get(s_key) or {}).get("imdb_id")):
+        return web.Response(status=410, content_type="text/html", charset="utf-8", text="<h2>Контент полностью удалён</h2>")
     if s_key in DISABLED_IDS:
         return web.Response(status=403, content_type="text/html", charset="utf-8", text="<h2>Видео отключено</h2>")
 

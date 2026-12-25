@@ -194,6 +194,32 @@ class OmdbClient:
         except Exception as e:
             logger.warning(f"Failed to save {OMDB_CACHE_FILE}: {e}")
 
+    def purge_cache(self, *, imdb_ids: set[str] | list[str] | None = None) -> int:
+        """Remove matching records, aliases, and misses from omdb_cache.json."""
+        i_set = {str(x).strip().lower() for x in (imdb_ids or ()) if str(x).strip()}
+        if not i_set:
+            return 0
+        removed_keys: set[str] = set()
+        for rk, rec in list(self._records.items()):
+            r_iid = str(rec.get("imdb_id") or "").strip().lower()
+            if rk.strip().lower() in i_set or (r_iid and r_iid in i_set):
+                self._records.pop(rk, None)
+                removed_keys.add(rk)
+        for ak, target in list(self._alias_map.items()):
+            ak_low = ak.strip().lower()
+            if target in removed_keys or ak_low in i_set or any(ak_low == f"imdb:{iid}" for iid in i_set):
+                if target in self._records:
+                    self._records.pop(target, None)
+                    removed_keys.add(target)
+                self._alias_map.pop(ak, None)
+        for mk in list(self._misses.keys()):
+            mk_low = mk.strip().lower()
+            if any(iid in mk_low for iid in i_set):
+                self._misses.pop(mk, None)
+        if removed_keys:
+            self.save_cache()
+        return len(removed_keys)
+
     def _deserialize(self, raw: dict[str, Any]) -> OmdbMedia | None:
         try:
             iid = str(raw.get("imdb_id") or "").strip().lower()

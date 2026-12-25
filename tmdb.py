@@ -197,6 +197,48 @@ class TmdbClient:
         except Exception as e:
             logger.warning(f"Failed to save {TMDB_CACHE_FILE}: {e}")
 
+    def purge_cache(
+        self,
+        *,
+        tmdb_ids: set[int] | list[int] | None = None,
+        kp_ids: set[int] | list[int] | None = None,
+        imdb_ids: set[str] | list[str] | None = None,
+    ) -> int:
+        """Remove matching records, aliases, and misses from tmdb_cache.json."""
+        t_set = {int(x) for x in (tmdb_ids or ()) if str(x).isdigit()}
+        k_set = {f"kp:{int(x)}" for x in (kp_ids or ()) if str(x).isdigit()}
+        i_set = {str(x).strip().lower() for x in (imdb_ids or ()) if str(x).strip()}
+        removed_keys: set[str] = set()
+        for rk, rec in list(self._records.items()):
+            r_tid = rec.get("tmdb_id")
+            r_iid = str(rec.get("imdb_id") or "").strip().lower()
+            if (r_tid is not None and str(r_tid).isdigit() and int(r_tid) in t_set) or (r_iid and r_iid in i_set):
+                self._records.pop(rk, None)
+                removed_keys.add(rk)
+        for ak, target in list(self._alias_map.items()):
+            ak_low = ak.strip().lower()
+            if (
+                target in removed_keys
+                or ak_low in k_set
+                or any(ak_low == f"imdb:{iid}" or ak_low == iid for iid in i_set)
+                or any(ak_low == f"tmdb:{tid}" or ak_low.endswith(f":{tid}") for tid in t_set)
+            ):
+                if target in self._records:
+                    self._records.pop(target, None)
+                    removed_keys.add(target)
+                self._alias_map.pop(ak, None)
+        for mk in list(self._misses.keys()):
+            mk_low = mk.strip().lower()
+            if (
+                mk_low in k_set
+                or any(iid in mk_low for iid in i_set)
+                or any(f"tmdb:{tid}" in mk_low for tid in t_set)
+            ):
+                self._misses.pop(mk, None)
+        if removed_keys or t_set or k_set or i_set:
+            self.save_cache()
+        return len(removed_keys)
+
     def _deserialize(self, raw: dict[str, Any]) -> TmdbMedia | None:
         try:
             return TmdbMedia(

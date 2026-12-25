@@ -1806,37 +1806,54 @@ class GrabberManager:
             await self.sync_tail()
 
     def prune_dead_msg_ids(self, dead_keys: set[str]) -> None:
-        """Remove deleted storage keys from export_records and grabbed.json."""
+        """Remove deleted storage keys from export_records (including en_seasons) and grabbed.json."""
         if not dead_keys:
             return
         export_changed = False
         kept_records: list[dict[str, Any]] = []
-        removed_entries: list[tuple[str, int | None]] = []
+        removed_entries: list[tuple[str, int | None, str]] = []
 
-        for rec in self.export_records:
-            rec_had_dead = False
-            new_seasons: list[dict[str, Any]] = []
-            for s in rec.get("seasons") or []:
+        def _prune_season_list(raw_seasons: Any) -> tuple[list[dict[str, Any]], bool]:
+            changed_local = False
+            out_s: list[dict[str, Any]] = []
+            for s in raw_seasons or []:
                 new_eps: list[dict[str, Any]] = []
                 for ep in s.get("episodes") or []:
                     s_key = self._extract_storage_key_from_url(str(ep.get("url") or ""))
                     if s_key and s_key in dead_keys:
-                        rec_had_dead = True
-                        export_changed = True
+                        changed_local = True
                     else:
                         new_eps.append(ep)
                 if new_eps:
-                    new_seasons.append({**s, "episodes": new_eps})
+                    out_s.append({**s, "episodes": new_eps})
+            return out_s, changed_local
 
-            if new_seasons:
+        for rec in self.export_records:
+            new_seasons, ch_ru = _prune_season_list(rec.get("seasons"))
+            new_en_seasons, ch_en = _prune_season_list(rec.get("en_seasons"))
+            rec_had_dead = ch_ru or ch_en
+            if rec_had_dead:
+                export_changed = True
+
+            if new_seasons or new_en_seasons:
                 if rec_had_dead:
-                    rec = {**rec, "seasons": new_seasons}
-                kept_records.append(rec)
+                    updated = {**rec, "seasons": new_seasons}
+                    if "en_seasons" in rec:
+                        if new_en_seasons:
+                            updated["en_seasons"] = new_en_seasons
+                        else:
+                            updated.pop("en_seasons", None)
+                    kept_records.append(updated)
+                else:
+                    kept_records.append(rec)
             else:
                 if rec_had_dead:
-                    export_changed = True
                     rk = rec.get("kp_id")
-                    removed_entries.append((str(rec.get("title") or ""), int(rk) if rk and str(rk).isdigit() else None))
+                    removed_entries.append((
+                        str(rec.get("title") or ""),
+                        int(rk) if rk and str(rk).isdigit() else None,
+                        str(rec.get("imdb_id") or ""),
+                    ))
                 else:
                     kept_records.append(rec)
 
@@ -1844,8 +1861,8 @@ class GrabberManager:
             self.export_records = kept_records
             self._save_export_records()
 
-        for title_val, kp_val in removed_entries:
-            self.unmark_grabbed(title=title_val, kp_id=kp_val)
+        for title_val, kp_val, imdb_val in removed_entries:
+            self.unmark_grabbed(title=title_val, kp_id=kp_val, imdb_id=imdb_val)
 
     def prune_against_catalog(self, catalog: dict[str, dict[str, Any]]) -> None:
         """Synchronize grabbed.json and grabbed_export.json so deleted BIN_CHANNEL / FORUM_GROUP entries are removed."""
