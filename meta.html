@@ -81,39 +81,44 @@
       padding: calc(22px + var(--safe-top)) clamp(16px, 3vw, 32px) calc(56px + var(--safe-bottom));
     }
 
-    /* No site header bar — just a larger floating Kino+ logo in the corner + Liquid Glass actions */
+    /* No site header bar — just a large floating Kino+ logo in the corner + Liquid Glass actions */
     .corner-row {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 14px;
+      gap: 16px;
       flex-wrap: wrap;
-      margin-bottom: 24px;
+      margin-bottom: 30px;
+      min-height: 68px;
     }
 
     .logo-link {
       display: inline-flex;
       align-items: center;
-      gap: 12px;
+      gap: 10px;
       text-decoration: none;
       color: var(--text);
       flex-shrink: 0;
+      overflow: visible;
     }
 
     .logo-img {
-      height: 50px;
+      height: 108px;
       width: auto;
-      max-width: 210px;
+      max-width: 380px;
+      margin: -20px 0 -20px -10px;
       object-fit: contain;
+      object-position: left center;
       display: block;
-      filter: drop-shadow(0 6px 20px rgba(0, 0, 0, 0.65));
+      filter: drop-shadow(0 8px 24px rgba(0, 0, 0, 0.72));
     }
 
     .logo-fallback {
-      font-size: 32px;
+      font-size: 46px;
       font-weight: 800;
       letter-spacing: -0.04em;
       color: #ffffff;
+      line-height: 1;
     }
 
     .logo-tag {
@@ -122,10 +127,11 @@
       letter-spacing: 0.08em;
       text-transform: uppercase;
       color: var(--muted);
-      padding: 4px 9px;
+      padding: 4px 10px;
       border-radius: 999px;
       border: 1px solid var(--line);
       background: rgba(255, 255, 255, 0.04);
+      flex-shrink: 0;
     }
 
     .corner-actions {
@@ -770,8 +776,17 @@
     }
 
     @media (max-width: 560px) {
+      .corner-row {
+        margin-bottom: 22px;
+        min-height: 52px;
+      }
       .logo-img {
-        height: 42px;
+        height: 76px;
+        max-width: 260px;
+        margin: -14px 0 -14px -8px;
+      }
+      .logo-fallback {
+        font-size: 34px;
       }
       .detail-hero {
         gap: 16px;
