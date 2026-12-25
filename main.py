@@ -15045,6 +15045,7 @@ def create_app():
     app.router.add_get("/developer", handle_developer_page)
     app.router.add_get("/developer/", handle_developer_page)
     app.router.add_get("/film/{id}", handle_miniapp)
+    app.router.add_get("/film/{id}/meta", handle_miniapp)
     app.router.add_get(r"/film/{id}/season-{season:\d+}", handle_miniapp)
     app.router.add_get("/watch/{message_id}", handle_watch)
     app.router.add_get("/embed/{token}", handle_embed_player)

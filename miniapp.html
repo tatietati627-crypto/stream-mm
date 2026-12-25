@@ -2547,11 +2547,11 @@
       background: linear-gradient(
         180deg,
         rgba(0, 0, 0, 0.42) 0%,
-        rgba(0, 0, 0, 0.08) 22%,
-        rgba(0, 0, 0, 0.06) 40%,
-        rgba(0, 0, 0, 0.56) 66%,
-        rgba(0, 0, 0, 0.9) 85%,
-        var(--tg-theme-bg-color) 100%
+        rgba(0, 0, 0, 0.08) 26%,
+        rgba(0, 0, 0, 0.16) 46%,
+        rgba(0, 0, 0, 0.72) 72%,
+        rgba(0, 0, 0, 0.94) 88%,
+        #000000 100%
       );
     }
 
@@ -2559,11 +2559,11 @@
       background: linear-gradient(
         180deg,
         rgba(0, 0, 0, 0.36) 0%,
-        rgba(0, 0, 0, 0.05) 24%,
-        rgba(0, 0, 0, 0.08) 42%,
-        rgba(0, 0, 0, 0.64) 68%,
-        rgba(0, 0, 0, 0.88) 90%,
-        rgba(0, 0, 0, 0.94) 100%
+        rgba(0, 0, 0, 0.05) 26%,
+        rgba(0, 0, 0, 0.16) 48%,
+        rgba(0, 0, 0, 0.74) 76%,
+        rgba(0, 0, 0, 0.94) 92%,
+        #000000 100%
       );
     }
 
@@ -2571,13 +2571,13 @@
       position: relative;
       z-index: 2;
       width: 100%;
-      max-width: 720px;
+      max-width: 920px;
       margin: 0 auto;
-      padding: 0 22px;
+      padding: 0 20px;
       display: flex;
       flex-direction: column;
-      align-items: center;
-      text-align: center;
+      align-items: flex-start;
+      text-align: left;
       animation: heroContentSettle 640ms var(--ease-silk) 110ms both;
     }
 
@@ -2590,105 +2590,128 @@
       min-width: 0;
       display: flex;
       flex-direction: column;
-      align-items: center;
+      align-items: flex-start;
     }
 
     .detail-logo-img {
       display: block;
-      max-width: min(320px, 78vw);
-      max-height: 92px;
+      max-width: min(300px, 72vw);
+      max-height: 86px;
       width: auto;
       height: auto;
       object-fit: contain;
-      object-position: center bottom;
-      margin: 0 auto 12px;
+      object-position: left bottom;
+      margin: 0 0 12px;
       filter: drop-shadow(0 6px 24px rgba(0, 0, 0, 0.78));
     }
 
     .detail-title {
-      font-size: clamp(30px, 8.2vw, 48px);
+      font-size: clamp(32px, 8.2vw, 52px);
       font-weight: 800;
-      line-height: 1.04;
-      letter-spacing: -0.025em;
-      text-transform: uppercase;
-      margin: 0 0 8px;
+      line-height: 1.05;
+      letter-spacing: -0.028em;
+      text-transform: none;
+      margin: 0 0 6px;
       color: #ffffff;
       text-wrap: balance;
-      text-shadow: 0 6px 28px rgba(0, 0, 0, 0.58);
-      max-width: 18ch;
+      text-shadow: 0 4px 22px rgba(0, 0, 0, 0.56);
+      max-width: 22ch;
     }
 
     .detail-orig-title {
-      font-size: 13px;
+      font-size: 16px;
       font-weight: 500;
-      letter-spacing: 0.02em;
-      color: rgba(255, 255, 255, 0.72);
-      margin: 0 0 8px;
-      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.5);
+      letter-spacing: -0.005em;
+      color: rgba(255, 255, 255, 0.58);
+      margin: 0 0 12px;
+      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.48);
     }
 
     .detail-meta {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      justify-content: center;
-      gap: 6px 8px;
-      font-size: 13.5px;
-      font-weight: 500;
-      line-height: 1.3;
-      color: rgba(255, 255, 255, 0.86);
-      margin: 0 0 20px;
+      justify-content: flex-start;
+      gap: 7px 8px;
+      font-size: 13px;
+      font-weight: 600;
+      line-height: 1.2;
+      color: rgba(255, 255, 255, 0.9);
+      margin: 0 0 18px;
       font-variant-numeric: tabular-nums;
-      text-shadow: 0 2px 12px rgba(0, 0, 0, 0.52);
+      text-shadow: none;
     }
+
+    .detail-rating-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: #ffffff;
+      font-size: 12.5px;
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: 0.01em;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .detail-rating-pill .lbl-imdb { color: #22c55e; font-weight: 800; }
+    .detail-rating-pill .lbl-rt { color: #fb923c; font-weight: 800; }
+    .detail-rating-pill .lbl-kp { color: #f59e0b; font-weight: 800; }
+    .detail-rating-pill .lbl-tmdb { color: #38bdf8; font-weight: 800; }
+    .detail-rating-pill .lbl-mc { color: #facc15; font-weight: 800; }
 
     .detail-age-badge {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      padding: 1px 6px;
-      border-radius: 5px;
-      border: 1px solid rgba(255, 255, 255, 0.52);
-      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 7px;
+      background: rgba(255, 255, 255, 0.12);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      font-size: 12px;
       font-weight: 700;
-      line-height: 1.2;
-      color: rgba(255, 255, 255, 0.92);
-      letter-spacing: 0.01em;
+      line-height: 1.15;
+      color: rgba(255, 255, 255, 0.9);
+      letter-spacing: 0.02em;
     }
 
     @media (min-width: 720px) {
       .poster-preview-stage {
         margin-top: calc(-14px - 57px - var(--safe-top));
         padding-top: calc(86px + var(--safe-top));
-        padding-bottom: 42px;
-        min-height: clamp(520px, 74vh, 680px);
+        padding-bottom: 24px;
+        min-height: clamp(460px, 66vh, 620px);
       }
       .poster-preview-scrim {
         background: radial-gradient(
-          ellipse 90% 80% at 50% 40%,
-          rgba(0, 0, 0, 0.05) 0%,
-          rgba(0, 0, 0, 0.42) 100%
+          ellipse 90% 80% at 50% 35%,
+          rgba(0, 0, 0, 0.06) 0%,
+          rgba(0, 0, 0, 0.44) 100%
         ),
         linear-gradient(
           180deg,
           rgba(0, 0, 0, 0.36) 0%,
-          rgba(0, 0, 0, 0.06) 24%,
-          rgba(0, 0, 0, 0.62) 72%,
-          var(--tg-theme-bg-color) 100%
+          rgba(0, 0, 0, 0.08) 26%,
+          rgba(0, 0, 0, 0.72) 74%,
+          #000000 100%
         );
       }
       :root[data-theme="light"] .poster-preview-scrim {
         background: linear-gradient(
           180deg,
           rgba(0, 0, 0, 0.34) 0%,
-          rgba(0, 0, 0, 0.06) 26%,
-          rgba(0, 0, 0, 0.66) 72%,
-          rgba(0, 0, 0, 0.94) 100%
+          rgba(0, 0, 0, 0.08) 28%,
+          rgba(0, 0, 0, 0.74) 76%,
+          #000000 100%
         );
       }
       .detail-logo-img {
-        max-width: min(440px, 52vw);
-        max-height: 120px;
+        max-width: min(400px, 48vw);
+        max-height: 112px;
       }
       .detail-title {
         font-size: clamp(38px, 5vw, 56px);
@@ -2772,25 +2795,60 @@
     /* Audio Language Switcher (Hero + Player) */
     .hero-audio-bar {
       display: none;
-      align-items: center;
-      justify-content: center;
-      gap: 6px;
-      flex-wrap: wrap;
-      padding: 4px;
-      border-radius: 999px;
-      background: rgba(18, 20, 26, 0.56);
-      border: 1px solid rgba(255, 255, 255, 0.2);
-      backdrop-filter: blur(18px) saturate(140%);
-      -webkit-backdrop-filter: blur(18px) saturate(140%);
-      max-width: 100%;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 10px;
+      width: 100%;
+      margin: 4px 0 0;
     }
 
     .hero-audio-bar.visible {
-      display: inline-flex;
+      display: flex;
     }
 
-    .hero-audio-bar.lg-active {
+    .hero-audio-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: #ffffff;
+      padding: 0;
+      white-space: nowrap;
+    }
+
+    :root[data-theme="light"] .hero-audio-title {
+      color: var(--tg-theme-text-color);
+    }
+
+    .hero-audio-btns {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .hero-audio-btn {
       position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 38px;
+      padding: 0 18px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: rgba(255, 255, 255, 0.92);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 220ms var(--ease-spring), background-color 240ms var(--ease-silk), color 240ms var(--ease-silk);
+    }
+
+    .hero-audio-btn:active {
+      transform: scale(0.95);
+    }
+
+    .hero-audio-btn.lg-active {
       border: none;
       background: transparent;
       box-shadow: none;
@@ -2803,45 +2861,40 @@
       -webkit-backface-visibility: visible;
       color: #ffffff;
       color-scheme: dark;
+      --lg-button-height: 38px;
+      --lg-button-padding: 18px;
+      padding: 0 18px;
+      transition: none;
     }
 
-    .hero-audio-title {
-      font-size: 11px;
-      font-weight: 700;
-      color: rgba(255, 255, 255, 0.74);
-      padding: 0 6px 0 8px;
-      white-space: nowrap;
+    :root[data-theme="light"] .hero-audio-btn:not(.active):not(.lg-active) {
+      background: rgba(15, 23, 42, 0.08);
+      border-color: rgba(15, 23, 42, 0.12);
+      color: #111114;
     }
 
-    .hero-audio-btns {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-      flex-wrap: wrap;
-    }
-
-    .hero-audio-btn {
-      min-height: 32px;
-      padding: 0 13px;
-      border-radius: 999px;
-      border: 1px solid transparent;
-      background: transparent;
-      color: rgba(255, 255, 255, 0.88);
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-      white-space: nowrap;
-      transition: transform 220ms var(--ease-spring), background-color 240ms var(--ease-silk), color 240ms var(--ease-silk);
-    }
-
-    .hero-audio-btn:active {
-      transform: scale(0.95);
+    :root[data-theme="light"] .hero-audio-btn.lg-active:not(.active) {
+      color: #111114;
+      color-scheme: light;
     }
 
     .hero-audio-btn.active {
       background: #ffffff;
+      border-color: #ffffff;
       color: #0b0b0e;
-      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+      font-weight: 700;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+    }
+
+    :root[data-theme="light"] .hero-audio-btn.active {
+      background: #111114;
+      border-color: #111114;
+      color: #ffffff;
+    }
+
+    .hero-audio-btn > .lg-btn-label {
+      position: relative;
+      z-index: 1;
     }
 
     .audio-track-bar {
@@ -3419,7 +3472,7 @@
       width: 100%;
       display: flex;
       flex-direction: column;
-      align-items: center;
+      align-items: stretch;
       gap: 10px;
       margin-bottom: 0;
     }
@@ -3427,17 +3480,17 @@
     .detail-cta-main {
       display: flex;
       align-items: center;
-      justify-content: center;
-      gap: 12px;
+      justify-content: flex-start;
+      gap: 10px;
       width: 100%;
-      max-width: 380px;
+      max-width: none;
     }
 
     .detail-cta-secondary {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      justify-content: center;
+      justify-content: flex-start;
       gap: 8px;
     }
 
@@ -3449,15 +3502,16 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 8px;
-      min-height: 52px;
+      gap: 9px;
+      min-height: 54px;
       padding: 0 28px;
       border: none;
       border-radius: var(--radius-pill);
       background: var(--tg-theme-button-color);
       color: var(--tg-theme-button-text-color);
-      font-size: 15px;
+      font-size: 16px;
       font-weight: 700;
+      letter-spacing: -0.01em;
       cursor: pointer;
       white-space: nowrap;
       transition: transform 240ms var(--ease-spring), opacity 240ms var(--ease-silk), background-color 260ms var(--ease-silk);
@@ -3475,7 +3529,7 @@
     }
 
     .primary-btn:active {
-      transform: scale(0.96);
+      transform: scale(0.97);
     }
 
     .secondary-btn {
@@ -3511,46 +3565,176 @@
       transform: scale(0.96);
     }
 
+    .detail-body-clean {
+      width: 100%;
+      max-width: 920px;
+      margin: 0 auto;
+      padding: 0 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .detail-facts-line {
+      font-size: 14px;
+      font-weight: 500;
+      line-height: 1.45;
+      color: rgba(255, 255, 255, 0.62);
+      margin: 0;
+      font-variant-numeric: tabular-nums;
+    }
+
+    :root[data-theme="light"] .detail-facts-line {
+      color: rgba(15, 23, 42, 0.64);
+    }
+
     .detail-desc-card {
       background: transparent;
       border: none;
       border-radius: 0;
-      padding: 4px 2px 6px;
+      padding: 0;
       animation: cardReveal 480ms var(--ease-silk) 90ms both;
     }
 
-    .detail-genres-line {
-      font-size: 12px;
-      font-weight: 600;
-      letter-spacing: 0.015em;
-      color: var(--tg-theme-hint-color);
-      margin: 0 0 6px;
-    }
-
-    .detail-tagline {
-      font-size: 13px;
-      font-style: italic;
-      color: var(--tg-theme-text-color);
-      opacity: 0.86;
-      margin: 0 0 8px;
-    }
-
-    .detail-credits-line {
-      font-size: 13px;
-      font-weight: 600;
-      color: var(--tg-theme-text-color);
-      margin: 0 0 8px;
-    }
-
     .detail-desc {
-      font-size: 14.5px;
-      line-height: 1.6;
+      font-size: 15.5px;
+      line-height: 1.58;
       letter-spacing: -0.005em;
       color: var(--tg-theme-text-color);
-      opacity: 0.88;
+      opacity: 0.92;
       margin: 0;
-      max-width: 68ch;
+      max-width: 72ch;
       text-wrap: pretty;
+    }
+
+    .detail-director-line {
+      font-size: 14.5px;
+      line-height: 1.45;
+      color: rgba(255, 255, 255, 0.58);
+      margin: 0;
+    }
+
+    :root[data-theme="light"] .detail-director-line {
+      color: rgba(15, 23, 42, 0.64);
+    }
+
+    .detail-director-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      font: inherit;
+      color: var(--tg-theme-text-color);
+      cursor: pointer;
+      text-decoration: none;
+    }
+
+    .detail-director-btn:hover {
+      text-decoration: underline;
+    }
+
+    .detail-cast-inline {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .detail-cast-inline-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--tg-theme-text-color);
+      margin: 0;
+    }
+
+    .detail-cast-inline-list {
+      font-size: 14.5px;
+      line-height: 1.52;
+      color: rgba(255, 255, 255, 0.62);
+      margin: 0;
+    }
+
+    :root[data-theme="light"] .detail-cast-inline-list {
+      color: rgba(15, 23, 42, 0.64);
+    }
+
+    .detail-cast-inline-btn {
+      background: none;
+      border: none;
+      padding: 0;
+      margin: 0;
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      transition: color 180ms ease;
+    }
+
+    .detail-cast-inline-btn:hover {
+      color: var(--tg-theme-text-color);
+    }
+
+    .detail-meta-link-row {
+      display: flex;
+      align-items: center;
+      justify-content: flex-start;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 6px;
+    }
+
+    .open-meta-page-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 44px;
+      padding: 0 20px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--tg-theme-text-color);
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 220ms var(--ease-spring), opacity 220ms var(--ease-silk);
+    }
+
+    .open-meta-page-btn:active {
+      transform: scale(0.96);
+    }
+
+    .open-meta-page-btn.lg-active {
+      border: none;
+      background: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      overflow: visible;
+      isolation: auto;
+      transform: none;
+      backface-visibility: visible;
+      -webkit-backface-visibility: visible;
+      color: #ffffff;
+      color-scheme: dark;
+      --lg-button-height: 44px;
+      --lg-button-padding: 20px;
+      padding: 0 20px;
+      transition: none;
+    }
+
+    :root[data-theme="light"] .open-meta-page-btn.lg-active {
+      color: #111114;
+      color-scheme: light;
+    }
+
+    .lg-btn-content {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
     }
 
     .detail-desc.clamped {
@@ -3833,49 +4017,24 @@
       text-overflow: ellipsis;
     }
 
-    /* Seasons & Episodes Selector */
+    /* Seasons & Episodes Selector (Screenshot-inspired pill seasons + stacked episode rows) */
     .episodes-panel {
       background: transparent;
       border: none;
-      border-top: 1px solid var(--hairline);
       border-radius: 0;
-      padding: 16px 2px 4px;
+      padding: 4px 0 0;
       animation: cardReveal 480ms var(--ease-silk) 110ms both;
-    }
-
-    .episodes-panel-head {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 10px;
-      margin: 0 0 10px;
-    }
-
-    .episodes-panel-title {
-      font-size: 15px;
-      font-weight: 700;
-      letter-spacing: -0.015em;
-      margin: 0;
-      color: var(--tg-theme-text-color);
-    }
-
-    .episodes-panel-count {
-      font-size: 12.5px;
-      font-weight: 500;
-      color: var(--tg-theme-hint-color);
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
     }
 
     .season-tabs {
       display: flex;
       align-items: center;
-      gap: 18px;
+      gap: 8px;
       overflow-x: auto;
       scrollbar-width: none;
       margin: 0 0 14px;
-      padding-bottom: 0;
-      border-bottom: 1px solid var(--hairline);
+      padding: 2px 0 4px;
+      border-bottom: none;
     }
 
     .season-tabs::-webkit-scrollbar {
@@ -3884,109 +4043,172 @@
 
     .season-tab {
       position: relative;
-      min-height: 36px;
-      padding: 0 0 10px;
-      border: none;
-      border-radius: 0;
-      background: transparent;
-      color: var(--tg-theme-hint-color);
-      font-size: 13.5px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 38px;
+      padding: 0 18px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      color: rgba(255, 255, 255, 0.9);
+      font-size: 14px;
       font-weight: 600;
       white-space: nowrap;
       flex-shrink: 0;
       cursor: pointer;
-      transition: color 220ms var(--ease-silk);
-    }
-
-    .season-tab::after {
-      content: "";
-      position: absolute;
-      left: 0;
-      right: 0;
-      bottom: -1px;
-      height: 2px;
-      border-radius: 2px;
-      background: var(--tg-theme-text-color);
-      transform: scaleX(0);
-      transform-origin: center;
-      transition: transform 260ms var(--ease-silk);
+      transition: transform 200ms var(--ease-spring), background-color 220ms var(--ease-silk), color 220ms var(--ease-silk);
     }
 
     .season-tab:active {
-      opacity: 0.72;
+      transform: scale(0.95);
+    }
+
+    .season-tab.lg-active {
+      border: none;
+      background: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      overflow: visible;
+      isolation: auto;
+      transform: none;
+      backface-visibility: visible;
+      -webkit-backface-visibility: visible;
+      color: #ffffff;
+      color-scheme: dark;
+      --lg-button-height: 38px;
+      --lg-button-padding: 18px;
+      padding: 0 18px;
+      transition: none;
+    }
+
+    :root[data-theme="light"] .season-tab:not(.active):not(.lg-active) {
+      background: rgba(15, 23, 42, 0.08);
+      border-color: rgba(15, 23, 42, 0.12);
+      color: #111114;
+    }
+
+    :root[data-theme="light"] .season-tab.lg-active:not(.active) {
+      color: #111114;
+      color-scheme: light;
     }
 
     .season-tab.active {
-      color: var(--tg-theme-text-color);
+      background: #ffffff;
+      border-color: #ffffff;
+      color: #0b0b0e;
       font-weight: 700;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
     }
 
-    .season-tab.active::after {
-      transform: scaleX(1);
+    :root[data-theme="light"] .season-tab.active {
+      background: #111114;
+      border-color: #111114;
+      color: #ffffff;
     }
 
     .episodes-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(52px, 1fr));
-      gap: 8px;
-      max-height: 280px;
-      overflow-y: auto;
-      padding: 1px 0 2px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      max-height: none;
+      overflow-y: visible;
+      padding: 0;
     }
 
     .ep-btn {
-      min-height: 44px;
-      padding: 0 6px;
-      border-radius: 13px;
-      border: none;
-      background: rgba(128, 128, 140, 0.14);
+      width: 100%;
+      min-height: 54px;
+      padding: 0 18px;
+      border-radius: 16px;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      background: rgba(255, 255, 255, 0.08);
       color: var(--tg-theme-text-color);
-      font-size: 14px;
+      font-size: 15px;
       font-weight: 650;
       font-variant-numeric: tabular-nums;
       cursor: pointer;
       white-space: nowrap;
       position: relative;
       overflow: hidden;
-      display: inline-flex;
+      display: flex;
       align-items: center;
-      justify-content: center;
-      transition: transform 200ms var(--ease-spring), background-color 220ms var(--ease-silk), color 220ms var(--ease-silk), opacity 220ms var(--ease-silk);
+      justify-content: space-between;
+      gap: 12px;
+      text-align: left;
+      transition: transform 200ms var(--ease-spring), background-color 220ms var(--ease-silk), opacity 220ms var(--ease-silk);
     }
 
     :root[data-theme="light"] .ep-btn {
-      background: rgba(15, 23, 42, 0.065);
+      background: rgba(15, 23, 42, 0.06);
+      border-color: rgba(15, 23, 42, 0.08);
     }
 
     @media (hover: hover) {
-      .ep-btn:not(.active):hover {
-        background: rgba(128, 128, 140, 0.24);
+      .ep-btn:hover {
+        background: rgba(255, 255, 255, 0.13);
       }
-      :root[data-theme="light"] .ep-btn:not(.active):hover {
-        background: rgba(15, 23, 42, 0.11);
+      :root[data-theme="light"] .ep-btn:hover {
+        background: rgba(15, 23, 42, 0.1);
       }
     }
 
-    .ep-btn.has-extra::after {
+    .ep-btn:active {
+      transform: scale(0.985);
+    }
+
+    .ep-btn-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .ep-btn-play {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, 0.56);
+      color: #0b0b0e;
+      transition: transform 200ms var(--ease-spring), background-color 200ms ease;
+    }
+
+    :root[data-theme="light"] .ep-btn-play {
+      background: rgba(15, 23, 42, 0.18);
+      color: #111114;
+    }
+
+    .ep-btn.active .ep-btn-play {
+      background: #ffffff;
+      color: #0b0b0e;
+    }
+
+    :root[data-theme="light"] .ep-btn.active .ep-btn-play {
+      background: #111114;
+      color: #ffffff;
+    }
+
+    .ep-btn.has-extra .ep-btn-left::after {
       content: "";
-      position: absolute;
-      top: 6px;
-      right: 6px;
-      width: 5px;
-      height: 5px;
+      width: 6px;
+      height: 6px;
       border-radius: 50%;
       background: #38bdf8;
-    }
-
-    .ep-btn.active.has-extra::after {
-      background: currentColor;
+      flex-shrink: 0;
     }
 
     .ep-btn-progress {
       position: absolute;
-      left: 8px;
-      right: 8px;
-      bottom: 5px;
+      left: 14px;
+      right: 14px;
+      bottom: 6px;
       height: 2.5px;
       border-radius: 99px;
       background: rgba(128, 128, 140, 0.28);
@@ -3998,30 +4220,396 @@
       display: block;
       height: 100%;
       border-radius: inherit;
-      background: var(--tg-theme-button-color);
+      background: #ffffff;
     }
 
-    .ep-btn.active .ep-btn-progress {
-      background: rgba(128, 128, 140, 0.35);
-    }
-
-    .ep-btn.active .ep-btn-progress > span {
-      background: currentColor;
-    }
-
-    .ep-btn:active {
-      transform: scale(0.93);
-    }
-
-    .ep-btn.active {
-      background: var(--tg-theme-text-color);
-      color: var(--tg-theme-bg-color);
-      font-weight: 700;
+    :root[data-theme="light"] .ep-btn-progress > span {
+      background: #111114;
     }
 
     .ep-btn.watched:not(.active) {
+      color: rgba(255, 255, 255, 0.62);
+    }
+
+    :root[data-theme="light"] .ep-btn.watched:not(.active) {
+      color: rgba(15, 23, 42, 0.56);
+    }
+
+    /* Dedicated Full-Screen Metadata Page (/film/<slug>/meta) */
+    .meta-view {
+      display: none;
+      width: 100%;
+      max-width: 920px;
+      margin: 0 auto;
+      padding: calc(64px + var(--safe-top)) 4px 120px;
+    }
+
+    .meta-view.active {
+      display: block;
+      animation: detailHeroEnter 280ms var(--ease-silk) both;
+    }
+
+    .meta-topbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      z-index: 62;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: calc(10px + var(--safe-top)) 16px 10px;
+      background: transparent;
+      border-bottom: none;
+      pointer-events: none;
+    }
+
+    .meta-topbar > * {
+      pointer-events: auto;
+    }
+
+    .meta-glass-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 40px;
+      padding: 0 15px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(24, 26, 34, 0.52);
+      color: #ffffff;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 200ms var(--ease-spring);
+    }
+
+    .meta-glass-btn:active {
+      transform: scale(0.95);
+    }
+
+    .meta-glass-btn.is-icon-only {
+      width: 40px;
+      padding: 0;
+    }
+
+    .meta-glass-btn.lg-active {
+      border: none;
+      background: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      overflow: visible;
+      isolation: auto;
+      transform: none;
+      backface-visibility: visible;
+      -webkit-backface-visibility: visible;
+      color: #ffffff;
+      color-scheme: dark;
+      --lg-button-height: 40px;
+      --lg-button-padding: 15px;
+      padding: 0 15px;
+      transition: none;
+    }
+
+    .meta-glass-btn.is-icon-only.lg-active {
+      --lg-button-padding: 0px;
+      padding: 0;
+    }
+
+    :root[data-theme="light"] .meta-glass-btn.lg-active {
+      color: #111114;
+      color-scheme: light;
+    }
+
+    .meta-copy-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      min-height: 32px;
+      padding: 0 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--tg-theme-text-color);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .meta-copy-btn.lg-active {
+      border: none;
+      background: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      overflow: visible;
+      isolation: auto;
+      transform: none;
+      color: #ffffff;
+      color-scheme: dark;
+      --lg-button-height: 32px;
+      --lg-button-padding: 12px;
+      padding: 0 12px;
+    }
+
+    :root[data-theme="light"] .meta-copy-btn.lg-active {
+      color: #111114;
+      color-scheme: light;
+    }
+
+    .meta-hero-card {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      padding: 18px;
+      border-radius: 24px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--hairline);
+      margin-bottom: 18px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    :root[data-theme="light"] .meta-hero-card {
+      background: rgba(15, 23, 42, 0.04);
+    }
+
+    .meta-hero-poster {
+      width: 78px;
+      aspect-ratio: 2 / 3;
+      border-radius: 12px;
+      object-fit: cover;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, 0.06);
+    }
+
+    .meta-hero-info {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .meta-hero-kicker {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
       color: var(--tg-theme-hint-color);
-      opacity: 0.68;
+    }
+
+    .meta-hero-title {
+      font-size: clamp(20px, 4.6vw, 28px);
+      font-weight: 800;
+      line-height: 1.12;
+      margin: 0;
+      color: var(--tg-theme-text-color);
+    }
+
+    .meta-hero-orig {
+      font-size: 13.5px;
+      color: var(--tg-theme-hint-color);
+    }
+
+    .meta-hero-tagline {
+      font-size: 13px;
+      font-style: italic;
+      color: var(--tg-theme-text-color);
+      opacity: 0.78;
+      margin-top: 2px;
+    }
+
+    .meta-section {
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--hairline);
+      border-radius: 22px;
+      padding: 16px 18px;
+      margin-bottom: 14px;
+    }
+
+    :root[data-theme="light"] .meta-section {
+      background: rgba(15, 23, 42, 0.03);
+    }
+
+    .meta-section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .meta-section-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      margin: 0;
+      color: var(--tg-theme-text-color);
+    }
+
+    .meta-kv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .meta-kv-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .meta-kv-row:last-child {
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+
+    .meta-kv-left {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .meta-kv-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--tg-theme-hint-color);
+    }
+
+    .meta-kv-val {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--tg-theme-text-color);
+      word-break: break-word;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .meta-kv-val.mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+    }
+
+    .meta-ratings-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      gap: 10px;
+    }
+
+    .meta-rating-box {
+      padding: 12px;
+      border-radius: 16px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    :root[data-theme="light"] .meta-rating-box {
+      background: rgba(15, 23, 42, 0.04);
+    }
+
+    .meta-rating-lbl {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--tg-theme-hint-color);
+    }
+
+    .meta-rating-val {
+      font-size: 20px;
+      font-weight: 800;
+      color: var(--tg-theme-text-color);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .meta-ep-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .meta-ep-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--hairline);
+    }
+
+    :root[data-theme="light"] .meta-ep-row {
+      background: rgba(15, 23, 42, 0.03);
+    }
+
+    .meta-ep-info {
+      min-width: 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .meta-ep-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--tg-theme-text-color);
+    }
+
+    .meta-ep-sub {
+      font-size: 12px;
+      color: var(--tg-theme-hint-color);
+      word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    .meta-json-pre {
+      margin: 10px 0 0;
+      padding: 14px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, 0.48);
+      border: 1px solid var(--hairline);
+      color: rgba(255, 255, 255, 0.86);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+      line-height: 1.48;
+      overflow-x: auto;
+      max-height: 440px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    :root[data-theme="light"] .meta-json-pre {
+      background: rgba(15, 23, 42, 0.06);
+      color: #111114;
+    }
+
+    .meta-cast-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    body.in-meta .top-bar {
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(-10px);
     }
 
     /* Empty, Error & Bot-Verification Gate States + Skeletons */
@@ -7540,24 +8128,29 @@
               <div class="detail-meta" id="detailMeta"></div>
               <div class="detail-actions">
                 <div class="detail-cta-main">
-                  <button class="primary-btn" id="playNowBtn" type="button">Смотреть</button>
-                  <button class="fav-btn" id="heroWatchPartyBtn" type="button" data-lg-button aria-label="Смотреть вместе" title="Смотреть вместе">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <circle cx="9.25" cy="7.75" r="3.25"></circle>
-                      <path d="M3.25 18.75c0-2.6 2.68-4.5 6-4.5s6 1.9 6 4.5"></path>
-                      <path d="M14.75 5.25a2.65 2.65 0 0 1 0 5.3"></path>
-                      <path d="M17.25 14.5c2.15.4 3.75 1.75 3.75 3.75"></path>
+                  <button class="primary-btn" id="playNowBtn" type="button">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M6.5 4.8v14.4c0 .8.88 1.28 1.56.86l11.6-7.2a1 1 0 0 0 0-1.72L8.06 3.94a1 1 0 0 0-1.56.86Z"></path>
                     </svg>
+                    <span id="playNowLabel">Смотреть</span>
                   </button>
                   <button class="fav-btn" id="favToggleBtn" type="button" data-lg-button aria-label="Добавить в избранное" title="В избранное">
-                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <path d="M12 4.75v14.5M4.75 12h14.5"></path>
-                    </svg>
+                    <span class="lg-btn-content" id="favToggleIcon">
+                      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M6 4.75A1.75 1.75 0 0 1 7.75 3h8.5A1.75 1.75 0 0 1 18 4.75V20.5l-6-3.75-6 3.75V4.75Z"></path>
+                      </svg>
+                    </span>
                   </button>
-                </div>
-                <div class="hero-audio-bar" id="heroAudioTrackBar" aria-label="Выбор озвучки">
-                  <span class="hero-audio-title">Озвучка</span>
-                  <div class="hero-audio-btns" id="heroAudioTrackBtns"></div>
+                  <button class="fav-btn" id="heroWatchPartyBtn" type="button" data-lg-button aria-label="Смотреть вместе" title="Смотреть вместе">
+                    <span class="lg-btn-content">
+                      <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="9.25" cy="7.75" r="3.25"></circle>
+                        <path d="M3.25 18.75c0-2.6 2.68-4.5 6-4.5s6 1.9 6 4.5"></path>
+                        <path d="M14.75 5.25a2.65 2.65 0 0 1 0 5.3"></path>
+                        <path d="M17.25 14.5c2.15.4 3.75 1.75 3.75 3.75"></path>
+                      </svg>
+                    </span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -7625,83 +8218,93 @@
           </div>
         </div>
 
-        <!-- Primary 3-Button Row: Rating · KP ID · Our ID -->
-        <div class="primary-facts-row" id="primaryFactsRow"></div>
+        <div class="detail-body-clean">
+          <div class="detail-facts-line" id="detailFactsLine" style="display:none;"></div>
 
-        <div class="extra-links-bar" id="extraLinksBar" style="display:none;margin-bottom:12px;"></div>
-
-        <div class="detail-layout">
           <div class="detail-desc-card">
-            <div class="detail-genres-line" id="detailGenresLine" style="display:none;"></div>
             <p class="detail-desc" id="detailDesc"></p>
             <button class="detail-desc-toggle" id="detailDescToggle" type="button">Ещё</button>
           </div>
 
-          <!-- Full-Width Seasons & Episodes Strip -->
+          <div class="hero-audio-bar" id="heroAudioTrackBar" aria-label="Выбор озвучки">
+            <span class="hero-audio-title">Озвучка</span>
+            <div class="hero-audio-btns" id="heroAudioTrackBtns"></div>
+          </div>
+
+          <!-- Seasons pills + stacked episode rows (Series only) -->
           <div class="episodes-panel" id="episodesPanel" style="display:none;">
-            <div class="episodes-panel-head">
-              <div class="episodes-panel-title">Серии</div>
-              <span class="episodes-panel-count" id="episodesPanelCount"></span>
-            </div>
             <div class="season-tabs" id="seasonTabs"></div>
             <div class="episodes-grid" id="episodesGrid"></div>
           </div>
-        </div>
 
-        <!-- Collapsible Secondary Info (Ratings, IDs, Director, Tagline, Cast) -->
-        <button class="details-toggle-btn" id="detailsToggleBtn" type="button" aria-expanded="false">
-          <span class="details-toggle-left">
-            <span class="details-toggle-title" id="detailsToggleTitle">Подробнее о фильме</span>
-            <span class="details-toggle-sub" id="detailsToggleSub">Рейтинги · ID · Актёры</span>
-          </span>
-          <span class="details-toggle-chevron" aria-hidden="true">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M5.75 9.25L12 15.5l6.25-6.25"></path>
-            </svg>
-          </span>
-        </button>
+          <div class="detail-director-line" id="detailDirectorLine" style="display:none;"></div>
 
-        <div class="details-collapse" id="detailsCollapse">
-          <div class="details-collapse-inner">
-            <div class="info-facts-grid" id="infoFactsGrid"></div>
+          <div class="detail-cast-inline" id="detailCastInline" style="display:none;">
+            <h3 class="detail-cast-inline-title">В ролях</h3>
+            <p class="detail-cast-inline-list" id="detailCastInlineList"></p>
+          </div>
 
-            <div class="extra-meta-card" id="extraMetaCard" style="display:none;">
-              <div class="detail-tagline" id="detailTagline" style="display:none;"></div>
-              <div class="detail-credits-line" id="detailCreditsLine" style="display:none;"></div>
-              <div style="margin-top:8px;display:none;" id="trailerBtnWrap">
-                <button class="secondary-btn" id="trailerBtn" type="button" style="min-height:40px;padding:0 16px;font-size:13px;">Смотреть трейлер</button>
-              </div>
+          <div class="extra-links-bar" id="extraLinksBar" style="display:none;"></div>
+
+          <section class="similar-section" id="similarSection" style="display:none;" aria-label="Похожие">
+            <div class="similar-head">
+              <h3 class="similar-title">Похожие</h3>
+              <span class="similar-sub" id="similarSub">По жанру и настроению</span>
             </div>
+            <div class="shelf-scroller-wrap" id="similarScrollerWrap">
+              <div class="shelf-scroller" id="similarScroller"></div>
+            </div>
+          </section>
 
-            <section class="cast-section" id="castSection" style="display:none;">
-              <div class="cast-head">
-                <h3 class="cast-title">Актёры и создатели</h3>
-                <span class="cast-sub" id="castSub">Нажмите на актёра для поиска</span>
-              </div>
-              <div class="cast-scroller" id="castScroller"></div>
-            </section>
+          <div class="detail-meta-link-row">
+            <button class="open-meta-page-btn" id="openMetaPageBtn" type="button" data-lg-button>
+              <span class="lg-btn-content">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9.25"></circle>
+                  <path d="M12 16v-4.25M12 8.25h.01"></path>
+                </svg>
+                <span>Метаданные и ID</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9.5 6.5l5.5 5.5-5.5 5.5"></path>
+                </svg>
+              </span>
+            </button>
+          </div>
+
+          <div class="report-detail-row" style="margin-top:4px;">
+            <button class="report-detail-btn" id="reportDetailBtn" type="button">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5.25 20.5V4.5"></path>
+                <path d="M5.25 5.25c2.8-1.4 5.2 1.2 8.2.5 1.8-.4 3.4-1.2 5-.7v8.75c-1.6-.5-3.2.3-5 .7-3 .7-5.4-1.9-8.2-.5"></path>
+              </svg>
+              <span>Пожаловаться на видео</span>
+            </button>
           </div>
         </div>
+      </section>
 
-        <section class="similar-section" id="similarSection" style="display:none;" aria-label="Похожие">
-          <div class="similar-head">
-            <h3 class="similar-title">Похожие</h3>
-            <span class="similar-sub" id="similarSub">По жанру и настроению</span>
-          </div>
-          <div class="shelf-scroller-wrap" id="similarScrollerWrap">
-            <div class="shelf-scroller" id="similarScroller"></div>
-          </div>
-        </section>
-
-        <div class="report-detail-row">
-          <button class="report-detail-btn" id="reportDetailBtn" type="button">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M5.25 20.5V4.5"></path>
-              <path d="M5.25 5.25c2.8-1.4 5.2 1.2 8.2.5 1.8-.4 3.4-1.2 5-.7v8.75c-1.6-.5-3.2.3-5 .7-3 .7-5.4-1.9-8.2-.5"></path>
-            </svg>
-            <span>Пожаловаться на видео</span>
+      <!-- Dedicated Full-Screen Metadata Page (/film/<slug>/meta) -->
+      <section class="meta-view" id="metaView" aria-live="polite" aria-label="Метаданные фильма">
+        <div class="meta-topbar" id="metaTopbar">
+          <button class="meta-glass-btn" id="metaBackBtn" type="button" data-lg-button aria-label="Назад к фильму">
+            <span class="lg-btn-content">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14.75 5.75L8.5 12l6.25 6.25"></path>
+              </svg>
+              <span>Назад</span>
+            </span>
+          </button>
+          <button class="meta-glass-btn" id="metaCopyAllBtn" type="button" data-lg-button aria-label="Скопировать все метаданные JSON">
+            <span class="lg-btn-content">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="11" height="11" rx="2.5"></rect>
+                <path d="M5 15H4.5A1.5 1.5 0 0 1 3 13.5v-9A1.5 1.5 0 0 1 4.5 3h9A1.5 1.5 0 0 1 15 4.5V5"></path>
+              </svg>
+              <span>JSON</span>
+            </span>
           </button>
         </div>
+        <div id="metaPageContent"></div>
       </section>
 
       <!-- Dedicated Search View -->
@@ -10668,6 +11271,10 @@
           }
           if (state.selectedItem && state.selectedItem.bot_id === item.bot_id) {
             renderDetail(false);
+            if (state.metaOpen && typeof renderMetaPage === "function") {
+              renderMetaPage(state.selectedItem);
+              if (typeof syncMetaLiquidGlass === "function") syncMetaLiquidGlass();
+            }
           }
         } catch (e) {
           state.tmdbChecked[item.bot_id] = "done";
@@ -10680,6 +11287,9 @@
       function searchLibraryByTerm(term) {
         if (!term) return;
         haptic("light");
+        if (state.metaOpen) {
+          closeMetaPage(true);
+        }
         if (state.selectedItem) {
           closeDetail(true);
         }
@@ -11010,6 +11620,11 @@
         const pAudioWrapClose = document.getElementById("playerAudioWrap");
         if (pAudioWrapClose) pAudioWrapClose.classList.remove("open");
 
+        state.metaOpen = false;
+        const metaViewClose = document.getElementById("metaView");
+        if (metaViewClose) metaViewClose.classList.remove("active");
+        document.body.classList.remove("in-meta");
+        cleanupMetaLiquidGlass();
         state.selectedItem = null;
         state.detailStageMode = "preview";
         state.skipIntroOnce = false;
@@ -11185,6 +11800,11 @@
               chk.textContent = "✓";
               btn.appendChild(chk);
             }
+          } else if (btnClassName === "hero-audio-btn") {
+            const lblSpan = document.createElement("span");
+            lblSpan.className = "lg-btn-label";
+            lblSpan.textContent = tr.label || (tLang === "en" ? "English" : "Русский");
+            btn.appendChild(lblSpan);
           } else {
             btn.textContent = tr.label || (tLang === "en" ? "English" : "Русский");
           }
@@ -11294,77 +11914,108 @@
           }
         }
 
-        // Apple TV unboxed metadata line: Тип · Жанр · Жанр · Год [18+]
+        // Rating Badges Row (clean pills, NO IDs)
         const metaEl = document.getElementById("detailMeta");
         if (metaEl) {
           metaEl.innerHTML = "";
-          const metaParts = [];
-          if (item.type) metaParts.push(String(item.type));
-          if (Array.isArray(item.genres) && item.genres.length) {
-            item.genres.slice(0, 2).forEach(function (g) {
-              if (g) metaParts.push(String(g));
-            });
+          const addRatingPill = function (label, cls, value) {
+            const pill = document.createElement("span");
+            pill.className = "detail-rating-pill";
+            pill.innerHTML =
+              '<span class="' + escapeHtml(cls) + '">' + escapeHtml(label) + "</span>" +
+              "<span>" + escapeHtml(value) + "</span>";
+            metaEl.appendChild(pill);
+          };
+          if (typeof item.rating_imdb === "number" && item.rating_imdb > 0) {
+            addRatingPill("IMDb", "lbl-imdb", item.rating_imdb.toFixed(1));
           }
-          if (item.year) metaParts.push(String(item.year));
-          const txtSpan = document.createElement("span");
-          txtSpan.textContent = metaParts.join(" · ") || itemMetaLine(item, false);
-          metaEl.appendChild(txtSpan);
+          if (item.rotten_tomatoes) {
+            addRatingPill("RT", "lbl-rt", String(item.rotten_tomatoes));
+          }
+          if (typeof item.rating_kp === "number" && item.rating_kp > 0) {
+            addRatingPill("КП", "lbl-kp", item.rating_kp.toFixed(1));
+          }
+          if (!item.rating_imdb && !item.rating_kp && typeof item.rating_tmdb === "number" && item.rating_tmdb > 0) {
+            addRatingPill("TMDB", "lbl-tmdb", item.rating_tmdb.toFixed(1));
+          }
+          if (item.metascore) {
+            addRatingPill("MC", "lbl-mc", String(item.metascore));
+          }
           if (item.age_rating) {
             const ageBadge = document.createElement("span");
             ageBadge.className = "detail-age-badge";
             ageBadge.textContent = String(item.age_rating);
             metaEl.appendChild(ageBadge);
           }
+          metaEl.style.display = metaEl.children.length ? "flex" : "none";
         }
 
-        const trailerBtn = document.getElementById("trailerBtn");
-        const trailerBtnWrap = document.getElementById("trailerBtnWrap");
-        const hasTrailer = Boolean(item.trailer_url);
-        if (trailerBtn) {
-          trailerBtn.style.display = hasTrailer ? "inline-flex" : "none";
-        }
-        if (trailerBtnWrap) {
-          trailerBtnWrap.style.display = hasTrailer ? "block" : "none";
-        }
-
-        const genresLine = document.getElementById("detailGenresLine");
-        if (Array.isArray(item.genres) && item.genres.length) {
-          genresLine.textContent = item.genres.join(" · ");
-          genresLine.style.display = "block";
-        } else {
-          genresLine.style.display = "none";
-        }
-
-        const taglineEl = document.getElementById("detailTagline");
-        let hasTagline = false;
-        if (taglineEl) {
-          if (item.tagline) {
-            taglineEl.textContent = "«" + item.tagline + "»";
-            taglineEl.style.display = "block";
-            hasTagline = true;
+        // Clean One-Line Summary: Год · Длительность · Страны · Жанры (NO IDs)
+        const factsLineEl = document.getElementById("detailFactsLine");
+        if (factsLineEl) {
+          const flParts = [];
+          if (item.year) flParts.push(String(item.year));
+          const rtFmt = formatRuntimeLabel(item.runtime);
+          if (rtFmt) flParts.push(rtFmt);
+          if (Array.isArray(item.countries) && item.countries.length) {
+            flParts.push(item.countries.slice(0, 3).join(", "));
+          }
+          if (Array.isArray(item.genres) && item.genres.length) {
+            flParts.push(item.genres.slice(0, 3).join(", "));
+          }
+          if (flParts.length) {
+            factsLineEl.textContent = flParts.join(" · ");
+            factsLineEl.style.display = "block";
           } else {
-            taglineEl.style.display = "none";
+            factsLineEl.style.display = "none";
           }
         }
 
-        const creditsEl = document.getElementById("detailCreditsLine");
-        let hasCredits = false;
-        if (creditsEl) {
-          const creditParts = [];
-          if (item.director) creditParts.push("Режиссёр: " + item.director);
-          if (Array.isArray(item.countries) && item.countries.length) creditParts.push(item.countries.join(", "));
-          if (creditParts.length) {
-            creditsEl.textContent = creditParts.join(" · ");
-            creditsEl.style.display = "block";
-            hasCredits = true;
+        // Clean Director line (clickable to search)
+        const directorLineEl = document.getElementById("detailDirectorLine");
+        if (directorLineEl) {
+          directorLineEl.innerHTML = "";
+          if (item.director) {
+            const lbl = document.createTextNode("Режиссёр: ");
+            const dBtn = document.createElement("button");
+            dBtn.type = "button";
+            dBtn.className = "detail-director-btn";
+            dBtn.textContent = String(item.director);
+            dBtn.addEventListener("click", function () {
+              searchLibraryByTerm(String(item.director));
+            });
+            directorLineEl.appendChild(lbl);
+            directorLineEl.appendChild(dBtn);
+            directorLineEl.style.display = "block";
           } else {
-            creditsEl.style.display = "none";
+            directorLineEl.style.display = "none";
           }
         }
 
-        const extraMetaCard = document.getElementById("extraMetaCard");
-        if (extraMetaCard) {
-          extraMetaCard.style.display = (hasTagline || hasCredits || hasTrailer) ? "block" : "none";
+        // Clean inline cast line ("В ролях")
+        const castInlineEl = document.getElementById("detailCastInline");
+        const castInlineListEl = document.getElementById("detailCastInlineList");
+        if (castInlineEl && castInlineListEl) {
+          const castArr = Array.isArray(item.cast) ? item.cast.filter(function (a) { return a && a.name; }) : [];
+          castInlineListEl.innerHTML = "";
+          if (castArr.length) {
+            castArr.slice(0, 12).forEach(function (actor, idx) {
+              if (idx > 0) {
+                castInlineListEl.appendChild(document.createTextNode(", "));
+              }
+              const aBtn = document.createElement("button");
+              aBtn.type = "button";
+              aBtn.className = "detail-cast-inline-btn";
+              aBtn.textContent = String(actor.name);
+              aBtn.addEventListener("click", function () {
+                searchLibraryByTerm(String(actor.name));
+              });
+              castInlineListEl.appendChild(aBtn);
+            });
+            castInlineEl.style.display = "flex";
+          } else {
+            castInlineEl.style.display = "none";
+          }
         }
 
         const descEl = document.getElementById("detailDesc");
@@ -11391,13 +12042,16 @@
         }
 
         const favBtn = document.getElementById("favToggleBtn");
+        const favIconWrap = document.getElementById("favToggleIcon");
         const isFav = Boolean(state.favorites[item.bot_id]);
         favBtn.classList.toggle("saved", isFav);
         favBtn.setAttribute("aria-label", isFav ? "Удалить из избранного" : "Добавить в избранное");
         favBtn.setAttribute("title", isFav ? "В избранном" : "В избранное");
-        favBtn.innerHTML = isFav
-          ? '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.75 12.75l4.75 4.75L19.25 6.75"></path></svg>'
-          : '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.15" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.75v14.5M4.75 12h14.5"></path></svg>';
+        if (favIconWrap) {
+          favIconWrap.innerHTML = isFav
+            ? '<svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4.75A1.75 1.75 0 0 1 7.75 3h8.5A1.75 1.75 0 0 1 18 4.75V20.5l-6-3.75-6 3.75V4.75Z"></path></svg>'
+            : '<svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 4.75A1.75 1.75 0 0 1 7.75 3h8.5A1.75 1.75 0 0 1 18 4.75V20.5l-6-3.75-6 3.75V4.75Z"></path></svg>';
+        }
 
         if (typeof syncDetailLiquidGlass === "function") {
           syncDetailLiquidGlass();
@@ -11467,169 +12121,9 @@
           syncDetailLiquidGlass();
         }
 
-        const streamCode = curTrack.code || curTrack.stream_id || item.code || item.bot_id || "—";
-        const kpLabel = item.kp_id ? ("kp" + item.kp_id) : "";
-        const tmdbLabel = item.tmdb_id ? ("tmdb" + item.tmdb_id) : "";
-        const epSize = curTrack.size || item.size || "—";
-        const rtLabel = formatRuntimeLabel(item.runtime);
-
-        // Primary 3-Button Row: Rating · KP ID · Our ID
-        const primaryRow = document.getElementById("primaryFactsRow");
-        if (primaryRow) {
-          primaryRow.innerHTML = "";
-
-          let primaryRatingVal = "—";
-          let primaryRatingLabel = "Оценка";
-          if (typeof item.rating_kp === "number" && item.rating_kp > 0) {
-            primaryRatingVal = "★ " + item.rating_kp.toFixed(1);
-            primaryRatingLabel = "Оценка КП";
-          } else if (typeof item.rating_imdb === "number" && item.rating_imdb > 0) {
-            primaryRatingVal = "★ " + item.rating_imdb.toFixed(1);
-            primaryRatingLabel = "Оценка IMDb";
-          } else if (typeof item.rating_tmdb === "number" && item.rating_tmdb > 0) {
-            primaryRatingVal = "★ " + item.rating_tmdb.toFixed(1);
-            primaryRatingLabel = "Оценка TMDB";
-          }
-
-          const allRatingsParts = [];
-          if (typeof item.rating_kp === "number" && item.rating_kp > 0) allRatingsParts.push("КП " + item.rating_kp.toFixed(1));
-          if (typeof item.rating_imdb === "number" && item.rating_imdb > 0) allRatingsParts.push("IMDb " + item.rating_imdb.toFixed(1));
-          if (typeof item.rating_tmdb === "number" && item.rating_tmdb > 0) allRatingsParts.push("TMDB " + item.rating_tmdb.toFixed(1));
-          if (item.rotten_tomatoes) allRatingsParts.push("RT " + item.rotten_tomatoes);
-
-          const primaryBtns = [
-            {
-              label: primaryRatingLabel,
-              value: primaryRatingVal,
-              cls: primaryRatingVal !== "—" ? "rating" : "",
-              onClick: allRatingsParts.length ? function () {
-                haptic("light");
-                showToast("Рейтинг: " + allRatingsParts.join(" · "));
-              } : null,
-            },
-            {
-              label: "ID КП",
-              value: kpLabel || "—",
-              cls: kpLabel ? "linkish" : "",
-              onClick: kpLabel ? function () {
-                copyText(kpLabel, "ID КП");
-              } : null,
-            },
-            {
-              label: "Наш ID",
-              value: streamCode,
-              cls: streamCode !== "—" ? "linkish" : "",
-              onClick: streamCode !== "—" ? function () {
-                copyText(streamCode, "Наш ID");
-              } : null,
-            },
-          ];
-
-          primaryBtns.forEach(function (cfg) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "primary-fact-btn" + (cfg.onClick ? "" : " muted");
-            btn.innerHTML =
-              '<span class="primary-fact-label">' + escapeHtml(cfg.label) + "</span>" +
-              '<span class="primary-fact-val ' + escapeHtml(cfg.cls) + '">' + escapeHtml(cfg.value) + "</span>";
-            if (cfg.onClick) {
-              btn.addEventListener("click", cfg.onClick);
-            }
-            primaryRow.appendChild(btn);
-          });
-        }
-
-        // Secondary Metadata Facts Grid (IMDb, TMDB, Rotten Tomatoes, Age, Director, Runtime, Size)
-        const factsGrid = document.getElementById("infoFactsGrid");
-        factsGrid.innerHTML = "";
-        const facts = [];
-        if (typeof item.rating_imdb === "number" && item.rating_imdb > 0) {
-          facts.push({ label: "IMDb", value: "★ " + item.rating_imdb.toFixed(1), cls: "rating" });
-        }
-        if (typeof item.rating_tmdb === "number" && item.rating_tmdb > 0) {
-          facts.push({ label: "TMDB", value: "★ " + item.rating_tmdb.toFixed(1), cls: "rating" });
-        }
-        if (item.rotten_tomatoes) {
-          facts.push({ label: "Rotten Tomatoes", value: item.rotten_tomatoes, cls: "" });
-        }
-        if (item.imdb_id) {
-          facts.push({ label: "IMDb ID", value: item.imdb_id, cls: "linkish", copyVal: item.imdb_id });
-        }
-        if (tmdbLabel) {
-          facts.push({
-            label: "TMDB ID",
-            value: tmdbLabel + (item.tmdb_type ? (" · " + item.tmdb_type) : ""),
-            cls: "linkish",
-            copyVal: String(item.tmdb_id),
-          });
-        }
-        if (item.age_rating) {
-          facts.push({ label: "Возраст", value: item.age_rating, cls: "" });
-        }
-        if (item.director) {
-          facts.push({
-            label: "Режиссёр",
-            value: item.director,
-            cls: "linkish",
-            searchVal: item.director,
-          });
-        }
-        if (rtLabel) {
-          facts.push({ label: "Длительность", value: rtLabel, cls: "" });
-        }
-        facts.push({
-          label: isSeriesView ? "Формат / Серий" : "Размер файла",
-          value: isSeriesView ? (seasons.length + " сез. · " + totalEps + " сер.") : epSize,
-          cls: "",
-        });
-
-        facts.forEach(function (f) {
-          const box = document.createElement("div");
-          const interactive = Boolean(f.copyVal || f.searchVal);
-          box.className = "info-fact" + (interactive ? " clickable" : "");
-          box.innerHTML =
-            '<div class="info-fact-label">' + escapeHtml(f.label) + "</div>" +
-            '<div class="info-fact-value ' + escapeHtml(f.cls || "") + '">' + escapeHtml(f.value) + "</div>";
-          if (f.copyVal) {
-            box.title = "Нажмите, чтобы скопировать";
-            box.addEventListener("click", function () {
-              copyText(f.copyVal, f.label);
-            });
-          } else if (f.searchVal) {
-            box.title = "Нажмите, чтобы найти другие фильмы";
-            box.addEventListener("click", function () {
-              searchLibraryByTerm(f.searchVal);
-            });
-          }
-          factsGrid.appendChild(box);
-        });
-
-        renderCastSection(item);
         renderSimilarSection(item);
 
-        const subParts = [];
-        if (typeof item.rating_imdb === "number" || typeof item.rating_tmdb === "number") subParts.push("Рейтинги");
-        if (item.imdb_id || item.tmdb_id) subParts.push("ID");
-        if (Array.isArray(item.cast) && item.cast.length) subParts.push("Актёры (" + item.cast.length + ")");
-        else subParts.push("Актёры");
-        if (item.director) subParts.push("Создатели");
-        const detailsSub = document.getElementById("detailsToggleSub");
-        if (detailsSub) {
-          detailsSub.textContent = subParts.slice(0, 4).join(" · ");
-        }
-
         if (isSeriesView) {
-          const epCountEl = document.getElementById("episodesPanelCount");
-          if (epCountEl) {
-            const n = curEpisodes.length;
-            const mod10 = n % 10;
-            const mod100 = n % 100;
-            const word = (mod10 === 1 && mod100 !== 11) ? "серия" : (mod10 >= 2 && mod10 <= 4 && (mod100 < 10 || mod100 >= 20)) ? "серии" : "серий";
-            epCountEl.textContent = seasons.length > 1
-              ? (seasons.length + " сез. · " + n + " " + word)
-              : (n + " " + word);
-          }
-
           if (seasons.length > 1) {
             seasonTabs.style.display = "flex";
             seasonTabs.innerHTML = "";
@@ -11637,7 +12131,10 @@
               const btn = document.createElement("button");
               btn.type = "button";
               btn.className = "season-tab" + (idx === state.selectedSeasonIdx ? " active" : "");
-              btn.textContent = (sObj.season || idx + 1) + " сезон";
+              const lblSpan = document.createElement("span");
+              lblSpan.className = "lg-btn-label";
+              lblSpan.textContent = "Сезон " + (sObj.season || idx + 1);
+              btn.appendChild(lblSpan);
               btn.addEventListener("click", function () {
                 haptic("light");
                 state.selectedSeasonIdx = idx;
@@ -11671,8 +12168,19 @@
             );
             const epHasExtra = Boolean((epObj.collab && epObj.collab.text) || (epObj.discussion && epObj.discussion.url));
             btn.className = "ep-btn" + (isActive ? " active" : "") + (isWatched ? " watched" : "") + (epHasExtra ? " has-extra" : "");
-            btn.textContent = String(epNum);
             btn.setAttribute("aria-label", "Серия " + epNum);
+
+            const leftEl = document.createElement("span");
+            leftEl.className = "ep-btn-left";
+            leftEl.textContent = "Серия " + epNum;
+            btn.appendChild(leftEl);
+
+            const playCircle = document.createElement("span");
+            playCircle.className = "ep-btn-play";
+            playCircle.setAttribute("aria-hidden", "true");
+            playCircle.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" style="margin-left:1px;"><path d="M6.5 4.8v14.4c0 .8.88 1.28 1.56.86l11.6-7.2a1 1 0 0 0 0-1.72L8.06 3.94a1 1 0 0 0-1.56.86Z"></path></svg>';
+            btn.appendChild(playCircle);
+
             if (isResumableEp) {
               const pct = Math.max(6, Math.min(100, Math.round((prog.currentTime / prog.duration) * 100)));
               const bar = document.createElement("span");
@@ -11692,6 +12200,10 @@
             });
             episodesGrid.appendChild(btn);
           });
+        }
+
+        if (typeof syncDetailDynamicPillGlass === "function") {
+          syncDetailDynamicPillGlass();
         }
 
         const extraLinksBar = document.getElementById("extraLinksBar");
@@ -11782,6 +12294,7 @@
         }
 
         const playBtn = document.getElementById("playNowBtn");
+        const playLabelEl = document.getElementById("playNowLabel") || playBtn;
         const prog = state.progressMap[item.bot_id];
         const streamUrl = curTrack.url ? normalizeStreamUrl(curTrack.url) : "";
         const pendingSeek = Number(state.pendingLangSeekTime || 0);
@@ -11796,11 +12309,11 @@
         const effectiveResumeTime = pendingSeek > 1 ? pendingSeek : (canResume && prog ? prog.currentTime : 0);
         if (curEp && isSeriesView) {
           const epTag = (curSeason.season || state.selectedSeasonIdx + 1) + "с " + (curEp.number || state.selectedEpisodeIdx + 1) + "с";
-          playBtn.textContent = (canResume && effectiveResumeTime > 0)
-            ? ("Продолжить " + epTag + " (" + formatDurationShort(effectiveResumeTime) + ")")
-            : ("Смотреть · " + epTag);
+          playLabelEl.textContent = (canResume && effectiveResumeTime > 0)
+            ? ("Продолжить · " + epTag)
+            : "Смотреть";
         } else {
-          playBtn.textContent = (canResume && effectiveResumeTime > 0)
+          playLabelEl.textContent = (canResume && effectiveResumeTime > 0)
             ? ("Продолжить с " + formatDurationShort(effectiveResumeTime))
             : "Смотреть";
         }
@@ -12281,17 +12794,22 @@
         const urlSearchQ = (urlParams.get("q") || "").trim();
         let pathId = "";
         let pathSeasonNum = 0;
-        const filmPathMatch = window.location.pathname.match(/^\/film\/([^/?#]+?)(?:\/season-(\d+))?\/?$/i);
+        let pathIsMeta = false;
+        const filmPathMatch = window.location.pathname.match(/^\/film\/([^/?#]+?)(?:\/(meta)|\/season-(\d+))?\/?$/i);
         if (filmPathMatch) {
           try {
             pathId = decodeURIComponent(filmPathMatch[1]);
           } catch (e) {
             pathId = filmPathMatch[1];
           }
-          if (filmPathMatch[2]) {
-            pathSeasonNum = parseInt(filmPathMatch[2], 10) || 0;
+          if (filmPathMatch[2] && filmPathMatch[2].toLowerCase() === "meta") {
+            pathIsMeta = true;
+          }
+          if (filmPathMatch[3]) {
+            pathSeasonNum = parseInt(filmPathMatch[3], 10) || 0;
           }
         }
+        state.pendingOpenMeta = pathIsMeta;
         const qSeasonParam = urlParams.get("season");
         if (!pathSeasonNum && qSeasonParam && /^\d+$/.test(qSeasonParam)) {
           pathSeasonNum = parseInt(qSeasonParam, 10) || 0;
@@ -12421,6 +12939,10 @@
             audioLang: matchedAudioLang || undefined,
             audioStreamId: matchedAudioStreamId || undefined,
           });
+          if (state.pendingOpenMeta && typeof openMetaPage === "function") {
+            state.pendingOpenMeta = false;
+            openMetaPage(found);
+          }
         }
       }
 
@@ -12908,7 +13430,417 @@
         }
       }
 
+      var detailDynamicLgHandles = [];
+      var metaLgHandles = [];
+      var metaFixedLgHandles = {};
+
+      function cleanupDetailDynamicPillGlass() {
+        detailDynamicLgHandles.forEach(function (h) {
+          try { h.remove(); } catch (e) {}
+        });
+        detailDynamicLgHandles = [];
+      }
+
+      function syncDetailDynamicPillGlass() {
+        cleanupDetailDynamicPillGlass();
+        if (!state.selectedItem) return;
+        ensureLiquidGlassReady().then(function (ready) {
+          if (!ready || !state.selectedItem || state.metaOpen) return;
+          const app = getCurrentLgAppearance();
+          const pillNodes = document.querySelectorAll("#heroAudioTrackBtns .hero-audio-btn:not(.active), #seasonTabs .season-tab:not(.active)");
+          pillNodes.forEach(function (el) {
+            if (!isElActuallyVisible(el)) return;
+            const mounted = mountLgButton(el, {
+              interactive: true,
+              material: "regular",
+              appearance: app,
+              radius: "capsule",
+            });
+            if (mounted) detailDynamicLgHandles.push(mounted);
+          });
+          if (lgEngineState.coreMod && typeof lgEngineState.coreMod.refreshGlass === "function") {
+            requestAnimationFrame(function () {
+              try { lgEngineState.coreMod.refreshGlass(); } catch (e) {}
+            });
+          }
+        });
+      }
+
+      function cleanupMetaLiquidGlass() {
+        metaLgHandles.forEach(function (h) {
+          try { h.remove(); } catch (e) {}
+        });
+        metaLgHandles = [];
+        Object.keys(metaFixedLgHandles).forEach(function (k) {
+          try { metaFixedLgHandles[k].remove(); } catch (e) {}
+        });
+        metaFixedLgHandles = {};
+      }
+
+      function syncMetaLiquidGlass() {
+        if (!state.metaOpen) {
+          cleanupMetaLiquidGlass();
+          return;
+        }
+        ensureLiquidGlassReady().then(function (ready) {
+          if (!ready || !state.metaOpen) return;
+          const app = getCurrentLgAppearance();
+          ["metaBackBtn", "metaCopyAllBtn"].forEach(function (id) {
+            const el = document.getElementById(id);
+            if (!el) return;
+            const existing = metaFixedLgHandles[id];
+            if (existing) {
+              existing.update({ material: "regular", appearance: app, radius: "capsule" });
+            } else {
+              const m = mountLgButton(el, {
+                interactive: true,
+                material: "regular",
+                appearance: app,
+                radius: "capsule",
+              });
+              if (m) metaFixedLgHandles[id] = m;
+            }
+          });
+          metaLgHandles.forEach(function (h) {
+            try { h.remove(); } catch (e) {}
+          });
+          metaLgHandles = [];
+          const copyNodes = document.querySelectorAll("#metaPageContent [data-lg-meta-btn]");
+          copyNodes.forEach(function (el) {
+            if (!isElActuallyVisible(el)) return;
+            const m = mountLgButton(el, {
+              interactive: true,
+              material: "regular",
+              appearance: app,
+              radius: "capsule",
+            });
+            if (m) metaLgHandles.push(m);
+          });
+          if (lgEngineState.coreMod && typeof lgEngineState.coreMod.refreshGlass === "function") {
+            requestAnimationFrame(function () {
+              try { lgEngineState.coreMod.refreshGlass(); } catch (e) {}
+            });
+          }
+        });
+      }
+
+      function buildMetaCopyBtn(label, valToCopy, toastLabel) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "meta-copy-btn";
+        btn.setAttribute("data-lg-meta-btn", "1");
+        const span = document.createElement("span");
+        span.className = "lg-btn-content";
+        span.textContent = label || "Копировать";
+        btn.appendChild(span);
+        btn.addEventListener("click", function () {
+          copyText(String(valToCopy), toastLabel || "Скопировано");
+        });
+        return btn;
+      }
+
+      function renderMetaPage(item) {
+        const container = document.getElementById("metaPageContent");
+        if (!container || !item) return;
+        container.innerHTML = "";
+
+        const slug = String(item.seo_slug || item.bot_id || "").trim();
+        const filmUrl = slug ? (window.location.origin + "/film/" + encodeURIComponent(slug)) : window.location.href;
+        const seasons = Array.isArray(item.seasons) ? item.seasons : [];
+        const totalEps = countEpisodes(item);
+        const curSeason = seasons[state.selectedSeasonIdx] || seasons[0];
+        const curEpisodes = (curSeason && Array.isArray(curSeason.episodes)) ? curSeason.episodes : [];
+        const curEp = curEpisodes[state.selectedEpisodeIdx] || curEpisodes[0];
+        const curTrack = getEffectiveEpisodeTrack(curEp);
+        const streamCode = curTrack.code || curTrack.stream_id || item.code || item.bot_id || "";
+        const streamUrl = curTrack.url ? normalizeStreamUrl(curTrack.url) : "";
+        const rtLabel = formatRuntimeLabel(item.runtime);
+
+        // Hero Card
+        const hero = document.createElement("div");
+        hero.className = "meta-hero-card";
+        if (item.poster) {
+          const img = document.createElement("img");
+          img.className = "meta-hero-poster";
+          img.src = item.poster;
+          img.alt = item.title || "";
+          img.referrerPolicy = "no-referrer";
+          hero.appendChild(img);
+        }
+        const hInfo = document.createElement("div");
+        hInfo.className = "meta-hero-info";
+        const kicker = document.createElement("div");
+        kicker.className = "meta-hero-kicker";
+        kicker.textContent = [item.type || "Тайтл", item.year || "", item.age_rating || ""].filter(Boolean).join(" · ");
+        hInfo.appendChild(kicker);
+        const hTitle = document.createElement("h1");
+        hTitle.className = "meta-hero-title";
+        hTitle.textContent = item.title || "Без названия";
+        hInfo.appendChild(hTitle);
+        if (item.original_title && item.original_title.toLowerCase() !== String(item.title || "").toLowerCase()) {
+          const hOrig = document.createElement("div");
+          hOrig.className = "meta-hero-orig";
+          hOrig.textContent = item.original_title;
+          hInfo.appendChild(hOrig);
+        }
+        if (item.tagline) {
+          const hTag = document.createElement("div");
+          hTag.className = "meta-hero-tagline";
+          hTag.textContent = "«" + item.tagline + "»";
+          hInfo.appendChild(hTag);
+        }
+        hero.appendChild(hInfo);
+        container.appendChild(hero);
+
+        // Section 1: Ratings
+        const ratings = [];
+        if (typeof item.rating_kp === "number" && item.rating_kp > 0) ratings.push({ l: "Кинопоиск", v: item.rating_kp.toFixed(1) });
+        if (typeof item.rating_imdb === "number" && item.rating_imdb > 0) ratings.push({ l: "IMDb", v: item.rating_imdb.toFixed(1) });
+        if (typeof item.rating_tmdb === "number" && item.rating_tmdb > 0) ratings.push({ l: "TMDB", v: item.rating_tmdb.toFixed(1) });
+        if (item.rotten_tomatoes) ratings.push({ l: "Rotten Tomatoes", v: String(item.rotten_tomatoes) });
+        if (item.metascore) ratings.push({ l: "Metascore", v: String(item.metascore) });
+        if (ratings.length) {
+          const sec = document.createElement("div");
+          sec.className = "meta-section";
+          sec.innerHTML = '<div class="meta-section-head"><h2 class="meta-section-title">Рейтинги</h2></div>';
+          const grid = document.createElement("div");
+          grid.className = "meta-ratings-grid";
+          ratings.forEach(function (r) {
+            const box = document.createElement("div");
+            box.className = "meta-rating-box";
+            box.innerHTML = '<div class="meta-rating-lbl">' + escapeHtml(r.l) + '</div><div class="meta-rating-val">' + escapeHtml(r.v) + '</div>';
+            grid.appendChild(box);
+          });
+          sec.appendChild(grid);
+          container.appendChild(sec);
+        }
+
+        // Section 2: All Identifiers (IDs & Links)
+        const idRows = [];
+        if (streamCode) idRows.push({ l: "Наш ID (код)", v: streamCode, copy: streamCode, mono: true });
+        if (item.bot_id && item.bot_id !== streamCode) idRows.push({ l: "Bot ID", v: String(item.bot_id), copy: String(item.bot_id), mono: true });
+        if (item.kp_id) idRows.push({ l: "Кинопоиск ID", v: "kp" + item.kp_id + " (" + item.kp_id + ")", copy: String(item.kp_id), mono: true });
+        if (item.imdb_id) idRows.push({ l: "IMDb ID", v: String(item.imdb_id), copy: String(item.imdb_id), mono: true });
+        if (item.tmdb_id) idRows.push({ l: "TMDB ID", v: String(item.tmdb_id) + (item.tmdb_type ? (" · " + item.tmdb_type) : ""), copy: String(item.tmdb_id), mono: true });
+        if (item.seo_slug) idRows.push({ l: "SEO Slug", v: String(item.seo_slug), copy: String(item.seo_slug), mono: true });
+        if (filmUrl) idRows.push({ l: "Страница фильма", v: filmUrl, copy: filmUrl, mono: true });
+        if (streamUrl) idRows.push({ l: "URL видеопотока", v: streamUrl, copy: streamUrl, mono: true });
+
+        if (idRows.length) {
+          const sec = document.createElement("div");
+          sec.className = "meta-section";
+          sec.innerHTML = '<div class="meta-section-head"><h2 class="meta-section-title">Идентификаторы и ссылки</h2></div>';
+          const list = document.createElement("div");
+          list.className = "meta-kv-list";
+          idRows.forEach(function (row) {
+            const el = document.createElement("div");
+            el.className = "meta-kv-row";
+            el.innerHTML = '<div class="meta-kv-left"><div class="meta-kv-label">' + escapeHtml(row.l) + '</div><div class="meta-kv-val' + (row.mono ? " mono" : "") + '">' + escapeHtml(row.v) + '</div></div>';
+            if (row.copy) {
+              el.appendChild(buildMetaCopyBtn("Копия", row.copy, row.l));
+            }
+            list.appendChild(el);
+          });
+          sec.appendChild(list);
+          container.appendChild(sec);
+        }
+
+        // Section 3: General Metadata
+        const infoRows = [];
+        if (item.title) infoRows.push({ l: "Название", v: String(item.title) });
+        if (item.original_title) infoRows.push({ l: "Оригинальное название", v: String(item.original_title) });
+        if (item.type) infoRows.push({ l: "Тип", v: String(item.type) });
+        if (item.year) infoRows.push({ l: "Год", v: String(item.year) });
+        if (rtLabel) infoRows.push({ l: "Длительность", v: rtLabel });
+        if (item.age_rating) infoRows.push({ l: "Возрастной рейтинг", v: String(item.age_rating) });
+        if (Array.isArray(item.countries) && item.countries.length) infoRows.push({ l: "Страны", v: item.countries.join(", ") });
+        if (Array.isArray(item.genres) && item.genres.length) infoRows.push({ l: "Жанры", v: item.genres.join(", ") });
+        if (Array.isArray(item.languages) && item.languages.length) infoRows.push({ l: "Озвучки / языки", v: item.languages.join(", ").toUpperCase() });
+        if (item.director) infoRows.push({ l: "Режиссёр", v: String(item.director) });
+        if (curTrack.size || item.size) infoRows.push({ l: "Размер файла", v: String(curTrack.size || item.size) });
+        if (seasons.length > 1 || totalEps > 1) infoRows.push({ l: "Сезонов / серий", v: seasons.length + " сез. · " + totalEps + " сер." });
+        if (item.updated_at) infoRows.push({ l: "Обновлено", v: String(item.updated_at) });
+        if (item.description) infoRows.push({ l: "Описание", v: String(item.description) });
+
+        const infoSec = document.createElement("div");
+        infoSec.className = "meta-section";
+        infoSec.innerHTML = '<div class="meta-section-head"><h2 class="meta-section-title">Данные о фильме</h2></div>';
+        const infoList = document.createElement("div");
+        infoList.className = "meta-kv-list";
+        infoRows.forEach(function (row) {
+          const el = document.createElement("div");
+          el.className = "meta-kv-row";
+          el.innerHTML = '<div class="meta-kv-left"><div class="meta-kv-label">' + escapeHtml(row.l) + '</div><div class="meta-kv-val">' + escapeHtml(row.v) + '</div></div>';
+          infoList.appendChild(el);
+        });
+        if (item.trailer_url) {
+          const tRow = document.createElement("div");
+          tRow.className = "meta-kv-row";
+          tRow.innerHTML = '<div class="meta-kv-left"><div class="meta-kv-label">Трейлер</div><div class="meta-kv-val mono">' + escapeHtml(String(item.trailer_url)) + '</div></div>';
+          const tBtn = document.createElement("button");
+          tBtn.type = "button";
+          tBtn.className = "meta-copy-btn";
+          tBtn.setAttribute("data-lg-meta-btn", "1");
+          tBtn.innerHTML = '<span class="lg-btn-content">Открыть</span>';
+          tBtn.addEventListener("click", function () {
+            openExternalUrl(String(item.trailer_url));
+          });
+          tRow.appendChild(tBtn);
+          infoList.appendChild(tRow);
+        }
+        infoSec.appendChild(infoList);
+        container.appendChild(infoSec);
+
+        // Section 4: Cast & Creators
+        if (Array.isArray(item.cast) && item.cast.length) {
+          const cSec = document.createElement("div");
+          cSec.className = "meta-section";
+          cSec.innerHTML = '<div class="meta-section-head"><h2 class="meta-section-title">Актёры (' + item.cast.length + ')</h2></div>';
+          const scroller = document.createElement("div");
+          scroller.className = "cast-scroller";
+          item.cast.forEach(function (actor) {
+            if (!actor || !actor.name) return;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "cast-card";
+            const wrap = document.createElement("div");
+            wrap.className = "cast-photo-wrap";
+            const initials = String(actor.name).split(/\s+/).slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join("");
+            if (actor.photo) {
+              const img = document.createElement("img");
+              img.className = "cast-photo-img";
+              img.src = actor.photo;
+              img.alt = actor.name;
+              img.loading = "lazy";
+              img.referrerPolicy = "no-referrer";
+              img.onload = function () { img.classList.add("loaded"); };
+              img.onerror = function () { wrap.innerHTML = '<span class="cast-initials">' + escapeHtml(initials || "?") + "</span>"; };
+              wrap.appendChild(img);
+              if (img.complete) img.classList.add("loaded");
+            } else {
+              wrap.innerHTML = '<span class="cast-initials">' + escapeHtml(initials || "?") + "</span>";
+            }
+            btn.appendChild(wrap);
+            const nEl = document.createElement("div");
+            nEl.className = "cast-name";
+            nEl.textContent = actor.name;
+            btn.appendChild(nEl);
+            if (actor.character) {
+              const rEl = document.createElement("div");
+              rEl.className = "cast-role";
+              rEl.textContent = actor.character;
+              btn.appendChild(rEl);
+            }
+            btn.addEventListener("click", function () {
+              searchLibraryByTerm(String(actor.name));
+            });
+            scroller.appendChild(btn);
+          });
+          cSec.appendChild(scroller);
+          container.appendChild(cSec);
+        }
+
+        // Section 5: Seasons & Episodes with IDs
+        if (seasons.length) {
+          const epSec = document.createElement("div");
+          epSec.className = "meta-section";
+          epSec.innerHTML = '<div class="meta-section-head"><h2 class="meta-section-title">Сезоны, серии и коды файлов</h2></div>';
+          const epList = document.createElement("div");
+          epList.className = "meta-ep-list";
+          seasons.forEach(function (sObj, sIdx) {
+            const eps = Array.isArray(sObj.episodes) ? sObj.episodes : [];
+            const sNum = sObj.season || (sIdx + 1);
+            eps.forEach(function (ep, eIdx) {
+              const epNum = ep.number || (eIdx + 1);
+              const tracks = Array.isArray(ep.audio_tracks) && ep.audio_tracks.length ? ep.audio_tracks : [ep];
+              const subParts = [];
+              tracks.forEach(function (tr) {
+                const lbl = tr.label || (tr.lang ? String(tr.lang).toUpperCase() : "Video");
+                const code = tr.code || tr.stream_id || "";
+                const sz = tr.size ? (" · " + tr.size) : "";
+                subParts.push(lbl + (code ? (": " + code) : "") + sz);
+              });
+              const row = document.createElement("div");
+              row.className = "meta-ep-row";
+              row.innerHTML =
+                '<div class="meta-ep-info"><div class="meta-ep-title">Сезон ' + escapeHtml(String(sNum)) + ' · Серия ' + escapeHtml(String(epNum)) + '</div>' +
+                '<div class="meta-ep-sub">' + escapeHtml(subParts.join("  |  ")) + '</div></div>';
+              const copyTarget = ep.code || ep.stream_id || "";
+              if (copyTarget) {
+                row.appendChild(buildMetaCopyBtn("ID", copyTarget, "ID серии"));
+              }
+              epList.appendChild(row);
+            });
+          });
+          epSec.appendChild(epList);
+          container.appendChild(epSec);
+        }
+
+        // Section 6: Raw JSON
+        const jsonSec = document.createElement("div");
+        jsonSec.className = "meta-section";
+        const jHead = document.createElement("div");
+        jHead.className = "meta-section-head";
+        jHead.innerHTML = '<h2 class="meta-section-title">Сырые метаданные (JSON)</h2>';
+        const jCopyBtn = buildMetaCopyBtn("Копировать JSON", JSON.stringify(item, null, 2), "JSON метаданных");
+        jHead.appendChild(jCopyBtn);
+        jsonSec.appendChild(jHead);
+        const pre = document.createElement("pre");
+        pre.className = "meta-json-pre";
+        pre.textContent = JSON.stringify(item, null, 2);
+        jsonSec.appendChild(pre);
+        container.appendChild(jsonSec);
+      }
+
+      function openMetaPage(item) {
+        const target = item || state.selectedItem;
+        if (!target) return;
+        haptic("light");
+        state.metaOpen = true;
+        cleanupDetailLiquidGlass();
+        const detailViewEl = document.getElementById("detailView");
+        if (detailViewEl) detailViewEl.classList.remove("active");
+        const metaViewEl = document.getElementById("metaView");
+        if (metaViewEl) metaViewEl.classList.add("active");
+        document.body.classList.add("in-meta");
+        renderMetaPage(target);
+        window.scrollTo({ top: 0, behavior: "instant" });
+        const slug = String(target.seo_slug || target.bot_id || "").trim();
+        if (!isTelegramEnv && slug && window.history && typeof window.history.replaceState === "function") {
+          try {
+            const metaPath = "/film/" + encodeURIComponent(slug) + "/meta";
+            if (window.location.pathname !== metaPath) {
+              window.history.replaceState(null, "", metaPath);
+            }
+          } catch (e) {}
+        }
+        if (tg && tg.BackButton) {
+          try { tg.BackButton.show(); } catch (e) {}
+        }
+        syncMetaLiquidGlass();
+      }
+
+      function closeMetaPage(instant) {
+        if (!state.metaOpen && !(document.getElementById("metaView") || {}).classList?.contains("active")) return;
+        state.metaOpen = false;
+        cleanupMetaLiquidGlass();
+        const metaViewEl = document.getElementById("metaView");
+        if (metaViewEl) metaViewEl.classList.remove("active");
+        document.body.classList.remove("in-meta");
+        if (!instant && state.selectedItem) {
+          const detailViewEl = document.getElementById("detailView");
+          if (detailViewEl) detailViewEl.classList.add("active");
+          document.body.classList.add("in-detail");
+          const seasons = Array.isArray(state.selectedItem.seasons) ? state.selectedItem.seasons : [];
+          syncDetailSeoHead(state.selectedItem, seasons[state.selectedSeasonIdx] || seasons[0] || null);
+          window.scrollTo({ top: 0, behavior: "instant" });
+          syncDetailLiquidGlass();
+          syncDetailDynamicPillGlass();
+        }
+      }
+
       function cleanupDetailLiquidGlass() {
+        cleanupDetailDynamicPillGlass();
         Object.keys(detailLgHandles).forEach(function (k) {
           try { detailLgHandles[k].remove(); } catch (e) {}
         });
@@ -12922,12 +13854,12 @@
       }
 
       function syncDetailLiquidGlass() {
-        if (!state.selectedItem) {
+        if (!state.selectedItem || state.metaOpen) {
           cleanupDetailLiquidGlass();
           return;
         }
         ensureLiquidGlassReady().then(function (ready) {
-          if (!ready || !state.selectedItem) return;
+          if (!ready || !state.selectedItem || state.metaOpen) return;
           const topbarEl = document.getElementById("detailTopbar");
           const isPlayer = state.detailStageMode === "player";
           const topAppearance = (isPlayer || (topbarEl && topbarEl.classList.contains("is-scrolled")))
@@ -12945,7 +13877,7 @@
               interactive: true,
               tint: (state.selectedItem && state.favorites[state.selectedItem.bot_id]) ? "#ee5087" : undefined,
             },
-            { id: "heroAudioTrackBar", appearance: "dark", interactive: false },
+            { id: "openMetaPageBtn", appearance: getCurrentLgAppearance(), interactive: true },
             { id: "playerAudioToggleBtn", appearance: "dark", interactive: true },
             { id: "skipIntroBtn", appearance: "dark", interactive: true },
           ];
@@ -13043,8 +13975,11 @@
                     radius: "capsule",
                   });
                 }
-                if (state.selectedItem) {
+                if (state.metaOpen && typeof syncMetaLiquidGlass === "function") {
+                  syncMetaLiquidGlass();
+                } else if (state.selectedItem) {
                   syncDetailLiquidGlass();
+                  if (typeof syncDetailDynamicPillGlass === "function") syncDetailDynamicPillGlass();
                 }
               });
               lgThemeObs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
@@ -13149,6 +14084,30 @@
         });
       });
 
+      const openMetaPageBtn = document.getElementById("openMetaPageBtn");
+      if (openMetaPageBtn) {
+        openMetaPageBtn.addEventListener("click", function () {
+          if (!state.selectedItem) return;
+          openMetaPage(state.selectedItem);
+        });
+      }
+
+      const metaBackBtn = document.getElementById("metaBackBtn");
+      if (metaBackBtn) {
+        metaBackBtn.addEventListener("click", function () {
+          haptic("light");
+          closeMetaPage(false);
+        });
+      }
+
+      const metaCopyAllBtn = document.getElementById("metaCopyAllBtn");
+      if (metaCopyAllBtn) {
+        metaCopyAllBtn.addEventListener("click", function () {
+          if (!state.selectedItem) return;
+          copyText(JSON.stringify(state.selectedItem, null, 2), "JSON метаданных");
+        });
+      }
+
       document.getElementById("backBtn").addEventListener("click", function () {
         if (isPlayerFullscreenActive()) {
           exitPlayerFullscreen();
@@ -13171,6 +14130,10 @@
             }
             if (isPlayerFullscreenActive()) {
               exitPlayerFullscreen();
+              return;
+            }
+            if (state.metaOpen) {
+              closeMetaPage(false);
               return;
             }
             closeDetail();
@@ -13227,15 +14190,21 @@
         window.scrollTo({ top: 0, behavior: "instant" });
       });
 
-      document.getElementById("trailerBtn").addEventListener("click", function () {
-        if (!state.selectedItem || !state.selectedItem.trailer_url) return;
-        haptic("light");
-        openExternalUrl(state.selectedItem.trailer_url);
-      });
+      const trailerBtnEl = document.getElementById("trailerBtn");
+      if (trailerBtnEl) {
+        trailerBtnEl.addEventListener("click", function () {
+          if (!state.selectedItem || !state.selectedItem.trailer_url) return;
+          haptic("light");
+          openExternalUrl(state.selectedItem.trailer_url);
+        });
+      }
 
       document.getElementById("brandLogoLink").addEventListener("click", function (e) {
         e.preventDefault();
         haptic("light");
+        if (state.metaOpen) {
+          closeMetaPage(true);
+        }
         if (state.selectedItem) {
           closeDetail();
         }
