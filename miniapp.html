@@ -14088,7 +14088,16 @@
       if (openMetaPageBtn) {
         openMetaPageBtn.addEventListener("click", function () {
           if (!state.selectedItem) return;
-          openMetaPage(state.selectedItem);
+          haptic("light");
+          const slug = String(state.selectedItem.seo_slug || state.selectedItem.bot_id || "").trim();
+          const targetUrl = slug
+            ? (window.location.origin + "/film/" + encodeURIComponent(slug) + "/meta")
+            : (window.location.origin + "/meta");
+          if (isTelegramEnv && typeof openExternalUrl === "function") {
+            openExternalUrl(targetUrl);
+          } else {
+            window.location.href = targetUrl;
+          }
         });
       }
 

@@ -1,0 +1,1656 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Kino+ — Библиотека метаданных</title>
+  <meta name="description" content="Отдельная библиотека метаданных Kino+: полные данные о фильмах, сериалах и аниме, рейтинги, актёры, сезоны и идентификаторы без видео." />
+  <meta name="theme-color" content="#000000" />
+  <link rel="stylesheet" href="/assets/liquid-glass/styles.css" />
+  <style>
+    :root {
+      --bg: #000000;
+      --surface: rgba(255, 255, 255, 0.055);
+      --surface-strong: rgba(255, 255, 255, 0.09);
+      --line: rgba(255, 255, 255, 0.11);
+      --text: #f5f5f7;
+      --muted: rgba(245, 245, 247, 0.58);
+      --muted-2: rgba(245, 245, 247, 0.38);
+      --radius-lg: 22px;
+      --radius-md: 16px;
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+      --safe-top: env(safe-area-inset-top, 0px);
+      --safe-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", system-ui, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* Ambient backdrop glow for single-title metadata view */
+    .ambient-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+      background:
+        radial-gradient(ellipse 75% 45% at 15% 0%, rgba(56, 189, 248, 0.08), transparent 65%),
+        radial-gradient(ellipse 70% 45% at 88% 8%, rgba(238, 80, 135, 0.07), transparent 65%),
+        #000000;
+    }
+
+    .ambient-bg-img {
+      position: absolute;
+      inset: -40px;
+      background-size: cover;
+      background-position: center 20%;
+      filter: blur(46px) saturate(1.25);
+      opacity: 0;
+      transition: opacity 480ms var(--ease);
+    }
+
+    .ambient-bg-img.visible {
+      opacity: 0.28;
+    }
+
+    .ambient-bg::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(0, 0, 0, 0.32) 0%, rgba(0, 0, 0, 0.78) 46%, #000000 84%);
+    }
+
+    .page-wrap {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: calc(22px + var(--safe-top)) clamp(16px, 3vw, 32px) calc(56px + var(--safe-bottom));
+    }
+
+    /* No site header bar — just a larger floating Kino+ logo in the corner + Liquid Glass actions */
+    .corner-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+
+    .logo-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+      color: var(--text);
+      flex-shrink: 0;
+    }
+
+    .logo-img {
+      height: 50px;
+      width: auto;
+      max-width: 210px;
+      object-fit: contain;
+      display: block;
+      filter: drop-shadow(0 6px 20px rgba(0, 0, 0, 0.65));
+    }
+
+    .logo-fallback {
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+      color: #ffffff;
+    }
+
+    .logo-tag {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding: 4px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.04);
+    }
+
+    .corner-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Official @glass-hq/liquid-glass button wrapper */
+    .lg-btn {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-height: 40px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(26, 28, 36, 0.48);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      color: #ffffff;
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      cursor: pointer;
+      white-space: nowrap;
+      text-decoration: none;
+      transition: transform 180ms var(--ease), background-color 180ms var(--ease), color 180ms var(--ease);
+    }
+
+    .lg-btn:active {
+      transform: scale(0.95);
+    }
+
+    .lg-btn.sm {
+      min-height: 32px;
+      padding: 0 12px;
+      font-size: 12px;
+    }
+
+    .lg-btn.active {
+      background: #ffffff;
+      border-color: #ffffff;
+      color: #0b0b0e;
+      font-weight: 700;
+    }
+
+    .lg-btn.lg-active:not(.active) {
+      border: none;
+      background: transparent;
+      box-shadow: none;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+      overflow: visible;
+      isolation: auto;
+      transform: none;
+      backface-visibility: visible;
+      -webkit-backface-visibility: visible;
+      color: #ffffff;
+      color-scheme: dark;
+      --lg-button-height: 40px;
+      --lg-button-padding: 16px;
+      padding: 0 16px;
+      transition: none;
+    }
+
+    .lg-btn.sm.lg-active:not(.active) {
+      --lg-button-height: 32px;
+      --lg-button-padding: 12px;
+      padding: 0 12px;
+    }
+
+    .lg-btn-content {
+      position: relative;
+      z-index: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+    }
+
+    /* Library View */
+    .lib-hero {
+      margin-bottom: 20px;
+    }
+
+    .lib-title {
+      font-size: clamp(28px, 5.2vw, 44px);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.06;
+      margin: 0 0 8px;
+    }
+
+    .lib-sub {
+      font-size: 14.5px;
+      color: var(--muted);
+      margin: 0;
+    }
+
+    .controls-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+
+    .search-wrap {
+      position: relative;
+      width: 100%;
+      max-width: 680px;
+    }
+
+    .search-icon {
+      position: absolute;
+      left: 16px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 18px;
+      height: 18px;
+      color: var(--muted);
+      pointer-events: none;
+    }
+
+    .search-input {
+      width: 100%;
+      height: 48px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.07);
+      backdrop-filter: blur(20px);
+      -webkit-backdrop-filter: blur(20px);
+      color: #ffffff;
+      font: inherit;
+      font-size: 15px;
+      padding: 0 46px 0 46px;
+      outline: none;
+      transition: border-color 180ms ease, background-color 180ms ease;
+    }
+
+    .search-input::placeholder {
+      color: var(--muted);
+    }
+
+    .search-input:focus {
+      border-color: rgba(255, 255, 255, 0.34);
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    .search-clear {
+      position: absolute;
+      right: 10px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 30px;
+      height: 30px;
+      border-radius: 999px;
+      border: none;
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      cursor: pointer;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 16px;
+      line-height: 1;
+    }
+
+    .search-clear.visible {
+      display: inline-flex;
+    }
+
+    .filters-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .pill-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    /* Poster Metadata Grid */
+    .meta-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+      gap: 18px 14px;
+    }
+
+    @media (min-width: 720px) {
+      .meta-grid {
+        grid-template-columns: repeat(auto-fill, minmax(194px, 1fr));
+        gap: 22px 18px;
+      }
+    }
+
+    .m-card {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      padding: 0;
+      border: none;
+      background: transparent;
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+      text-decoration: none;
+      min-width: 0;
+      transition: transform 220ms var(--ease);
+    }
+
+    .m-card:hover .m-poster-wrap {
+      transform: translateY(-3px);
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    .m-card:active {
+      transform: scale(0.97);
+    }
+
+    .m-poster-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 2 / 3;
+      border-radius: 16px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      transition: transform 220ms var(--ease), border-color 220ms var(--ease);
+    }
+
+    .m-poster-img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .m-poster-ph {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+      text-align: center;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .m-rating-badge {
+      position: absolute;
+      left: 8px;
+      bottom: 8px;
+      padding: 3px 8px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.72);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      font-size: 11.5px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #ffffff;
+    }
+
+    .m-card-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      line-height: 1.24;
+      color: #ffffff;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+
+    .m-card-sub {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.3;
+    }
+
+    .m-card-ids {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .id-chip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.08);
+      color: rgba(255, 255, 255, 0.78);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    /* Single Title Full Metadata View */
+    .detail-hero {
+      display: flex;
+      gap: 24px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+    }
+
+    .detail-poster {
+      width: clamp(132px, 24vw, 210px);
+      aspect-ratio: 2 / 3;
+      border-radius: 18px;
+      object-fit: cover;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(255, 255, 255, 0.06);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.65);
+      flex-shrink: 0;
+    }
+
+    .detail-head {
+      flex: 1 1 280px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      align-items: center;
+    }
+
+    .pill-stat {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #ffffff;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .pill-stat .lbl-imdb { color: #22c55e; font-weight: 800; }
+    .pill-stat .lbl-rt { color: #fb923c; font-weight: 800; }
+    .pill-stat .lbl-kp { color: #f59e0b; font-weight: 800; }
+    .pill-stat .lbl-tmdb { color: #38bdf8; font-weight: 800; }
+    .pill-stat .lbl-mc { color: #facc15; font-weight: 800; }
+
+    .detail-title {
+      font-size: clamp(28px, 5vw, 48px);
+      font-weight: 800;
+      line-height: 1.06;
+      letter-spacing: -0.028em;
+      margin: 0;
+    }
+
+    .detail-orig {
+      font-size: 16px;
+      font-weight: 500;
+      color: var(--muted);
+    }
+
+    .detail-tagline {
+      font-size: 14.5px;
+      font-style: italic;
+      color: rgba(255, 255, 255, 0.8);
+    }
+
+    .detail-desc {
+      font-size: 15px;
+      line-height: 1.6;
+      color: rgba(255, 255, 255, 0.88);
+      max-width: 72ch;
+      margin: 4px 0 0;
+    }
+
+    .detail-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 9px;
+      margin-top: 6px;
+    }
+
+    .section-card {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      padding: 18px 20px;
+      margin-bottom: 16px;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+
+    .section-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+      margin: 0;
+    }
+
+    .ratings-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+      gap: 10px;
+    }
+
+    .rating-box {
+      padding: 14px;
+      border-radius: var(--radius-md);
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .rating-lbl {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+
+    .rating-val {
+      font-size: 24px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kv-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .kv-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .kv-row:last-child {
+      padding-bottom: 0;
+      border-bottom: none;
+    }
+
+    .kv-left {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .kv-label {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--muted);
+      margin-bottom: 2px;
+    }
+
+    .kv-val {
+      font-size: 14px;
+      font-weight: 600;
+      color: #ffffff;
+      word-break: break-word;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .kv-val.mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13px;
+    }
+
+    .cast-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+      gap: 14px 10px;
+    }
+
+    .cast-item {
+      background: transparent;
+      border: none;
+      padding: 0;
+      color: inherit;
+      text-align: center;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .cast-avatar {
+      width: 72px;
+      height: 72px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      font-weight: 700;
+      color: var(--muted);
+    }
+
+    .cast-avatar img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .cast-name {
+      font-size: 12.5px;
+      font-weight: 600;
+      line-height: 1.25;
+      color: #ffffff;
+    }
+
+    .cast-role {
+      font-size: 11px;
+      color: var(--muted);
+      line-height: 1.2;
+    }
+
+    .ep-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .ep-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 14px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.045);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+    }
+
+    .ep-info {
+      min-width: 0;
+      flex: 1;
+    }
+
+    .ep-title {
+      font-size: 14px;
+      font-weight: 700;
+      margin-bottom: 2px;
+    }
+
+    .ep-sub {
+      font-size: 12px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      word-break: break-word;
+    }
+
+    .json-pre {
+      margin: 0;
+      padding: 14px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, 0.56);
+      border: 1px solid var(--line);
+      color: rgba(255, 255, 255, 0.88);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      overflow-x: auto;
+      max-height: 460px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .state-box {
+      padding: 48px 20px;
+      text-align: center;
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      color: var(--muted);
+      font-size: 15px;
+    }
+
+    .load-more-wrap {
+      display: flex;
+      justify-content: center;
+      margin-top: 26px;
+    }
+
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: calc(28px + var(--safe-bottom));
+      transform: translateX(-50%) translateY(20px);
+      background: rgba(22, 24, 30, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      padding: 10px 18px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms var(--ease), transform 220ms var(--ease);
+      z-index: 90;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+    }
+
+    .toast.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    @media (max-width: 560px) {
+      .logo-img {
+        height: 42px;
+      }
+      .detail-hero {
+        gap: 16px;
+      }
+      .detail-poster {
+        width: 112px;
+      }
+      .section-card {
+        padding: 14px 14px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="ambient-bg" aria-hidden="true">
+    <div class="ambient-bg-img" id="ambientImg"></div>
+  </div>
+
+  <main class="page-wrap">
+    <!-- Minimal Corner Branding (NO site header bar) -->
+    <div class="corner-row">
+      <a class="logo-link" href="/meta" id="logoLink" aria-label="Kino+ — Библиотека метаданных">
+        <img
+          id="brandLogo"
+          class="logo-img"
+          src="https://i.postimg.cc/6pq1Zc7t/image-997d2509-Photoroom.png"
+          alt="Kino+"
+          referrerpolicy="no-referrer"
+        />
+        <span class="logo-fallback" id="brandFallback" style="display:none;">Kino+</span>
+        <span class="logo-tag">Metadata</span>
+      </a>
+      <div class="corner-actions" id="cornerActions"></div>
+    </div>
+
+    <!-- Root container swapped between Library Browser and Single Title Metadata -->
+    <div id="appRoot">
+      <div class="state-box">Загружаем библиотеку метаданных...</div>
+    </div>
+  </main>
+
+  <div class="toast" id="toastEl" role="status" aria-live="polite"></div>
+
+  <script>
+    (function () {
+      const PAGE_SIZE = 48;
+      const state = {
+        items: [],
+        loaded: false,
+        error: "",
+        query: "",
+        type: "all",
+        sort: "new",
+        visibleCount: PAGE_SIZE,
+        activeItem: null,
+      };
+
+      const logoImg = document.getElementById("brandLogo");
+      const logoFallback = document.getElementById("brandFallback");
+      if (logoImg) {
+        logoImg.addEventListener("error", function () {
+          logoImg.style.display = "none";
+          if (logoFallback) logoFallback.style.display = "inline";
+        });
+      }
+
+      // Official @glass-hq/liquid-glass integration
+      let lgPromise = null;
+      let lgSupported = false;
+      let lgCore = null;
+      let lgHandles = [];
+
+      function ensureLg() {
+        if (lgPromise) return lgPromise;
+        lgPromise = Promise.all([
+          import("/assets/liquid-glass/tabbar.js").catch(function () { return null; }),
+          import("/assets/liquid-glass/index.js").catch(function () { return null; }),
+        ]).then(function (mods) {
+          const tb = mods[0];
+          const core = mods[1];
+          lgSupported = Boolean(tb && tb.isLiquidGlassSupported && tb.isLiquidGlassSupported() && core && typeof core.glass === "function");
+          lgCore = core || null;
+          return lgSupported;
+        }).catch(function () {
+          lgSupported = false;
+          return false;
+        });
+        return lgPromise;
+      }
+
+      function clearLg() {
+        lgHandles.forEach(function (h) {
+          try {
+            h.el.classList.remove("lg-active");
+            h.handle.remove();
+          } catch (e) {}
+        });
+        lgHandles = [];
+      }
+
+      function mountLgButtons() {
+        clearLg();
+        ensureLg().then(function (ok) {
+          if (!ok || !lgCore) return;
+          const nodes = document.querySelectorAll("[data-lg-btn]:not(.active)");
+          nodes.forEach(function (el) {
+            if (!el.isConnected || el.offsetWidth === 0 || el.offsetHeight === 0) return;
+            try {
+              el.classList.add("lg-active");
+              const handle = lgCore.glass(el, {
+                interactive: true,
+                material: "regular",
+                appearance: "dark",
+                radius: "capsule",
+              });
+              lgHandles.push({ el: el, handle: handle });
+            } catch (e) {
+              el.classList.remove("lg-active");
+            }
+          });
+          if (typeof lgCore.refreshGlass === "function") {
+            requestAnimationFrame(function () {
+              try { lgCore.refreshGlass(); } catch (e) {}
+            });
+          }
+        });
+      }
+
+      function escapeHtml(s) {
+        return String(s == null ? "" : s)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        const el = document.getElementById("toastEl");
+        if (!el) return;
+        el.textContent = String(msg || "");
+        el.classList.add("visible");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+          el.classList.remove("visible");
+        }, 2100);
+      }
+
+      function copyText(text, label) {
+        const val = String(text || "");
+        if (!val) return;
+        const done = function () { showToast((label || "Скопировано") + " скопировано"); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(val).then(done).catch(function () { fallbackCopy(val, done); });
+        } else {
+          fallbackCopy(val, done);
+        }
+      }
+
+      function fallbackCopy(val, cb) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = val;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          cb();
+        } catch (e) {
+          showToast("Не удалось скопировать");
+        }
+      }
+
+      function formatRuntime(mins) {
+        const n = Number(mins || 0);
+        if (!n || !isFinite(n)) return "";
+        const h = Math.floor(n / 60);
+        const m = Math.round(n % 60);
+        return h > 0 ? (h + " ч " + (m > 0 ? m + " мин" : "")).trim() : (m + " мин");
+      }
+
+      function primaryRating(it) {
+        if (typeof it.rating_kp === "number" && it.rating_kp > 0) return { lbl: "КП", val: it.rating_kp };
+        if (typeof it.rating_imdb === "number" && it.rating_imdb > 0) return { lbl: "IMDb", val: it.rating_imdb };
+        if (typeof it.rating_tmdb === "number" && it.rating_tmdb > 0) return { lbl: "TMDB", val: it.rating_tmdb };
+        return null;
+      }
+
+      function isSeriesItem(it) {
+        const t = String(it.type || "").toLowerCase();
+        return t.includes("сериал") || (Array.isArray(it.seasons) && it.seasons.length > 1) || countEpisodes(it) > 1;
+      }
+
+      function isAnimeItem(it) {
+        const t = String(it.type || "").toLowerCase();
+        const gs = Array.isArray(it.genres) ? it.genres.join(" ").toLowerCase() : "";
+        return t.includes("аниме") || gs.includes("аниме");
+      }
+
+      function countEpisodes(it) {
+        if (!Array.isArray(it.seasons)) return 0;
+        let total = 0;
+        it.seasons.forEach(function (s) {
+          if (s && Array.isArray(s.episodes)) total += s.episodes.length;
+        });
+        return total;
+      }
+
+      function makeLgBtn(text, opts) {
+        const o = opts || {};
+        const tag = o.href ? "a" : "button";
+        const el = document.createElement(tag);
+        if (o.href) {
+          el.href = o.href;
+        } else {
+          el.type = "button";
+        }
+        el.className = "lg-btn" + (o.sm ? " sm" : "") + (o.active ? " active" : "");
+        el.setAttribute("data-lg-btn", "1");
+        const span = document.createElement("span");
+        span.className = "lg-btn-content";
+        span.textContent = text;
+        el.appendChild(span);
+        if (o.onClick) el.addEventListener("click", o.onClick);
+        return el;
+      }
+
+      function parseRouteId() {
+        const path = window.location.pathname || "/";
+        let m = path.match(/^\/film\/([^/?#]+)\/meta\/?$/i);
+        if (m) return decodeURIComponent(m[1]);
+        m = path.match(/^\/meta\/([^/?#]+)\/?$/i);
+        if (m) return decodeURIComponent(m[1]);
+        const q = new URLSearchParams(window.location.search).get("id");
+        return q ? q.trim() : "";
+      }
+
+      function findItemByIdent(ident) {
+        const raw = String(ident || "").trim().toLowerCase();
+        if (!raw) return null;
+        const slugKp = raw.match(/-kp(\d+)$/);
+        const slugImdb = raw.match(/-(tt\d{6,10})$/);
+        const kpClean = slugKp ? slugKp[1] : raw.replace(/^kp_?/, "");
+        const imdbClean = slugImdb ? slugImdb[1] : raw.replace(/^imdb_/, "");
+        return state.items.find(function (it) {
+          if (it.seo_slug && String(it.seo_slug).toLowerCase() === raw) return true;
+          if (String(it.bot_id || "").toLowerCase() === raw) return true;
+          if (it.code && String(it.code).toLowerCase() === raw) return true;
+          if (it.kp_id && String(it.kp_id) === kpClean && (slugKp || /^kp/.test(raw) || /^\d+$/.test(raw))) return true;
+          if (it.imdb_id && String(it.imdb_id).toLowerCase() === imdbClean) return true;
+          if (it.tmdb_id && ("tmdb" + it.tmdb_id === raw || "tmdb_" + it.tmdb_id === raw || String(it.tmdb_id) === raw)) return true;
+          return false;
+        }) || null;
+      }
+
+      function setAmbient(backdropUrl) {
+        const img = document.getElementById("ambientImg");
+        if (!img) return;
+        if (backdropUrl) {
+          img.style.backgroundImage = "url('" + String(backdropUrl).replace(/'/g, "\\'") + "')";
+          img.classList.add("visible");
+        } else {
+          img.classList.remove("visible");
+          img.style.backgroundImage = "none";
+        }
+      }
+
+      function filteredItems() {
+        const q = state.query.trim().toLowerCase();
+        let list = state.items.filter(function (it) {
+          if (state.type === "movie" && (isSeriesItem(it) || isAnimeItem(it))) return false;
+          if (state.type === "series" && !isSeriesItem(it)) return false;
+          if (state.type === "anime" && !isAnimeItem(it)) return false;
+          if (!q) return true;
+          const parts = [
+            it.title, it.original_title, it.director, it.year, it.type,
+            it.bot_id, it.code, it.seo_slug,
+            it.kp_id ? ("kp" + it.kp_id + " " + it.kp_id) : "",
+            it.tmdb_id ? ("tmdb" + it.tmdb_id + " " + it.tmdb_id) : "",
+            it.imdb_id,
+            Array.isArray(it.genres) ? it.genres.join(" ") : "",
+            Array.isArray(it.countries) ? it.countries.join(" ") : "",
+            Array.isArray(it.cast) ? it.cast.map(function (c) { return c && c.name ? c.name : ""; }).join(" ") : "",
+          ];
+          return parts.join(" ").toLowerCase().includes(q);
+        });
+
+        list = list.slice();
+        if (state.sort === "rating") {
+          list.sort(function (a, b) {
+            const ra = (primaryRating(a) || { val: 0 }).val;
+            const rb = (primaryRating(b) || { val: 0 }).val;
+            return rb - ra;
+          });
+        } else if (state.sort === "year") {
+          list.sort(function (a, b) {
+            return (Number(b.year) || 0) - (Number(a.year) || 0);
+          });
+        } else if (state.sort === "title") {
+          list.sort(function (a, b) {
+            return String(a.title || "").localeCompare(String(b.title || ""), "ru");
+          });
+        }
+        return list;
+      }
+
+      function openMetaItem(item, pushUrl) {
+        state.activeItem = item;
+        if (pushUrl !== false) {
+          const slug = String(item.seo_slug || item.bot_id || "").trim();
+          if (slug && window.history && window.history.pushState) {
+            window.history.pushState({ id: slug }, "", "/film/" + encodeURIComponent(slug) + "/meta");
+          }
+        }
+        document.title = (item.title || "Метаданные") + " — Kino+ Metadata";
+        renderDetail(item);
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
+
+      function openLibrary(pushUrl) {
+        state.activeItem = null;
+        if (pushUrl !== false && window.history && window.history.pushState) {
+          window.history.pushState(null, "", "/meta");
+        }
+        document.title = "Kino+ — Библиотека метаданных";
+        renderLibrary();
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
+
+      function renderLibrary() {
+        setAmbient("");
+        const corner = document.getElementById("cornerActions");
+        corner.innerHTML = "";
+        corner.appendChild(makeLgBtn("Перейти к просмотру", { href: "/" }));
+
+        const root = document.getElementById("appRoot");
+        root.innerHTML = "";
+
+        const hero = document.createElement("div");
+        hero.className = "lib-hero";
+        hero.innerHTML =
+          '<h1 class="lib-title">Библиотека метаданных</h1>' +
+          '<p class="lib-sub" id="libCount"></p>';
+        root.appendChild(hero);
+
+        const controls = document.createElement("div");
+        controls.className = "controls-bar";
+
+        const sw = document.createElement("div");
+        sw.className = "search-wrap";
+        sw.innerHTML =
+          '<svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+          '<circle cx="10.75" cy="10.75" r="6.75"></circle><path d="M15.75 15.75L20 20"></path></svg>';
+        const inp = document.createElement("input");
+        inp.type = "search";
+        inp.className = "search-input";
+        inp.placeholder = "Название, актёр, режиссёр, kpID, tmdbID, ttID, код...";
+        inp.value = state.query;
+        const clr = document.createElement("button");
+        clr.type = "button";
+        clr.className = "search-clear" + (state.query ? " visible" : "");
+        clr.setAttribute("aria-label", "Очистить поиск");
+        clr.textContent = "×";
+        inp.addEventListener("input", function () {
+          state.query = inp.value;
+          state.visibleCount = PAGE_SIZE;
+          clr.classList.toggle("visible", Boolean(state.query));
+          renderGrid();
+        });
+        clr.addEventListener("click", function () {
+          state.query = "";
+          inp.value = "";
+          state.visibleCount = PAGE_SIZE;
+          clr.classList.remove("visible");
+          renderGrid();
+          inp.focus();
+        });
+        sw.appendChild(inp);
+        sw.appendChild(clr);
+        controls.appendChild(sw);
+
+        const fRow = document.createElement("div");
+        fRow.className = "filters-row";
+
+        const typeGroup = document.createElement("div");
+        typeGroup.className = "pill-group";
+        [
+          { k: "all", l: "Все" },
+          { k: "movie", l: "Фильмы" },
+          { k: "series", l: "Сериалы" },
+          { k: "anime", l: "Аниме" },
+        ].forEach(function (t) {
+          typeGroup.appendChild(makeLgBtn(t.l, {
+            sm: true,
+            active: state.type === t.k,
+            onClick: function () {
+              state.type = t.k;
+              state.visibleCount = PAGE_SIZE;
+              renderLibrary();
+            },
+          }));
+        });
+        fRow.appendChild(typeGroup);
+
+        const sortGroup = document.createElement("div");
+        sortGroup.className = "pill-group";
+        [
+          { k: "new", l: "Новые" },
+          { k: "rating", l: "Рейтинг" },
+          { k: "year", l: "Год" },
+          { k: "title", l: "А–Я" },
+        ].forEach(function (s) {
+          sortGroup.appendChild(makeLgBtn(s.l, {
+            sm: true,
+            active: state.sort === s.k,
+            onClick: function () {
+              state.sort = s.k;
+              renderLibrary();
+            },
+          }));
+        });
+        fRow.appendChild(sortGroup);
+        controls.appendChild(fRow);
+        root.appendChild(controls);
+
+        const gridWrap = document.createElement("div");
+        gridWrap.id = "metaGridWrap";
+        root.appendChild(gridWrap);
+
+        function renderGrid() {
+          const all = filteredItems();
+          const countEl = document.getElementById("libCount");
+          if (countEl) {
+            countEl.textContent = all.length + " из " + state.items.length + " тайтлов · только метаданные, без видео";
+          }
+          gridWrap.innerHTML = "";
+          if (!all.length) {
+            gridWrap.innerHTML = '<div class="state-box">Ничего не найдено по запросу.</div>';
+            return;
+          }
+          const grid = document.createElement("div");
+          grid.className = "meta-grid";
+          const slice = all.slice(0, state.visibleCount);
+          slice.forEach(function (it) {
+            const slug = String(it.seo_slug || it.bot_id || "").trim();
+            const card = document.createElement("a");
+            card.className = "m-card";
+            card.href = "/film/" + encodeURIComponent(slug) + "/meta";
+            card.addEventListener("click", function (e) {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
+                e.preventDefault();
+                openMetaItem(it, true);
+              }
+            });
+
+            const pw = document.createElement("div");
+            pw.className = "m-poster-wrap";
+            if (it.poster) {
+              const img = document.createElement("img");
+              img.className = "m-poster-img";
+              img.src = it.poster;
+              img.alt = it.title || "";
+              img.loading = "lazy";
+              img.referrerPolicy = "no-referrer";
+              img.onerror = function () {
+                pw.innerHTML = '<div class="m-poster-ph">' + escapeHtml(it.title || "Kino+") + "</div>";
+              };
+              pw.appendChild(img);
+            } else {
+              pw.innerHTML = '<div class="m-poster-ph">' + escapeHtml(it.title || "Kino+") + "</div>";
+            }
+            const pr = primaryRating(it);
+            if (pr) {
+              const rb = document.createElement("span");
+              rb.className = "m-rating-badge";
+              rb.textContent = pr.lbl + " " + pr.val.toFixed(1);
+              pw.appendChild(rb);
+            }
+            card.appendChild(pw);
+
+            const title = document.createElement("div");
+            title.className = "m-card-title";
+            title.textContent = it.title || "Без названия";
+            card.appendChild(title);
+
+            const sub = document.createElement("div");
+            sub.className = "m-card-sub";
+            const subParts = [];
+            if (it.year) subParts.push(String(it.year));
+            if (it.type) subParts.push(String(it.type));
+            if (isSeriesItem(it)) {
+              const eps = countEpisodes(it);
+              if (eps) subParts.push(eps + " сер.");
+            }
+            sub.textContent = subParts.join(" · ");
+            card.appendChild(sub);
+
+            const ids = document.createElement("div");
+            ids.className = "m-card-ids";
+            if (it.code) ids.innerHTML += '<span class="id-chip">' + escapeHtml(it.code) + "</span>";
+            if (it.kp_id) ids.innerHTML += '<span class="id-chip">kp' + escapeHtml(it.kp_id) + "</span>";
+            if (it.imdb_id) ids.innerHTML += '<span class="id-chip">' + escapeHtml(it.imdb_id) + "</span>";
+            if (ids.children.length) card.appendChild(ids);
+
+            grid.appendChild(card);
+          });
+          gridWrap.appendChild(grid);
+
+          if (all.length > slice.length) {
+            const more = document.createElement("div");
+            more.className = "load-more-wrap";
+            more.appendChild(makeLgBtn("Показать ещё (" + (all.length - slice.length) + ")", {
+              onClick: function () {
+                state.visibleCount += PAGE_SIZE;
+                renderGrid();
+              },
+            }));
+            gridWrap.appendChild(more);
+            mountLgButtons();
+          }
+        }
+
+        renderGrid();
+        mountLgButtons();
+      }
+
+      function renderDetail(item) {
+        setAmbient(item.backdrop || item.poster || "");
+        const slug = String(item.seo_slug || item.bot_id || "").trim();
+        const filmUrl = slug ? (window.location.origin + "/film/" + encodeURIComponent(slug)) : window.location.origin;
+        const metaUrl = slug ? (window.location.origin + "/film/" + encodeURIComponent(slug) + "/meta") : window.location.href;
+        const seasons = Array.isArray(item.seasons) ? item.seasons : [];
+        const totalEps = countEpisodes(item);
+        const rtLabel = formatRuntime(item.runtime);
+
+        const corner = document.getElementById("cornerActions");
+        corner.innerHTML = "";
+        corner.appendChild(makeLgBtn("← Библиотека", {
+          onClick: function () { openLibrary(true); },
+        }));
+        corner.appendChild(makeLgBtn("JSON", {
+          onClick: function () { copyText(JSON.stringify(item, null, 2), "JSON метаданных"); },
+        }));
+        corner.appendChild(makeLgBtn("Открыть фильм", {
+          href: filmUrl,
+        }));
+
+        const root = document.getElementById("appRoot");
+        root.innerHTML = "";
+
+        // Hero block (NO video!)
+        const hero = document.createElement("div");
+        hero.className = "detail-hero";
+        if (item.poster) {
+          const img = document.createElement("img");
+          img.className = "detail-poster";
+          img.src = item.poster;
+          img.alt = item.title || "";
+          img.referrerPolicy = "no-referrer";
+          hero.appendChild(img);
+        }
+        const head = document.createElement("div");
+        head.className = "detail-head";
+
+        const badges = document.createElement("div");
+        badges.className = "badge-row";
+        const addBadge = function (lbl, cls, val) {
+          const sp = document.createElement("span");
+          sp.className = "pill-stat";
+          sp.innerHTML = (cls ? '<span class="' + cls + '">' + escapeHtml(lbl) + "</span>" : "") + "<span>" + escapeHtml(val) + "</span>";
+          badges.appendChild(sp);
+        };
+        if (typeof item.rating_imdb === "number" && item.rating_imdb > 0) addBadge("IMDb", "lbl-imdb", item.rating_imdb.toFixed(1));
+        if (item.rotten_tomatoes) addBadge("RT", "lbl-rt", String(item.rotten_tomatoes));
+        if (typeof item.rating_kp === "number" && item.rating_kp > 0) addBadge("КП", "lbl-kp", item.rating_kp.toFixed(1));
+        if (typeof item.rating_tmdb === "number" && item.rating_tmdb > 0) addBadge("TMDB", "lbl-tmdb", item.rating_tmdb.toFixed(1));
+        if (item.metascore) addBadge("MC", "lbl-mc", String(item.metascore));
+        if (item.age_rating) addBadge("", "", String(item.age_rating));
+        if (item.type) addBadge("", "", String(item.type));
+        if (badges.children.length) head.appendChild(badges);
+
+        const h1 = document.createElement("h1");
+        h1.className = "detail-title";
+        h1.textContent = item.title || "Без названия";
+        head.appendChild(h1);
+
+        if (item.original_title && item.original_title.toLowerCase() !== String(item.title || "").toLowerCase()) {
+          const orig = document.createElement("div");
+          orig.className = "detail-orig";
+          orig.textContent = item.original_title;
+          head.appendChild(orig);
+        }
+        if (item.tagline) {
+          const tag = document.createElement("div");
+          tag.className = "detail-tagline";
+          tag.textContent = "«" + item.tagline + "»";
+          head.appendChild(tag);
+        }
+        if (item.description) {
+          const d = document.createElement("p");
+          d.className = "detail-desc";
+          d.textContent = item.description;
+          head.appendChild(d);
+        }
+        const acts = document.createElement("div");
+        acts.className = "detail-actions";
+        if (item.code) {
+          acts.appendChild(makeLgBtn("Копировать код: " + item.code, {
+            sm: true,
+            onClick: function () { copyText(item.code, "Код"); },
+          }));
+        }
+        if (item.kp_id) {
+          acts.appendChild(makeLgBtn("kp" + item.kp_id, {
+            sm: true,
+            onClick: function () { copyText(String(item.kp_id), "ID КП"); },
+          }));
+        }
+        if (item.imdb_id) {
+          acts.appendChild(makeLgBtn(item.imdb_id, {
+            sm: true,
+            onClick: function () { copyText(String(item.imdb_id), "IMDb ID"); },
+          }));
+        }
+        if (item.trailer_url) {
+          acts.appendChild(makeLgBtn("Трейлер", {
+            sm: true,
+            href: item.trailer_url,
+          }));
+        }
+        if (acts.children.length) head.appendChild(acts);
+
+        hero.appendChild(head);
+        root.appendChild(hero);
+
+        // Section: Ratings
+        const ratings = [];
+        if (typeof item.rating_kp === "number" && item.rating_kp > 0) ratings.push({ l: "Кинопоиск", v: item.rating_kp.toFixed(1) });
+        if (typeof item.rating_imdb === "number" && item.rating_imdb > 0) ratings.push({ l: "IMDb", v: item.rating_imdb.toFixed(1) });
+        if (typeof item.rating_tmdb === "number" && item.rating_tmdb > 0) ratings.push({ l: "TMDB", v: item.rating_tmdb.toFixed(1) });
+        if (item.rotten_tomatoes) ratings.push({ l: "Rotten Tomatoes", v: String(item.rotten_tomatoes) });
+        if (item.metascore) ratings.push({ l: "Metascore", v: String(item.metascore) });
+        if (ratings.length) {
+          const sec = document.createElement("section");
+          sec.className = "section-card";
+          sec.innerHTML = '<div class="section-head"><h2 class="section-title">Рейтинги</h2></div>';
+          const grid = document.createElement("div");
+          grid.className = "ratings-grid";
+          ratings.forEach(function (r) {
+            const box = document.createElement("div");
+            box.className = "rating-box";
+            box.innerHTML = '<div class="rating-lbl">' + escapeHtml(r.l) + '</div><div class="rating-val">' + escapeHtml(r.v) + "</div>";
+            grid.appendChild(box);
+          });
+          sec.appendChild(grid);
+          root.appendChild(sec);
+        }
+
+        // Section: All IDs & Links
+        const idRows = [];
+        if (item.code) idRows.push({ l: "Наш ID (код)", v: String(item.code), copy: String(item.code), mono: true });
+        if (item.bot_id) idRows.push({ l: "Bot ID", v: String(item.bot_id), copy: String(item.bot_id), mono: true });
+        if (item.kp_id) idRows.push({ l: "Кинопоиск ID", v: "kp" + item.kp_id + " (" + item.kp_id + ")", copy: String(item.kp_id), mono: true });
+        if (item.imdb_id) idRows.push({ l: "IMDb ID", v: String(item.imdb_id), copy: String(item.imdb_id), mono: true });
+        if (item.tmdb_id) idRows.push({ l: "TMDB ID", v: String(item.tmdb_id) + (item.tmdb_type ? (" · " + item.tmdb_type) : ""), copy: String(item.tmdb_id), mono: true });
+        if (item.seo_slug) idRows.push({ l: "SEO Slug", v: String(item.seo_slug), copy: String(item.seo_slug), mono: true });
+        idRows.push({ l: "Страница метаданных", v: metaUrl, copy: metaUrl, mono: true });
+        idRows.push({ l: "Страница фильма", v: filmUrl, copy: filmUrl, mono: true });
+
+        const idSec = document.createElement("section");
+        idSec.className = "section-card";
+        idSec.innerHTML = '<div class="section-head"><h2 class="section-title">Идентификаторы и ссылки</h2></div>';
+        const idList = document.createElement("div");
+        idList.className = "kv-list";
+        idRows.forEach(function (row) {
+          const el = document.createElement("div");
+          el.className = "kv-row";
+          el.innerHTML = '<div class="kv-left"><div class="kv-label">' + escapeHtml(row.l) + '</div><div class="kv-val' + (row.mono ? " mono" : "") + '">' + escapeHtml(row.v) + "</div></div>";
+          el.appendChild(makeLgBtn("Копировать", {
+            sm: true,
+            onClick: function () { copyText(row.copy, row.l); },
+          }));
+          idList.appendChild(el);
+        });
+        idSec.appendChild(idList);
+        root.appendChild(idSec);
+
+        // Section: Full Details
+        const infoRows = [];
+        if (item.title) infoRows.push({ l: "Название", v: String(item.title) });
+        if (item.original_title) infoRows.push({ l: "Оригинальное название", v: String(item.original_title) });
+        if (item.type) infoRows.push({ l: "Тип", v: String(item.type) });
+        if (item.year) infoRows.push({ l: "Год", v: String(item.year) });
+        if (rtLabel) infoRows.push({ l: "Длительность", v: rtLabel });
+        if (item.age_rating) infoRows.push({ l: "Возрастной рейтинг", v: String(item.age_rating) });
+        if (Array.isArray(item.countries) && item.countries.length) infoRows.push({ l: "Страны", v: item.countries.join(", ") });
+        if (Array.isArray(item.genres) && item.genres.length) infoRows.push({ l: "Жанры", v: item.genres.join(", ") });
+        if (Array.isArray(item.languages) && item.languages.length) infoRows.push({ l: "Озвучки / языки", v: item.languages.join(", ").toUpperCase() });
+        if (item.director) infoRows.push({ l: "Режиссёр", v: String(item.director), search: String(item.director) });
+        if (item.size) infoRows.push({ l: "Размер", v: String(item.size) });
+        if (seasons.length > 1 || totalEps > 1) infoRows.push({ l: "Сезонов / серий", v: seasons.length + " сез. · " + totalEps + " сер." });
+        if (item.updated_at) infoRows.push({ l: "Обновлено", v: String(item.updated_at) });
+
+        const infoSec = document.createElement("section");
+        infoSec.className = "section-card";
+        infoSec.innerHTML = '<div class="section-head"><h2 class="section-title">Полные данные</h2></div>';
+        const infoList = document.createElement("div");
+        infoList.className = "kv-list";
+        infoRows.forEach(function (row) {
+          const el = document.createElement("div");
+          el.className = "kv-row";
+          el.innerHTML = '<div class="kv-left"><div class="kv-label">' + escapeHtml(row.l) + '</div><div class="kv-val">' + escapeHtml(row.v) + "</div></div>";
+          if (row.search) {
+            el.appendChild(makeLgBtn("Найти", {
+              sm: true,
+              onClick: function () {
+                state.query = row.search;
+                state.visibleCount = PAGE_SIZE;
+                openLibrary(true);
+              },
+            }));
+          }
+          infoList.appendChild(el);
+        });
+        infoSec.appendChild(infoList);
+        root.appendChild(infoSec);
+
+        // Section: Cast
+        if (Array.isArray(item.cast) && item.cast.length) {
+          const cSec = document.createElement("section");
+          cSec.className = "section-card";
+          cSec.innerHTML = '<div class="section-head"><h2 class="section-title">Актёры (' + item.cast.length + ")</h2></div>";
+          const cGrid = document.createElement("div");
+          cGrid.className = "cast-grid";
+          item.cast.forEach(function (actor) {
+            if (!actor || !actor.name) return;
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "cast-item";
+            btn.addEventListener("click", function () {
+              state.query = String(actor.name);
+              state.visibleCount = PAGE_SIZE;
+              openLibrary(true);
+            });
+            const av = document.createElement("div");
+            av.className = "cast-avatar";
+            const init = String(actor.name).split(/\s+/).slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join("");
+            if (actor.photo) {
+              const img = document.createElement("img");
+              img.src = actor.photo;
+              img.alt = actor.name;
+              img.loading = "lazy";
+              img.referrerPolicy = "no-referrer";
+              img.onerror = function () { av.textContent = init || "?"; };
+              av.appendChild(img);
+            } else {
+              av.textContent = init || "?";
+            }
+            btn.appendChild(av);
+            const nm = document.createElement("div");
+            nm.className = "cast-name";
+            nm.textContent = actor.name;
+            btn.appendChild(nm);
+            if (actor.character) {
+              const rl = document.createElement("div");
+              rl.className = "cast-role";
+              rl.textContent = actor.character;
+              btn.appendChild(rl);
+            }
+            cGrid.appendChild(btn);
+          });
+          cSec.appendChild(cGrid);
+          root.appendChild(cSec);
+        }
+
+        // Section: Episodes metadata (codes & voiceovers only — NO video)
+        if (seasons.length) {
+          const epSec = document.createElement("section");
+          epSec.className = "section-card";
+          epSec.innerHTML = '<div class="section-head"><h2 class="section-title">Сезоны, серии и коды (без видео)</h2></div>';
+          const epList = document.createElement("div");
+          epList.className = "ep-list";
+          seasons.forEach(function (sObj, sIdx) {
+            const sNum = sObj.season || (sIdx + 1);
+            const eps = Array.isArray(sObj.episodes) ? sObj.episodes : [];
+            eps.forEach(function (ep, eIdx) {
+              const eNum = ep.number || (eIdx + 1);
+              const tracks = Array.isArray(ep.audio_tracks) && ep.audio_tracks.length ? ep.audio_tracks : [ep];
+              const metaParts = tracks.map(function (tr) {
+                const lbl = tr.label || (tr.lang ? String(tr.lang).toUpperCase() : "Track");
+                const code = tr.code || "";
+                const sz = tr.size ? (" · " + tr.size) : "";
+                return lbl + (code ? (": " + code) : "") + sz;
+              });
+              const row = document.createElement("div");
+              row.className = "ep-row";
+              row.innerHTML =
+                '<div class="ep-info"><div class="ep-title">Сезон ' + escapeHtml(String(sNum)) + " · Серия " + escapeHtml(String(eNum)) + "</div>" +
+                '<div class="ep-sub">' + escapeHtml(metaParts.join("  |  ")) + "</div></div>";
+              if (ep.code) {
+                row.appendChild(makeLgBtn("ID", {
+                  sm: true,
+                  onClick: function () { copyText(String(ep.code), "Код серии"); },
+                }));
+              }
+              epList.appendChild(row);
+            });
+          });
+          epSec.appendChild(epList);
+          root.appendChild(epSec);
+        }
+
+        // Section: Raw JSON
+        const jSec = document.createElement("section");
+        jSec.className = "section-card";
+        const jHead = document.createElement("div");
+        jHead.className = "section-head";
+        jHead.innerHTML = '<h2 class="section-title">Сырые метаданные (JSON)</h2>';
+        jHead.appendChild(makeLgBtn("Копировать JSON", {
+          sm: true,
+          onClick: function () { copyText(JSON.stringify(item, null, 2), "JSON метаданных"); },
+        }));
+        jSec.appendChild(jHead);
+        const pre = document.createElement("pre");
+        pre.className = "json-pre";
+        pre.textContent = JSON.stringify(item, null, 2);
+        jSec.appendChild(pre);
+        root.appendChild(jSec);
+
+        mountLgButtons();
+      }
+
+      document.getElementById("logoLink").addEventListener("click", function (e) {
+        if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
+          e.preventDefault();
+          openLibrary(true);
+        }
+      });
+
+      window.addEventListener("popstate", function () {
+        const rid = parseRouteId();
+        if (rid) {
+          const found = findItemByIdent(rid);
+          if (found) {
+            openMetaItem(found, false);
+            return;
+          }
+        }
+        openLibrary(false);
+      });
+
+      async function loadCatalog() {
+        try {
+          const resp = await fetch("/api/meta/catalog", { cache: "no-store" });
+          if (!resp.ok) throw new Error("HTTP " + resp.status);
+          const data = await resp.json();
+          state.items = Array.isArray(data.items) ? data.items : [];
+          state.loaded = true;
+
+          const rid = parseRouteId();
+          if (rid) {
+            const found = findItemByIdent(rid);
+            if (found) {
+              openMetaItem(found, false);
+              return;
+            }
+          }
+          renderLibrary();
+        } catch (err) {
+          document.getElementById("appRoot").innerHTML =
+            '<div class="state-box">Не удалось загрузить библиотеку метаданных. Попробуйте обновить страницу.</div>';
+        }
+      }
+
+      loadCatalog();
+    })();
+  </script>
+</body>
+</html>

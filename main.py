@@ -209,6 +209,8 @@ watch_party = WatchPartyManager(
 )
 _DEVELOPER_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "developer.html")
 _DEVELOPER_HTML_CACHE: dict[str, Any] = {"mtime": 0.0, "raw": b"", "gz": b""}
+_META_HTML_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "meta.html")
+_META_HTML_CACHE: dict[str, Any] = {"mtime": 0.0, "raw": b"", "gz": b""}
 _tg_avatar_cache: dict[int, tuple[float, bytes | None, str]] = {}
 
 # Basic Validation
@@ -14316,6 +14318,101 @@ async def handle_developer_page(request):
     return web.Response(status=200, content_type="text/html", charset="utf-8", headers=headers, body=_DEVELOPER_HTML_CACHE["raw"])
 
 
+def _strip_video_urls_for_meta(item: dict[str, Any]) -> dict[str, Any]:
+    """Return a clean metadata-only copy of a catalog item with zero video stream URLs."""
+    _video_keys = ("url", "stream_url", "embed_url")
+
+    def _clean_obj(obj: dict[str, Any]) -> dict[str, Any]:
+        c = dict(obj)
+        for k in _video_keys:
+            c.pop(k, None)
+        return c
+
+    def _clean_tracks(raw_tracks: Any) -> list[dict[str, Any]]:
+        if not isinstance(raw_tracks, list):
+            return []
+        return [_clean_obj(tr) for tr in raw_tracks if isinstance(tr, dict)]
+
+    def _clean_episodes(raw_eps: Any) -> list[dict[str, Any]]:
+        if not isinstance(raw_eps, list):
+            return []
+        clean_eps = []
+        for ep in raw_eps:
+            if not isinstance(ep, dict):
+                continue
+            ce = _clean_obj(ep)
+            if isinstance(ep.get("audio_tracks"), list):
+                ce["audio_tracks"] = _clean_tracks(ep.get("audio_tracks"))
+            clean_eps.append(ce)
+        return clean_eps
+
+    out = _clean_obj(item)
+    if isinstance(item.get("audio_tracks"), list):
+        out["audio_tracks"] = _clean_tracks(item.get("audio_tracks"))
+    if isinstance(item.get("episodes"), list):
+        out["episodes"] = _clean_episodes(item.get("episodes"))
+    raw_seasons = item.get("seasons")
+    if isinstance(raw_seasons, list):
+        clean_seasons = []
+        for s_obj in raw_seasons:
+            if not isinstance(s_obj, dict):
+                continue
+            cs = _clean_obj(s_obj)
+            if isinstance(s_obj.get("audio_tracks"), list):
+                cs["audio_tracks"] = _clean_tracks(s_obj.get("audio_tracks"))
+            if isinstance(s_obj.get("episodes"), list):
+                cs["episodes"] = _clean_episodes(s_obj.get("episodes"))
+            clean_seasons.append(cs)
+        out["seasons"] = clean_seasons
+    return out
+
+
+async def handle_meta_page(request):
+    """Serve the standalone Kino+ Metadata Library page (/meta, /meta/{id}, /film/{id}/meta)."""
+    try:
+        st = os.stat(_META_HTML_PATH)
+    except FileNotFoundError:
+        return web.Response(status=404, text="meta.html not found")
+
+    if st.st_mtime != _META_HTML_CACHE["mtime"] or not _META_HTML_CACHE["raw"]:
+        with open(_META_HTML_PATH, "rb") as f:
+            raw_bytes = f.read()
+        _META_HTML_CACHE["mtime"] = st.st_mtime
+        _META_HTML_CACHE["raw"] = raw_bytes
+        _META_HTML_CACHE["gz"] = gzip.compress(raw_bytes, compresslevel=5)
+
+    accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
+    headers = {"Cache-Control": "no-cache, must-revalidate", "X-Content-Type-Options": "nosniff"}
+    if "gzip" in accept_enc and _META_HTML_CACHE["gz"]:
+        headers["Content-Encoding"] = "gzip"
+        return web.Response(status=200, content_type="text/html", charset="utf-8", headers=headers, body=_META_HTML_CACHE["gz"])
+    return web.Response(status=200, content_type="text/html", charset="utf-8", headers=headers, body=_META_HTML_CACHE["raw"])
+
+
+async def handle_meta_catalog(request):
+    """Return metadata-only catalog JSON (no video stream URLs) for the standalone Metadata Library."""
+    if not CATALOG and _sync_task is not None and not _sync_task.done():
+        for _ in range(25):
+            if CATALOG or _sync_task.done():
+                break
+            await asyncio.sleep(0.1)
+
+    try:
+        items = _build_site_catalog_items(include_unbound=True)
+        meta_items = [_strip_video_urls_for_meta(it) for it in items]
+    except Exception as exc:
+        logger.warning(f"handle_meta_catalog error: {exc}")
+        return web.json_response({"error": "Failed to build metadata catalog", "items": [], "total": 0}, status=500)
+
+    payload = json.dumps({"items": meta_items, "total": len(meta_items)}, ensure_ascii=False).encode("utf-8")
+    accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
+    headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+    if "gzip" in accept_enc:
+        headers["Content-Encoding"] = "gzip"
+        return web.Response(status=200, content_type="application/json", charset="utf-8", headers=headers, body=gzip.compress(payload, compresslevel=5))
+    return web.Response(status=200, content_type="application/json", charset="utf-8", headers=headers, body=payload)
+
+
 async def handle_dev_overview(request):
     user, _, _ = await _get_authenticated_user(request)
     base_url = _request_base_url(request)
@@ -15044,8 +15141,11 @@ def create_app():
     app.router.add_get("/miniapp", handle_miniapp)
     app.router.add_get("/developer", handle_developer_page)
     app.router.add_get("/developer/", handle_developer_page)
+    app.router.add_get("/meta", handle_meta_page)
+    app.router.add_get("/meta/", handle_meta_page)
+    app.router.add_get("/meta/{id}", handle_meta_page)
     app.router.add_get("/film/{id}", handle_miniapp)
-    app.router.add_get("/film/{id}/meta", handle_miniapp)
+    app.router.add_get("/film/{id}/meta", handle_meta_page)
     app.router.add_get(r"/film/{id}/season-{season:\d+}", handle_miniapp)
     app.router.add_get("/watch/{message_id}", handle_watch)
     app.router.add_get("/embed/{token}", handle_embed_player)
@@ -15055,6 +15155,7 @@ def create_app():
     for _pwa_route in _PWA_PUBLIC_FILES:
         app.router.add_get(_pwa_route, handle_pwa_public_asset)
     app.router.add_get("/api/catalog", handle_api_catalog)
+    app.router.add_get("/api/meta/catalog", handle_meta_catalog)
     app.router.add_get("/api/title/{id}", handle_api_title)
     app.router.add_get("/api/miniapp/catalog", handle_miniapp_catalog)
     app.router.add_get("/api/miniapp/tmdb", handle_miniapp_tmdb)
